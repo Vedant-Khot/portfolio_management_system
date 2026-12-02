@@ -1079,27 +1079,37 @@ function checkAllGeminiKeys() {
     contents: [{ role: "user", parts: [{ text: "Reply with the word OK." }] }],
     generationConfig: { maxOutputTokens: 5 }
   }));
-  var now = new Date().toISOString(), rows = [], started = Date.now(), ok = 0, bad = 0;
-  for (var i = 0; i < order.length; i++) {
-    if (Date.now() - started > 300000) { rows.push([now, "(stopped: time limit)", "", "", "", ""]); break; }
-    var key = order[i];
-    var responses = UrlFetchApp.fetchAll(models.map(function (m) {
-      return { url: "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent?key=" + encodeURIComponent(key),
-               method: "post", contentType: "application/json", payload: payload, muteHttpExceptions: true };
-    }));
-    responses.forEach(function (res, j) {
-      var code = res.getResponseCode();
-      var result = code === 200 ? "OK" : geminiErrorSummary_(code, res.getContentText() || "");
-      if (code === 200) ok++; else bad++;
-      rows.push([now, owners[key].join(" "), "…" + key.slice(-4), models[j], code, result]);
-    });
-    Utilities.sleep(300); // one key at a time: the check itself must not be a burst
-  }
+  var now = new Date().toISOString(), started = Date.now(), ok = 0, bad = 0;
   var ss = getMasterSpreadsheet_();
   var sh = ss.getSheetByName("GeminiKeyCheck") || ss.insertSheet("GeminiKeyCheck");
   sh.clearContents();
-  var all = [["checkedAt", "teams", "key", "model", "http", "result"]].concat(rows);
-  sh.getRange(1, 1, all.length, 6).setValues(all);
+  sh.getRange(1, 1, 1, 6).setValues([["checkedAt", "teams", "key", "model", "http", "result"]]);
+  // Each key's rows are written at once: a request that hangs (Gemini sometimes never answers, and the run
+  // is then killed at 6 minutes) loses only that key. No new key starts after 3 minutes.
+  var write = function (rows) { sh.getRange(sh.getLastRow() + 1, 1, rows.length, 6).setValues(rows); };
+  for (var i = 0; i < order.length; i++) {
+    if (Date.now() - started > 180000) { write([[now, "(stopped: time limit; run again to check the rest)", "", "", "", ""]]); break; }
+    var key = order[i];
+    var rows = [];
+    try {
+      var responses = UrlFetchApp.fetchAll(models.map(function (m) {
+        return { url: "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent?key=" + encodeURIComponent(key),
+                 method: "post", contentType: "application/json", payload: payload, muteHttpExceptions: true };
+      }));
+      responses.forEach(function (res, j) {
+        var code = res.getResponseCode();
+        var result = code === 200 ? "OK" : geminiErrorSummary_(code, res.getContentText() || "");
+        if (code === 200) ok++; else bad++;
+        rows.push([now, owners[key].join(" "), "…" + key.slice(-4), models[j], code, result]);
+      });
+    } catch (e) {
+      // Google's timeout message contains the full URL with the key: only its first words are kept.
+      bad += models.length;
+      rows.push([now, owners[key].join(" "), "…" + key.slice(-4), "(all)", "", "no answer: " + String(e && e.message || e).split(":")[0]]);
+    }
+    write(rows);
+    Utilities.sleep(300); // one key at a time: the check itself must not be a burst
+  }
   var summary = { keys: order.length, ok: ok, failed: bad };
   Logger.log(JSON.stringify(summary));
   return summary;

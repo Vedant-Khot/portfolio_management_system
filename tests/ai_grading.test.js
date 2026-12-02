@@ -786,3 +786,20 @@ test("owner pause: no grading by the background run or the review screen; resume
   g.ctx.runVivaGrader({ triggerUid: "t" });
   assert.equal(att().grader, "ai", "graded after resume");
 });
+
+test("owner key check: a key whose request hangs is recorded without its full key and the others are kept", () => {
+  const KEY_C = "C".repeat(35) + "WXYZ";
+  const g = createGas({ scriptProperties: { "TEAM_KEYS_A-03": JSON.stringify([KEY_A]), "TEAM_KEYS_B-07": JSON.stringify([KEY_C]) } });
+  g.ctx.Utilities.sleep = () => {};
+  g.ctx.Session.getActiveUser = () => ({ getEmail: () => "o@x" }); g.ctx.Session.getEffectiveUser = () => ({ getEmail: () => "o@x" });
+  g.ctx.UrlFetchApp = { fetchAll: reqs => {
+    if (/key=C/.test(reqs[0].url)) throw new Error("Timeout: " + reqs[0].url);
+    return reqs.map(() => ({ getResponseCode: () => 200, getContentText: () => "{}" }));
+  } };
+  const r = g.ctx.checkAllGeminiKeys();
+  assert.deepEqual(JSON.parse(JSON.stringify(r)), { keys: 2, ok: 3, failed: 3 });
+  const rows = g.ctx.getMasterSpreadsheet_().getSheetByName("GeminiKeyCheck").getDataRange().getValues();
+  assert.ok(rows.some(x => x[2] === "…WXYZ" && x[5] === "no answer: Timeout"));
+  assert.equal(rows.filter(x => x[5] === "OK").length, 3, "the other key's results are written");
+  assert.ok(!JSON.stringify(rows).includes(KEY_C), "full keys are never written");
+});
