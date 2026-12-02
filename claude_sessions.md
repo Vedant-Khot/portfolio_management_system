@@ -690,7 +690,10 @@ To put the latest on production (includes everything since v238):
 | v273 | Portfolio stage-data load retries once, then shows an error with Retry; A-06 import tool removed | Sandbox + Production (2026-11-30) |
 | v274 | `5f6a80b` + `6f4e003`: no repeated stage rows, per-team stage cache; Ishani in B-11; IST times; Team Portfolio during a quiz | Sandbox + Production (2026-12-01) |
 | v275 | Saving a stage form never wipes fields the form never showed (`cleared` list; Save waits for the team's data) | Sandbox + Production (2026-12-01) |
-| v276 | Unsent stage saves shown and sent automatically; owner tool `restoreEmptiedStageFields` | Sandbox + **Production** (2026-12-01, current) |
+| v276 | Unsent stage saves shown and sent automatically; owner tool `restoreEmptiedStageFields` | Sandbox + Production (2026-12-01) |
+| v277 | Restore tool removed after its run (sheet = portfolio for all teams) | Sandbox + Production (2026-12-01) |
+| v278 | Descriptive grading borrows the server key and other teams' keys when the team's keys hit 429 | Sandbox + Production (2026-12-01) |
+| v279 | Proctoring: the grading wait counts, focus loss after ~1 s, warnings queued not lost; Gemini error reasons kept; owner `checkAllGeminiKeys` | Sandbox + **Production** (2026-12-01, current) |
 
 ### v264 on Production (2026-11-30), 206 / 206 tests
 
@@ -794,7 +797,7 @@ To put the latest on production (includes everything since v238):
   12. Line endings: add `.gitattributes`.
 - **Lean:** about -400 lines possible. Next step agreed with the user: the consistency plan (rules in CLAUDE.md, lint tests, schema doctor, live-data replay, `predeploy`), starting from these findings.
 
-### Stage data lost or not in the sheet (2026-12-01), v274-v276, 232 / 232 tests
+### Stage data lost or not in the sheet (2026-12-01), v274-v276, 232 / 232 tests (230 after the restore tool was removed)
 
 - **Load test:** the runner now also records `appReady` and the AI Mentor's 3 bank warm-up calls (`4a23f3c`, `--warmup no` to skip). It has **not been run**: it needs the owner's sheet copy, the `SANDBOX_MASTER_SHEET_ID` property and `node google-login.js`.
 - **A-06 Stage 1 tables wiped (1 Dec 04:50 UTC):**
@@ -821,17 +824,56 @@ To put the latest on production (includes everything since v238):
   1. **Earlier versions:** an item completely empty in the latest version is taken from the newest earlier version that had it. Images use the team's newest upload link. Groups are in `STAGE_FIELD_GROUPS_`.
   2. **Stage 0 copy:** each team's Stage 0 exactly as the page shows it, fields and status.
   - Nothing is deleted, filled items are untouched, and a second run does nothing. A replay on live data confirmed that no page's fields or status change.
-  - **Run 1 (1 Dec 06:29 UTC, v276):** step 1 completed (5 rows: A-01 S0 workflow, B-05 S1 use case, B-05 S2 security controls, B-08 S4 validation summary, B-15 S3 technology stack and challenges). Step 2 wrote only A-01 and stopped; the cause is unknown, since the editor log wasn't checked.
-  - **Fix (`c0400a0`, not pushed):** step 2 reads the tab once, writes all rows with one `setValues`, and reports per-team errors instead of stopping. A replay on the current sheet copies the remaining 32 (B-01: 12 fields, Approved) with no errors. **Needs a `clasp push`, then run the tool again.**
+  - **Done (1 Dec, 06:29:40-06:31:05 UTC):** the owner's first run (v276) completed. It wrote 5 earlier-version rows (A-01 S0 workflow, B-05 S1 use case, B-05 S2 security controls, B-08 S4 validation summary, B-15 S3 technology stack and challenges) and 33 Stage 0 copies (B-01: Approved, 12 fields).
+    - **My mistake:** I said "step 2 stopped after A-01" because my sheet download (06:29:59) was taken during the run. `c0400a0` (read once, one `setValues`, per-team errors) was pushed and run a second time, which changed nothing.
+    - **Checked in the 21:10 IST export:** for all 33 teams, every Stage 0 item on the page is in the sheet with the same status; both steps report nothing left to do.
+    - **Then removed** (revert of `c0400a0`, `247c765`, `c440b6d`; 230 / 230 tests). It ships with the next deploy; v276 still contains it (owner-only).
+  - **PDF regenerated** from the 21:10 IST export: Stage 0 30 complete / 3 partly filled (B-01, B-08 and B-15 each lack the conceptual workflow diagram); Stage 1 26 / 4 / never saved 3 (A-08, A-17, B-01); Stage 2 30 / 2 / never saved 1 (A-17).
+
+### "Checking your answers… taking longer than usual" (2026-12-01), v278, 231 / 231 tests
+
+- **When it shows:** more than 3 minutes after Submit with answers still ungraded (`rag_mentor.html:2087`).
+- **A-03:** at 10:36 IST every model returned 429 (one 503) on the team's keys, so an answer fell back to keyword marks ("Needs faculty review"). At 21:37 IST, A-03 S0 theme: 3 answers were still "Evaluation in progress" about 7 minutes later.
+- **Why:** grading used only the student's key, the team's keys and the server key. Bank generation already borrowed other teams' keys.
+- **Fix, v278 (`992e1fe`):** the batch retry uses the next own key if the team has 2 or more; otherwise the server key, then other teams' keys. `gradeWithAiRetries_` uses `geminiKeyCandidates_(…, true)`. Own keys always go first. A test checks that a 429 on the team's key leads to another team's key.
+- **Not done (options):** more student keys or a paid server key; grading a student's 5 answers in one request (needs accuracy testing).
+
+### Proctoring gaps + Gemini key check (2026-12-01), v279, 235 / 235 tests
+
+- **Alt+Tab / Win+Tab:** these can't be blocked from a page, only detected. On v278 the user's test (A-03 S0 theme) recorded 0 warnings for about 13 minutes of "Checking your answers…", because `checkProctor` skipped while `descSubmitting`. Warnings counted only after the review opened (21:51 IST), and the test ended at 21:53.
+- **Fixes (`1108c1d`, `2c00b92`):** the grading wait is proctored (only `mcqSubmitting` / `descFinalizing` skip). Focus loss counts on the first 1 s tick (full screen / split screen still need 2). A leave while a report is in flight is queued, not dropped. The count is shown at once and undone if the report fails.
+- **429s were never diagnosed:** only the code was kept, and grading sends up to 10 parallel requests to one key and model (`fetchAll`), so per-minute bursts are possible. `geminiErrorSummary_` now keeps the quota (per-minute / per-day), the limit and the retry wait in the review note and the log (`249607e`).
+- **Owner tool `checkAllGeminiKeys`:** each stored key (`TEAM_KEYS_*` + `GEMINI_API_KEY`) × 3 models, one key at a time, written to the **GeminiKeyCheck** tab (last 4 characters only). **Not run yet.**
+- **Grok / FreeLLMAPI:** advised against. xAI has no free API tier. FreeLLMAPI needs a hosted server and its README says "not production"; a different model also marks inconsistently. Suggested instead: billing on `GEMINI_API_KEY`, or a direct Groq/Cerebras last-resort fallback. Key-rotation with cooldown is proposed, pending the key check results.
+- **A-03's 3 stuck answers:** keyword-graded at 21:51 IST, at review (all models 429).
+- **Grader trigger:** it did not grade them for about 13 minutes. Suspect the 90 min/day trigger runtime limit on a consumer account; Executions not checked yet.
+
+### Work moved onto the GitHub repo (2026-12-02)
+
+- The team now works from GitHub `Vedant-Khot/portfolio_management_system` (`main` = `b48a033` "Initial project upload", a `clasp pull` of the live project with no shared history; kept locally as branch `github-main`).
+- It contains a teammate fix not yet deployed: `normalizeFeasibilityFields_` (Portfolio.js, called in Mentor.js; 7 teams' feasibilityText hidden behind a placeholder table) and `rag_feasibility.md`.
+- **Live v283 had UI not in git** (HOD dashboard redesign: toggle and KPI cards). It is merged into `client_app.source.js` (3-way, no conflicts). 3 dashboard tests that expect the old layout fail on live v283 too; not fixed yet.
+- Branch `feature/apikeys-sheet` = `github-main` + the ApiKeys work + the sources and tests GitHub lacked (`client_app.source.js`, `rag_mentor.html`, `seed_data.source.json`, `_gen_client_scripts.js`, `tests/`, `loadtest/`). `.claspignore` extended so `clasp push` uploads only the 17 server files.
+
+### Gemini keys moved to the ApiKeys sheet (2026-12-02): committed on `feature/apikeys-sheet`, not deployed, 234 / 237 tests (3 dashboard tests, see above)
+
+- **User's decision:** keys are kept in a new `ApiKeys` tab of the master database (`key, teamId, ownerId, addedBy, addedAt`; teamId `SERVER` = server key). The user accepted that anyone who can open the spreadsheet sees every key in full.
+- **Browser keys ignored:** the dispatcher deletes `payload.optKey`; `scopeStudentPayload_` sets it to the student's own key from the sheet (`studentGeminiKey_`). Nothing is read from or written to localStorage (`pg_gemini_key*`) any more.
+- **Test gate:** `getAppBootstrap` returns `hasGeminiKey` (a row with `ownerId` = the student's USN). Without it the Start Quiz key box opens; the key is checked with Google and saved (`saveTeamApiKey` now records the owner), and only a successful save starts the test. Team/server keys do not count for the gate; the check is in the client only.
+- **Readers changed:** `getTeamApiKeys_`, `resolveGeminiApiKey_`, `geminiKeyCandidates_`, `gradeDescBatch_`, `checkAllGeminiKeys` (Database.js / Mentor.js). The 5-keys-per-team cap is gone.
+- **Owner tools:** `migrateGeminiKeysToSheet` copies `GEMINI_API_KEY` + `TEAM_KEYS_*` into the tab and keeps the properties (sandbox and production share them; an older deployment still reads them); a second run does nothing. `removeOldGeminiKeyProperties` deletes them afterwards and refuses while any of their keys is missing from the tab. The test harness runs the migration for keys given as Script Properties.
+- **Effect:** migrated keys have no owner, so each student enters their key once more.
 
 ### 6. Still open
 
-- [ ] **`clasp push` + run `restoreEmptiedStageFields` again** (finishes the Stage 0 copy for 32 teams incl. B-01); then regenerate the PDF from the sheet, and remove the tool after it has run.
+- [ ] **ApiKeys rollout:** deploy to the sandbox → run `migrateGeminiKeysToSheet` (grading has no keys until then) → try a test → production → `removeOldGeminiKeyProperties`; then rotate the keys (visible to everyone with the spreadsheet); a sandbox sheet copy (`SANDBOX_MASTER_SHEET_ID`) needs its own `ApiKeys` tab.
+- [ ] **Update the 3 dashboard tests** to the live v283 redesign.
+
 - [ ] **Load test (step 0):** owner sets up the sheet copy, the Script Property and `google-login.js`; then run 10 → 30 → 60.
 - [ ] **Mentor concurrency plan (A1-A3):** no 150 s wait (return "preparing" and poll), one status call instead of 3 warm-ups, an atomic "generating" marker. **Startup (B1-B2):** splash hides on first render; seed/bootstrap/overview after login, in parallel.
 - [ ] **Master-prompt Phase 1 decisions:** descriptive marking threshold, the Extract & Populate button, the faculty review workflow, and the password risk.
 - [ ] **Archive old StageSubmissions versions** to `StageSubmissionsArchive` (one row per team per stage stays). Recommended over per-stage tabs.
-- [ ] **B-15 Stage 3:** restored from the earlier version by the tool (the guest account had emptied it on 24 Nov).
+- [ ] **A-08 Stage 1:** ask the student who entered it to open the app on the same device and browser (v276 sends an unsent save automatically); otherwise it has to be re-entered.
 - [ ] **Audit Must fix 1 and 2:** a separate HOD password, and forcing a password change on first login.
 - [ ] **Audit Should fix 3-10**, then the consistency guardrails.
 - [ ] **Regenerate B-11's banks** for Ishani (optional), and **A-06's stage 0 banks** (built before the tables were restored).
@@ -843,7 +885,7 @@ To put the latest on production (includes everything since v238):
 
 ### 7. Deployment checklist (when ready)
 
-1. `node --test tests/*.test.js` (53 tests)
+1. `node --test tests/*.test.js` (230 tests on 1 Dec)
 2. `node _gen_client_scripts.js` → `npx clasp push --force` → `npx clasp version "<description>"` → deploy to the **sandbox** and test with each role.
 3. **Rotate the team Gemini keys.** They were publicly readable and are cached in users' browsers.
 4. Optionally set the `ADMIN_RESET_KEY` script property (16+ random characters).

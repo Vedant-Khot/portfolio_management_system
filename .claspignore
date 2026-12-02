@@ -3,3 +3,11 @@
 !*.js
 !*.html
 backup_*/**
+# Not server code: sources, build script, tests (later lines win over !*.js / !*.html)
+client_app.source.js
+_gen_client_scripts.js
+rag_mentor.html
+tests/**
+loadtest/**
+scratch/**
+node_modules/**

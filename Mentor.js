@@ -90,9 +90,8 @@ function resolveGeminiApiKey_(optKey, teamId) {
   if (optKey && isValidGeminiKey_(optKey)) {
     return String(optKey).trim();
   }
-  var props = PropertiesService.getScriptProperties();
-  var serverKey = props.getProperty("GEMINI_API_KEY");
-  if (serverKey && isValidGeminiKey_(serverKey)) {
+  var serverKey = serverGeminiKey_();
+  if (serverKey) {
     return serverKey.trim();
   }
   var tid = typeof resolveTeamId_ === "function" ? resolveTeamId_(teamId || "03") : "03";
@@ -114,7 +113,7 @@ function resolveGeminiApiKey_(optKey, teamId) {
  * Ensure all examination tables exist in master spreadsheet
  */
 var EXAM_SCHEMA_CHECKED_ = false;
-var EXAM_SCHEMA_CACHE_KEY_ = "pg_exam_schema_v5";
+var EXAM_SCHEMA_CACHE_KEY_ = "pg_exam_schema_v6";
 
 function ensureExaminationTables_(force) {
   if (!force) {
@@ -149,7 +148,8 @@ function ensureExaminationTables_(force) {
     FacultyScoreOverrides: [
       "overrideId", "attemptId", "studentUsn", "questionId", "originalScore",
       "newScore", "facultyEmail", "reason", "timestamp"
-    ]
+    ],
+    ApiKeys: ["key", "teamId", "ownerId", "addedBy", "addedAt"]
   };
 
   var tableNames = Object.keys(schemas);
@@ -1064,7 +1064,6 @@ function geminiErrorSummary_(code, text) {
  */
 function checkAllGeminiKeys() {
   assertOwnerContext_();
-  var props = PropertiesService.getScriptProperties().getProperties();
   var owners = {}; // key -> teams
   var order = [];
   function add(k, who) {
@@ -1073,11 +1072,8 @@ function checkAllGeminiKeys() {
     if (!owners[k]) { owners[k] = []; order.push(k); }
     if (owners[k].indexOf(who) === -1) owners[k].push(who);
   }
-  add(props.GEMINI_API_KEY, "SERVER");
-  Object.keys(props).sort().forEach(function (name) {
-    if (name.indexOf("TEAM_KEYS_") !== 0) return;
-    try { (JSON.parse(props[name]) || []).forEach(function (k) { add(k, name.slice(10)); }); } catch (e) {}
-  });
+  add(serverGeminiKey_(), SERVER_KEY_TEAM_);
+  allTeamGeminiKeys_().forEach(function (t) { add(t.key, t.teamId); });
   var models = [MT.MODEL].concat(MT.FALLBACK_MODELS || []);
   var payload = JSON.stringify(withoutThinking_({
     contents: [{ role: "user", parts: [{ text: "Reply with the word OK." }] }],
@@ -2367,7 +2363,7 @@ function gradeDescBatch_(batch, teamId, batchNo, deadline, optKey) {
   });
   // Batches take turns over the team's keys; GEMINI_API_KEY only when the team has none.
   var keys = geminiKeyCandidates_(optKey || "", teamId);
-  var serverKey = String(PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY") || "").trim();
+  var serverKey = serverGeminiKey_();
   var teamKeys = keys.filter(function (k) { return k !== serverKey; });
   if (teamKeys.length) keys = teamKeys;
   // When the team's own keys are refused (429 quota), the retry borrows: the server key, then other
@@ -2493,15 +2489,10 @@ function geminiKeyCandidates_(optKey, teamId, withOtherTeams) {
     var pool = typeof getTeamApiKeys_ === "function" ? getTeamApiKeys_(tid) : null;
     ((pool && pool.keys) || []).forEach(add);
   } catch (e2) {}
-  try { add(PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY")); } catch (e) {}
+  try { add(serverGeminiKey_()); } catch (e) {}
   if (withOtherTeams) {
     try {
-      var all = PropertiesService.getScriptProperties().getProperties();
-      var others = [];
-      Object.keys(all).sort().forEach(function (name) {
-        if (name.indexOf("TEAM_KEYS_") !== 0) return;
-        try { (JSON.parse(all[name]) || []).forEach(function (k) { others.push(k); }); } catch (e3) {}
-      });
+      var others = allTeamGeminiKeys_().map(function (t) { return t.key; });
       var start = others.length ? stableHash_(String(teamId || "")) % others.length : 0;
       others.slice(start).concat(others.slice(0, start)).forEach(add);
     } catch (e4) {}

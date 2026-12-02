@@ -1,0 +1,273 @@
+/**
+ * Faculty and HOD dashboards, and faculty access to results / editing descriptive marks.
+ * Renders the real client app with the real cohort data.
+ * Run: node --test tests/
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createGas } = require("./gas_harness");
+const { loadClientApp } = require("./client_harness");
+
+const projects = JSON.parse(JSON.stringify(createGas().ctx.getCohortProjects_()));
+const jyothiTeams = projects.filter(p => /jyothi/i.test((p.faculty || {}).full_name || "")).map(p => p.team.team_id);
+
+function resultsFixture() {
+  return {
+    results: [
+      {
+        allocationId: "a1", teamId: jyothiTeams[0], studentUsn: "U1", studentName: "Student One", guideName: "Ms. Jyothi Patil",
+        status: "Completed", isCompleted: true, percentage: 80, score: 8, maxScore: 10, mcqScore: 4, descScore: 4,
+        mcqTotal: 5, descTotal: 5, attempted: 10, attemptedMax: 10, stage: 1, personaId: "systems", personaName: "Systems",
+        needsReview: false, flaggedCount: 1, hasAudit: true,
+        questions: [
+          { type: "descriptive", questionId: "D1", questionText: "Explain the cache", answer: "copied", attemptId: "ATT1", attemptsCount: 1, scoreAwarded: 1, duplicateOf: 2, grader: "ai", hint: "" },
+          { type: "descriptive", questionId: "D2", questionText: "Explain the index", answer: "", attemptId: "", attemptsCount: 0, scoreAwarded: 0 }
+        ]
+      },
+      { allocationId: "a2", teamId: "Z-99", studentUsn: "U9", studentName: "Other", guideName: "Someone Else", status: "Completed", isCompleted: true, percentage: 20, questions: [] }
+    ]
+  };
+}
+
+function render(role, session, page) {
+  const app = loadClientApp();
+  const { win } = app;
+  Object.assign(win.APP, { authenticated: true, role, page, session, overview: { projects } });
+  win.ASSESSMENT_RESULTS_STATE.loaded = true;
+  win.ASSESSMENT_RESULTS_STATE.data = resultsFixture();
+  win.renderApp();
+  return app;
+}
+
+const FACULTY = { role: "Faculty", name: "Ms. Jyothi Patil", displayName: "Ms. Jyothi Patil", email: "msjyothipatil@kletech.ac.in", facultyId: "FAC-01", token: "t" };
+
+test("faculty dashboard: own teams only, progress, viva summary, attention items", () => {
+  assert.ok(jyothiTeams.length > 0);
+  const { text } = render("Faculty", FACULTY, "faculty-dashboard");
+  const t = text();
+  assert.match(t, /Welcome, Ms\. Jyothi Patil/);
+  for (const id of jyothiTeams) assert.ok(t.includes(id), "shows own team " + id);
+  const otherTeam = projects.find(p => !jyothiTeams.includes(p.team.team_id)).team.team_id;
+  assert.ok(!t.includes(" " + otherTeam + " "), "does not show another guide's team");
+  assert.match(t, /1 of 1 completed · avg 80%/, "viva summary for own students only");
+  assert.match(t, /1 descriptive answer\(s\) should be checked/);
+  assert.match(t, /Results & marks/);
+});
+
+test("faculty matching agrees with the server (no substring guesses)", () => {
+  const { text } = render("Faculty", { role: "Faculty", name: "Ms. Patil", displayName: "Ms. Patil", email: "nobody@kletech.ac.in", token: "t" }, "faculty-dashboard");
+  assert.match(text(), /No teams are assigned to you yet/);
+});
+
+test("HOD dashboard: KPIs, controls, themes; the Faculty guides table is no longer here", () => {
+  const { text, html } = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "hod-dashboard");
+  const t = text();
+  assert.match(t, /Department Dashboard/);
+  assert.match(t, new RegExp("Teams " + projects.length + " "));
+  assert.match(t, /Department controls/);
+  assert.match(t, /AI Mentor \(viva tests\)/);
+  assert.doesNotMatch(t, /Guide Teams Students AI viva/, "Faculty guides table moved to Assessment Results");
+  assert.doesNotMatch(html(), /openResultsForGuide\(/);
+  assert.match(t, /Teams by theme/);
+  assert.match(t, /Students 131 Faculty guides 14 /, "three summary cards");
+  assert.doesNotMatch(t, /Viva tests completed|Average viva score|Stages waiting/, "removed summary cards");
+});
+
+test("HOD Assessment Results: Faculty guides table with the same columns, data and Results button", () => {
+  const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
+  const { win } = app;
+  const t = app.text();
+  assert.match(t, /Faculty guides/);
+  assert.match(t, /Guide Teams Students AI viva Open/, "same columns");
+  assert.match(t, /Ms\. Jyothi Patil 1 4 1 of 1 completed · avg 80% Results/, "same data");
+  assert.match(app.html(), /openResultsForGuide\(/);
+  win.openResultsForGuide("Ms. Jyothi Patil", jyothiTeams);
+  win.ASSESSMENT_RESULTS_STATE.loaded = true;
+  win.ASSESSMENT_RESULTS_STATE.data = resultsFixture();
+  win.renderApp();
+  assert.equal(win.APP.page, "assessment-results");
+  const shown = win.ASSESSMENT_RESULTS_STATE.filteredResults.map(r => r.allocationId);
+  assert.deepEqual(Array.from(shown), ["a1"], "only the guide's team");
+  assert.match(app.text(), /Showing: students of Ms\. Jyothi Patil/);
+  win.clearResultsTeamFilter();
+  assert.equal(win.ASSESSMENT_RESULTS_STATE.filteredResults.length, 2);
+});
+
+test("faculty results: audit window offers Edit mark for attempted descriptive answers", async () => {
+  const app = render("Faculty", FACULTY, "assessment-results");
+  const { win } = app;
+  win.ASSESSMENT_RESULTS_STATE.selectedResult = resultsFixture().results[0];
+  win.renderApp();
+  const h = app.html();
+  assert.match(h, /Edit mark:/);
+  assert.match(h, /saveDescriptiveMark\(0\)/);
+  assert.match(h, /Not attempted, so there is no mark to edit/);
+  assert.match(h, /Same answer as D2/);
+
+  // Saving without a reason is refused; with a reason it calls the server
+  app.els["ovr-score-0"] = { value: "0" };
+  app.els["ovr-reason-0"] = { value: "" };
+  await win.saveDescriptiveMark(0);
+  assert.equal(app.calls.filter(c => c.action === "overrideFacultyDescriptiveScore").length, 0);
+  app.els["ovr-reason-0"] = { value: "Reused answer" };
+  win.saveDescriptiveMark(0);
+  const req = app.calls.find(c => c.action === "overrideFacultyDescriptiveScore");
+  assert.ok(req, "server called");
+  assert.equal(req.payload.attemptId, "ATT1");
+  assert.equal(req.payload.newScore, 0);
+});
+
+test("students do not see the Edit mark control", () => {
+  const app = render("Student", { role: "Student", usn: "U1", teamId: jyothiTeams[0], token: "t" }, "assessment-results");
+  app.win.ASSESSMENT_RESULTS_STATE.selectedResult = resultsFixture().results[0];
+  app.win.renderApp();
+  assert.doesNotMatch(app.html(), /Edit mark:/);
+});
+
+test("faculty do not see the Faculty guides table on Assessment Results", () => {
+  const a = render("Faculty", FACULTY, "assessment-results");
+  assert.doesNotMatch(a.text(), /Guide Teams Students AI viva/);
+});
+
+test("HOD results: Download PDF prints the filtered results table only", () => {
+  const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
+  const { win } = app;
+  assert.match(app.html(), /onclick="downloadResultsPdf\(\)"/);
+  const rows = win.ASSESSMENT_RESULTS_STATE.filteredResults;
+  rows[1].studentName = "<b>Other</b>";
+  rows[1].tabSwitches = 3;
+  rows[1].proctorRemarks = "Test ended automatically (MCQ part): left the test window 3 times. No full screen (device).";
+  const html = win.__resultsPrintHtml(rows);
+  assert.match(html, /AI Viva Results/);
+  assert.match(html, /All results · 2 record\(s\)/);
+  assert.match(html, /Student One.*U1.*Systems.*4\/5.*4\/5.*8 \/ 10.*80%/s);
+  assert.match(html, /Test ended: left the test window; No full screen \(device\)/);
+  assert.match(html, /&lt;b&gt;Other&lt;\/b&gt;/, "names are escaped");
+  assert.doesNotMatch(html, /Explain the cache|copied|Inspect|Delete test/, "results table only: no answers, no buttons");
+});
+
+test("faculty do not get the Download PDF button", () => {
+  const a = render("Faculty", FACULTY, "assessment-results");
+  assert.doesNotMatch(a.html(), /downloadResultsPdf/);
+});
+
+test("Division filter (A/B) narrows the results and the PDF", () => {
+  const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
+  const { win } = app;
+  win.ASSESSMENT_RESULTS_STATE.data.results.push(
+    { allocationId: "a3", teamId: "A-05", studentUsn: "U3", studentName: "Div A", status: "Completed", isCompleted: true, score: 9, percentage: 90 },
+    { allocationId: "a4", teamId: "PROJ-B-02", studentUsn: "U4", studentName: "Div B", status: "Completed", isCompleted: true, score: 7, percentage: 70 });
+  assert.match(app.html(), /onchange="setAssessmentDivisionFilter\(this\.value\)"/);
+  win.setAssessmentDivisionFilter("B");
+  const shown = Array.from(win.ASSESSMENT_RESULTS_STATE.filteredResults.map(r => r.teamId));
+  assert.ok(shown.length > 0 && shown.every(t => /^(PROJ-)?B/.test(t)), "division B only: " + shown);
+  assert.ok(shown.includes("PROJ-B-02"));
+  assert.match(win.__resultsPrintHtml(win.ASSESSMENT_RESULTS_STATE.filteredResults), /Division B · \d+ record\(s\)/);
+  win.setAssessmentDivisionFilter("A");
+  assert.ok(win.ASSESSMENT_RESULTS_STATE.filteredResults.every(r => /^A/.test(r.teamId)));
+  win.setAssessmentDivisionFilter("all");
+  assert.equal(win.ASSESSMENT_RESULTS_STATE.filteredResults.length, 4);
+});
+
+test("HOD results: PDF with answers shows each student's questions, answers and marks", () => {
+  const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
+  const { win } = app;
+  assert.match(app.html(), /onclick="downloadResultsPdfWithAnswers\(\)"/);
+  const r = JSON.parse(JSON.stringify(win.ASSESSMENT_RESULTS_STATE.data.results[0]));
+  r.questions.unshift({ type: "mcq", questionText: "Which queue?", options: ["FIFO", "LIFO", "Priority", "<Ring>"], selectedAnswer: 3, correctIndex: 0, scoreAwarded: 0 });
+  r.questions[1].expectedAnswer = "A cache keeps recent data close.";
+  r.questions[1].hint = "✓ Credited: speed";
+  const other = { allocationId: "a2", studentName: "Other", studentUsn: "U9", teamId: "Z-99", score: 2, questions: [] };
+  const html = win.__resultsAnswersPrintHtml([r, Object.assign({}, other, { _loadError: "not returned by the server" })]);
+  assert.match(html, /Student One \(U1\)/);
+  assert.match(html, /M1\.<\/b> Which queue\?/);
+  assert.match(html, /Student: D\. &lt;Ring&gt; · Correct: A\. FIFO · Mark: 0 \/ 1/);
+  assert.match(html, /D1\.<\/b> Explain the cache · <b>Mark: 1 \/ 1/);
+  assert.match(html, /Answer:<\/b> copied/);
+  assert.match(html, /Model answer:<\/b> A cache keeps recent data close\./);
+  assert.match(html, /Evaluation:<\/b> ✓ Credited: speed/);
+  assert.match(html, /Answer:<\/b> <i>not answered<\/i>/);
+  assert.match(html, /page-break-before:always/, "one student per page");
+  assert.match(html, /Answers could not be loaded: not returned by the server/);
+});
+
+test("PDF with answers loads the filtered tests in batches of 20, then prints", async () => {
+  const batches = [];
+  const app = loadClientApp({ respond: req => {
+    if (req.action !== "getAssessmentResults" || !req.payload.allocationIds) return undefined;
+    batches.push(req.payload.allocationIds.length);
+    return { results: req.payload.allocationIds.map(id => ({ allocationId: id, studentName: "S" + id, questions: [] })) };
+  } });
+  const { win } = app;
+  Object.assign(win.APP, { authenticated: true, role: "HOD", page: "assessment-results", session: { role: "HOD", token: "t" }, overview: { projects } });
+  win.ASSESSMENT_RESULTS_STATE.filteredResults = Array.from({ length: 45 }, (_, i) => ({ allocationId: "A" + i, teamId: "A-01" }));
+  let printed = 0;
+  win.print = () => { printed++; };
+  await win.downloadResultsPdfWithAnswers();
+  assert.deepEqual(batches, [20, 20, 5]);
+  assert.equal(printed, 1);
+  assert.equal(win.ASSESSMENT_RESULTS_STATE.pdfLoading, "");
+});
+
+test("during a running viva quiz only Team Portfolio (and back to the quiz) can be opened", () => {
+  const app = render("Student", { role: "Student", name: "S", usn: "01FE24BCI028", token: "t" }, "mentor");
+  const { win } = app;
+  win.isVivaTestInProgress_ = () => true;
+  win.switchPage("assessment-results");
+  assert.equal(win.APP.page, "mentor", "other pages stay blocked");
+  win.switchPage("portfolio");
+  assert.equal(win.APP.page, "portfolio", "Team Portfolio is allowed");
+  win.switchPage("mentor");
+  assert.equal(win.APP.page, "mentor", "and back to the quiz");
+});
+
+test("Assessment Results show times in IST", () => {
+  const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
+  const { win } = app;
+  assert.equal(win.__istTime("2026-11-30T17:10:26.000Z"), "2026-11-30 22:40 IST");
+  assert.equal(win.__istTime("2026-11-30T20:00:00.000Z"), "2026-12-01 01:30 IST", "crosses midnight correctly");
+  win.ASSESSMENT_RESULTS_STATE.data.results[0].submittedAt = "2026-11-30T05:23:16.979Z";
+  win.renderApp();
+  assert.match(app.text(), /2026-11-30 10:53 IST/);
+  assert.match(win.__resultsPrintHtml([win.ASSESSMENT_RESULTS_STATE.data.results[0]]), /2026-11-30 10:53 IST/);
+});
+
+test("portfolio: a failed stage-data load retries once, then shows an error with Retry instead of an empty page", async () => {
+  const { createGas } = require("./gas_harness");
+  const server = createGas().ctx;
+  let failures = 0;
+  const app = loadClientApp({ runTimers: true, respond: req => {
+    if (req.action !== "getTeamPortfolio") return undefined;
+    if (failures > 0) { failures--; throw new Error("Server is busy"); }
+    return JSON.parse(JSON.stringify(server.getTeamPortfolio_(req.payload.teamId)));
+  } });
+  const { win } = app;
+  const list = JSON.parse(JSON.stringify(server.lightProjects_(server.getCohortProjects_())));
+  const proj = list.find(p => p.team.team_id === "A-06");
+  Object.assign(win.APP, { authenticated: true, role: "HOD", page: "portfolio", session: { role: "HOD", token: "t" }, overview: { projects: list }, hodProjectId: proj.project_id, selectedProjectId: proj.project_id });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+
+  // Before the stage data arrives the page says it is loading (empty sections are not "no data")
+  win.renderApp();
+  assert.match(app.text(), /Loading this team's stage data/);
+
+  // First try fails, the automatic retry succeeds: no error shown
+  failures = 1;
+  await win.refreshCurrentPortfolio_(); await settle();
+  win.renderApp();
+  assert.doesNotMatch(app.text(), /Could not load|Loading this team's stage data/);
+  assert.match(app.text(), /Data Structures and Algorithms/, "stage 0 content shown");
+
+  // Both tries fail: an error with Retry, not a silently empty page
+  delete proj._portfolioSyncedAt;
+  failures = 2;
+  await win.refreshCurrentPortfolio_(); await settle();
+  win.renderApp();
+  assert.match(app.text(), /Could not load this team's stage data/);
+  assert.match(app.html(), /onclick="retryPortfolioLoad\(\)"/);
+
+  // Retry works
+  await win.retryPortfolioLoad(); await settle();
+  win.renderApp();
+  assert.doesNotMatch(app.text(), /Could not load/);
+});

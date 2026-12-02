@@ -1,0 +1,2868 @@
+
+<style>
+@keyframes indeterminate {
+  0% { left: -35%; width: 35%; }
+  50% { left: 40%; width: 50%; }
+  100% { left: 100%; width: 35%; }
+}
+@keyframes pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.08); opacity: 0.85; }
+}
+</style>
+<script>
+
+(function () {
+  "use strict";
+  const SafeStorage = window.SafeStorage || {
+    getItem: (k) => { try { return localStorage.getItem(k); } catch(e){ return null; } },
+    setItem: (k,v) => { try { localStorage.setItem(k,v); } catch(e){} },
+    removeItem: (k) => { try { localStorage.removeItem(k); } catch(e){} }
+  };
+
+  function cleanQuestionText(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/^\[(SIMPLE|MEDIUM|COMPLEX)\]\s*/i, "")
+      .replace(/\s*\(Variation\s*\d+\)$/i, "")
+      .replace(/\s*\(Variation\s*\d+\)/gi, "")
+      .trim();
+  }
+
+  const STAGE_NAV_ITEMS = [
+    { stage: 0, label: "Stage 0 - Problem Definition and Scope" },
+    { stage: 1, label: "Stage 1 - Requirement Analysis" },
+    { stage: 2, label: "Stage 2 - System Design" },
+    { stage: 3, label: "Stage 3 - Implementation and Integration" },
+    { stage: 4, label: "Stage 4 - Testing and Validations" }
+  ];
+
+  const MENTOR_PERSONAS = [
+    {
+      id: "systems",
+      name: "Systems Thinking",
+      badge: "Architecture & Scale",
+      icon: "🏗️",
+      subtitle: "",
+      focus: "End-to-end dataflow, decoupled subsystem boundaries, concurrency, failure domains, and transaction rollback recovery.",
+      samplePrompts: [
+        "Explain how the workflow stages hand off data across subsystem boundaries.",
+        "What happens when a crash or malformed input occurs mid-pipeline?",
+        "Identify the primary architectural bottleneck under peak load.",
+        "Explain how the boundary separates in-scope deliverables from external services.",
+        "Trace how the conceptual workflow directly achieves the primary project objective."
+      ]
+    },
+    {
+      id: "core_cs",
+      name: "Foundational CS Knowledge",
+      badge: "Complexity & Invariants",
+      icon: "⚡",
+      subtitle: "",
+      focus: "Application of DSA, DAA, OS, DBMS, CN, Compiler Design, Big-O asymptotic bounds, loop invariants, and semantic verification.",
+      samplePrompts: [
+        "Which foundational CS course concepts directly drive your core architecture?",
+        "Analyze the Big-O time and space complexity of your critical execution path.",
+        "Explain why semantic validation is necessary after syntactic parse tree generation.",
+        "Formulate a loop invariant property that proves algorithmic correctness and termination.",
+        "How do OS or networking primitives guarantee reliable execution in this project?"
+      ]
+    },
+    {
+      id: "theme",
+      name: "Theme-Based Knowledge",
+      badge: "Domain Authority",
+      icon: "🎯",
+      subtitle: "",
+      focus: "Domain-specific storage engines, indexing choices, transaction mechanisms, domain alternatives and constraints.",
+      samplePrompts: [
+        "Explain how this project's architecture satisfies its core theme requirements.",
+        "When is B+ tree indexing preferable to hash indexing in a database engine?",
+        "How does the system resolve write skew or phantom reads in concurrent transactions?",
+        "Compare your chosen mechanism against standard industry architectures in this theme.",
+        "Identify the primary domain-specific trade-offs between throughput, latency, and consistency."
+      ]
+    }
+  ];
+
+  const SDD_SECTIONS = [
+    { key: "context", title: "1.1 Purpose, System Context & Scope", citation: "IEEE 1016 §1.1", stage: 0, elId: "sec-scope", keywords: ["purpose", "scope", "problem", "boundary", "stakeholder", "constraint"] },
+    { key: "req", title: "1.2 Functional & Non-Functional Traceability", citation: "IEEE 830 §3.2", stage: 1, elId: "sec-fr", keywords: ["requirement", "fr", "nfr", "latency", "throughput", "acceptance", "priority"] },
+    { key: "decomp", title: "2.1 Composition & Engine Decomposition", citation: "IEEE 1016 §5.2", stage: 0, elId: "sec-workflow-concept", keywords: ["engine", "module", "component", "decomposition", "pipeline", "subsystem"] },
+    { key: "arch", title: "2.2 Architectural & Dependency View", citation: "IEEE 1016 §5.4", stage: 2, elId: "sec-arch", keywords: ["architecture", "diagram", "dependency", "interface", "layer", "protocol"] },
+    { key: "data", title: "2.3 Data & Schema Design View", citation: "IEEE 1016 §5.5", stage: 2, elId: "sec-data-design", keywords: ["schema", "data", "table", "index", "storage", "persistence", "log"] },
+    { key: "algo", title: "2.4 Algorithmic & Control View", citation: "IEEE 1016 §5.6", stage: 2, elId: "sec-algo-design", keywords: ["algorithm", "complexity", "scheduling", "search", "optimization", "concurrent"] },
+    { key: "val", title: "3.1 Verification & Test Coverage", citation: "IEEE 1012 §4", stage: 4, elId: "sec-testing", keywords: ["test", "verification", "benchmark", "validation", "pass", "latency"] }
+  ];
+
+  const RAG_STATE = {
+    drawerOpen: false,
+    settingsOpen: false,
+    aiSettingsOpen: false,
+    sessionActive: false,
+    sidebarTab: "persona",     // MUST select persona first to start!
+    currentStep: "persona",   // "persona" | "mcq" | "descriptive" | "report"
+    activePersona: null,      // "systems" | "cs_foundations" | "theme"
+    mentorStage: 0,
+    currentMcqIndex: 0,       // 0 to 4 (One question at a time)
+    currentDescIndex: 0,      // 0 to 4 (One question at a time)
+    messages: [],
+    llmMode: (SafeStorage.getItem("pg_llm_mode") || "auto"),
+    geminiKey: "", // keys live in the ApiKeys sheet; the server never takes one from the browser
+    geminiModel: "gemini-3.5-flash",
+    fallbackModels: ["gemini-3.6-flash", "gemini-3.8-flash"],
+    teamKeyPool: [],
+    keyValidationStatus: null, // null | "checking" | "valid" | "invalid"
+    keyValidationMessage: "",
+    assessment: {
+      mcqs: [],
+      descriptives: []
+    },
+    quizAnswers: {},
+    descriptiveAnswers: {},
+    descriptiveScores: {},
+    descriptiveEvaluating: {},
+    reviseResult: null,
+    attemptFinalized: false,
+    historyModalOpen: false,
+    testHistory: [],
+    selectedHistoryDetail: null,
+    serverSession: null,
+    sessionId: null,
+    descriptiveEvalFailed: null
+  };
+
+  // Expose RAG_STATE globally so that inline handlers and window-level actions can access it
+  window.RAG_STATE = RAG_STATE;
+
+  window.onDescriptiveInput = function (idx, val) {
+    const dq = (RAG_STATE.assessment && RAG_STATE.assessment.descriptives || [])[idx];
+    if (dq && RAG_STATE.descriptiveAnswers) {
+      RAG_STATE.descriptiveAnswers[dq.id] = val;
+      const rec = vivaStoreRead(); // a half-written answer survives a reload
+      rec.desc[dq.id] = Object.assign(rec.desc[dq.id] || {}, { draft: val });
+      vivaStoreWrite(rec);
+    }
+  };
+
+  function getProj() {
+    return typeof window.getCurrentProject === "function" ? window.getCurrentProject() : null;
+  }
+
+  // Load team API key pool asynchronously
+  async function loadTeamApiKeys() {
+    const proj = getProj();
+    const tid = (proj && proj.team && proj.team.team_id) || "A-03";
+    try {
+      if (typeof window.callServer === "function") {
+        const res = await window.callServer("getTeamApiKeys", { teamId: tid });
+        if (res && Array.isArray(res.keys)) {
+          RAG_STATE.teamKeyPool = res.keys;
+          SafeStorage.setItem("pg_team_keys_" + tid, JSON.stringify(res.keys));
+        }
+      }
+    } catch(e) {
+      try {
+        const cached = JSON.parse(SafeStorage.getItem("pg_team_keys_" + tid) || "[]");
+        if (Array.isArray(cached)) RAG_STATE.teamKeyPool = cached;
+      } catch(err) {}
+    }
+  }
+
+  function buildPortfolioChunks(proj) {
+    if (!proj) return [];
+    const chunks = [];
+    const getSt = n => (proj.stages || []).find(s => Number(s.stage_number) === n) || { fields: {} };
+    const s0 = getSt(0).fields || {};
+    const s1 = getSt(1).fields || {};
+    const s2 = getSt(2).fields || {};
+    const s3 = getSt(3).fields || {};
+    const s4 = getSt(4).fields || {};
+
+    const add = (id, label, text, stage, elId) => {
+      const clean = String(text || "").trim();
+      if (clean) chunks.push({ id, label, text: clean, stage, elId });
+    };
+
+    add("prob", "Stage 0 · Problem", s0.problem || proj.problem_statement, 0, "sec-problem");
+    add("obj", "Stage 0 · Objectives", Array.isArray(s0.objectives) ? s0.objectives.join(" ") : (s0.objectives || proj.objectives), 0, "sec-objectives");
+    add("scope", "Stage 0 · Scope", s0.scope || s0.solutionConcept || proj.abstract, 0, "sec-scope");
+
+    (s0.coursesTable || []).forEach((c, idx) => {
+      add("course-" + idx, "Course: " + (c.course || idx + 1), (c.course || "") + " — " + (c.concepts || "") + " (" + (c.role || "") + ")", 0, "sec-courses");
+    });
+    (s0.enginesTable || []).forEach((e, idx) => {
+      const eid = e.id || ("E" + (idx + 1));
+      add("eng-" + eid, "Engine " + eid, (e.name || e.engine || "") + ": " + (e.desc || ""), 0, "portfolio-engine-" + eid);
+    });
+    (s1.scopeInTable || s0.scopeInTable || []).forEach((s, idx) => {
+      add("scope-in-" + idx, "In-Scope #" + (s.num || idx + 1), s.item, 1, "sec-scope-in");
+    });
+    (s1.scopeOutTable || s0.scopeOutTable || []).forEach((s, idx) => {
+      add("scope-out-" + idx, "Out-of-Scope #" + (s.num || idx + 1), (s.item || "") + " (Reason: " + (s.reason || "") + ")", 1, "sec-scope-in");
+    });
+    (s1.frTable || []).forEach((fr, idx) => {
+      const fid = fr.id || ("FR-" + (idx + 1));
+      add("fr-" + fid, fid, "Functional Requirement " + fid + ": " + (fr.desc || "") + " [Priority: " + (fr.priority || "Mandatory") + ", Need: " + (fr.sourceNeed || "") + "]", 1, "portfolio-fr-" + fid);
+    });
+    (s1.nfrTable || []).forEach((nf, idx) => {
+      const nid = nf.id || ("NFR-" + (idx + 1));
+      add("nfr-" + nid, nid, "Non-Functional Requirement " + nid + ": " + (nf.desc || "") + " [Category: " + (nf.cat || nf.category || "") + ", Target: " + (nf.target || "") + "]", 1, "portfolio-nfr-" + nid);
+    });
+    (s1.userStoryTable || []).forEach((u, idx) => {
+      add("uc-" + idx, u.id || ("UC-" + (idx + 1)), (u.actor || "") + ": " + (u.desc || "") + " — " + (u.mainFlow || ""), 1, "sec-usecase");
+    });
+    (s1.acceptanceTable || []).forEach((a, idx) => {
+      add("acc-" + idx, "Acceptance " + (a.req || idx + 1), (a.criteria || "") + " via " + (a.method || ""), 1, "sec-acceptance");
+    });
+
+    if (Array.isArray(s2.architecturePoints) && s2.architecturePoints.length) {
+      add("arch", "Stage 2 · Architecture", s2.architecturePoints.join(" "), 2, "sec-arch");
+    }
+    if (Array.isArray(s2.dataDesignPoints) && s2.dataDesignPoints.length) {
+      add("data", "Stage 2 · Data Design", s2.dataDesignPoints.join(" "), 2, "sec-data-design");
+    }
+    if (Array.isArray(s2.algorithmDesignPoints) && s2.algorithmDesignPoints.length) {
+      add("algo", "Stage 2 · Algorithm Design", s2.algorithmDesignPoints.join(" "), 2, "sec-algo-design");
+    }
+    add("impl", "Stage 3 · Implementation", (s3.implementation || "") + " " + (s3.modules || "") + " " + (proj.technologies || ""), 3, "sec-impl");
+    add("test", "Stage 4 · Testing", (s4.testing || "") + " " + (s4.test_results || "") + " " + (s4.metrics || ""), 4, "sec-testing");
+
+    return chunks;
+  }
+
+  // ==================== LIVE GEMINI API KEY VALIDATION ====================
+
+  // Check a key with Google's lightweight "list models" call (does not use the generation
+  // quota). Returns { status: "valid" | "busy" | "invalid", message }.
+  // Only a definite rejection of the key (400 API_KEY_INVALID / 401 / 403) makes it invalid;
+  // 429 "too many requests", 5xx "busy", timeouts and network errors mean Gemini is busy, so
+  // the key is accepted and used when Gemini is available again.
+  async function checkGeminiKeyStatus(apiKey) {
+    const url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=" + encodeURIComponent(apiKey);
+    let lastBusy = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+      try {
+        const resp = await fetch(url, controller ? { signal: controller.signal } : {});
+        if (timer) clearTimeout(timer);
+        if (resp.ok) return { status: "valid", message: "" };
+        const body = await resp.json().catch(() => ({}));
+        const msg = String((body.error && body.error.message) || ("HTTP " + resp.status));
+        const reason = JSON.stringify(body.error || {});
+        const keyRejected = resp.status === 401 || resp.status === 403 ||
+          (resp.status === 400 && /API_KEY_INVALID|API key not valid|API key expired|INVALID_ARGUMENT.*key/i.test(msg + " " + reason));
+        if (keyRejected) return { status: "invalid", message: msg };
+        lastBusy = "HTTP " + resp.status;
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        lastBusy = (e && e.name === "AbortError") ? "timeout" : "network error";
+      }
+      if (attempt === 0) await new Promise(r => setTimeout(r, 1200 + Math.floor(Math.random() * 800)));
+    }
+    return { status: "busy", message: lastBusy };
+  }
+  window.checkGeminiKeyStatus_ = checkGeminiKeyStatus;
+
+  async function testAndSaveGeminiKey(keyInput) {
+    const raw = String(keyInput || "").trim();
+    if (!raw) {
+      RAG_STATE.keyValidationStatus = "invalid";
+      RAG_STATE.keyValidationMessage = "API Key cannot be blank.";
+      refreshMentorView();
+      return;
+    }
+    if (raw.length < 25 || !/^[a-zA-Z0-9_\-\.]+$/.test(raw)) {
+      RAG_STATE.keyValidationStatus = "invalid";
+      RAG_STATE.keyValidationMessage = "Invalid format. Gemini API keys are typically 35+ alphanumeric characters (e.g. AIzaSy... or AQ...).";
+      refreshMentorView();
+      return;
+    }
+
+    RAG_STATE.keyValidationStatus = "checking";
+    RAG_STATE.keyValidationMessage = "Verifying API key with Gemini...";
+    refreshMentorView();
+
+    try {
+      const check = await checkGeminiKeyStatus(raw);
+      if (check.status === "invalid") throw new Error("API key rejected by Google: " + check.message);
+      const cascadeRes = { success: true, busy: check.status === "busy" };
+
+      if (cascadeRes && cascadeRes.success) {
+        RAG_STATE.geminiKey = raw;
+        RAG_STATE.keyValidationStatus = "valid";
+        RAG_STATE.keyValidationMessage = cascadeRes.busy
+          ? "✅ API key saved. Gemini is busy right now (too many requests), so it could not be fully checked; it will be used automatically."
+          : "✅ Valid Gemini API Key! Active in your evaluation pool.";
+
+        const proj = getProj();
+        const tid = (proj && proj.team && proj.team.team_id) || "A-03";
+        if (typeof window.callServer === "function") {
+          window.callServer("saveTeamApiKey", { teamId: tid, key: raw }).then(() => { if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true; }).catch(() => {});
+        }
+        if (!RAG_STATE.teamKeyPool.includes(raw)) {
+          RAG_STATE.teamKeyPool.unshift(raw);
+        }
+      }
+    } catch (e) {
+      const isHighDemandOrQuota = /429|503|high demand|quota|rate limit|resource_exhausted/i.test(e.message);
+      if (isHighDemandOrQuota) {
+        RAG_STATE.geminiKey = raw;
+        RAG_STATE.keyValidationStatus = "valid";
+        RAG_STATE.keyValidationMessage = "✅ Valid Gemini API Key Accepted! (Notice: Model is experiencing peak traffic; automated 3.5 -> 3.6 fallback active).";
+
+        const proj = getProj();
+        const tid = (proj && proj.team && proj.team.team_id) || "A-03";
+        if (typeof window.callServer === "function") {
+          window.callServer("saveTeamApiKey", { teamId: tid, key: raw }).then(() => { if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true; }).catch(() => {});
+        }
+        if (!RAG_STATE.teamKeyPool.includes(raw)) {
+          RAG_STATE.teamKeyPool.unshift(raw);
+        }
+      } else {
+        RAG_STATE.keyValidationStatus = "invalid";
+        RAG_STATE.keyValidationMessage = "❌ Gemini API Error: " + e.message;
+      }
+    }
+    refreshMentorView();
+  }
+
+  // ==================== RANDOMIZED ASSESSMENT BANK GENERATOR ====================
+
+
+
+
+  let _loadingStepTimer = null;
+  let _loadingElapsedTimer = null;
+  let _loadingSeconds = 0;
+  let _loadingStepIndex = 0;
+  const _LOADING_STEPS = [
+    "Checking your stage deliverables…",
+    "Opening your team's question bank…",
+    "Picking your questions…",
+    "Restoring any answers saved on this device…",
+    "Getting your quiz ready…"
+  ];
+
+  function _startMentorLoaderProgress() {
+    _stopMentorLoaderProgress();
+    _loadingSeconds = 0;
+    _loadingStepIndex = 0;
+
+    _loadingElapsedTimer = setInterval(function () {
+      _loadingSeconds++;
+      const timerEl = document.getElementById("mentor-loader-elapsed-timer");
+      if (timerEl) {
+        timerEl.textContent = _loadingSeconds + "s";
+      }
+    }, 1000);
+
+    _loadingStepTimer = setInterval(function () {
+      _loadingStepIndex = (_loadingStepIndex + 1) % _LOADING_STEPS.length;
+      const stepEl = document.getElementById("mentor-loader-step-text");
+      if (stepEl) {
+        stepEl.style.opacity = "0";
+        stepEl.style.transform = "translateY(4px)";
+        setTimeout(function () {
+          stepEl.textContent = _LOADING_STEPS[_loadingStepIndex];
+          stepEl.style.opacity = "1";
+          stepEl.style.transform = "translateY(0)";
+        }, 200);
+      }
+    }, 2400);
+  }
+
+  function _stopMentorLoaderProgress() {
+    if (_loadingStepTimer) { clearInterval(_loadingStepTimer); _loadingStepTimer = null; }
+    if (_loadingElapsedTimer) { clearInterval(_loadingElapsedTimer); _loadingElapsedTimer = null; }
+  }
+
+  // ==================== MAIN RENDER CONTROLLER ====================
+
+  function renderAssessmentLoadingScreen(proj) {
+    const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
+    const what = RAG_STATE.loadingMode === "descriptive" ? "Descriptive quiz" : "MCQ quiz";
+    return `
+      <div class="mentor-dashboard" style="padding:40px 20px;max-width:560px;margin:0 auto">
+        <div class="card" role="status" aria-live="polite" style="padding:44px 28px 36px;border:1.5px solid #dbeafe;border-radius:20px;background:linear-gradient(180deg,#f8fbff 0%,#ffffff 60%);box-shadow:0 12px 35px rgba(37,99,235,0.08);text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px">
+          <div style="position:relative;width:84px;height:84px">
+            <div style="position:absolute;inset:0;border-radius:50%;border:4px solid #e0e7ff;border-top-color:#2563eb;border-right-color:#60a5fa;animation:pgSpin 1.1s linear infinite"></div>
+            <div style="position:absolute;inset:12px;border-radius:50%;border:3px solid transparent;border-bottom-color:#93c5fd;animation:pgSpin 1.6s linear infinite reverse"></div>
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30px">${persona.icon}</div>
+          </div>
+          <div>
+            <div style="font-size:1.15rem;font-weight:800;color:var(--ink,#0f172a)">Preparing your ${what}</div>
+            <div style="font-size:.88rem;color:#475569;margin-top:2px">${window.esc(persona.name)} · Stage ${window.esc(RAG_STATE.mentorStage)}</div>
+          </div>
+          <div id="mentor-loader-step-text" style="min-height:20px;font-size:.9rem;font-weight:600;color:#1d4ed8;transition:opacity .2s ease, transform .2s ease">${_LOADING_STEPS[_loadingStepIndex]}</div>
+          <div style="width:220px;height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;position:relative">
+            <div style="width:45%;height:100%;background:linear-gradient(90deg,#60a5fa,#2563eb);border-radius:999px;position:absolute;animation:indeterminate 1.4s infinite ease-in-out"></div>
+          </div>
+          <div style="font-size:.78rem;color:#94a3b8">Usually a few seconds · <span id="mentor-loader-elapsed-timer">${_loadingSeconds}s</span></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMentorInnerHtml() {
+    const proj = getProj();
+    if (!proj) return '<div class="card" style="padding:24px;text-align:center">Select a team project to launch the AI Mentor Studio.</div>';
+
+    // Show high-performance loader card while assessment is loading
+    if (RAG_STATE.assessmentLoading) {
+      return renderAssessmentLoadingScreen(proj);
+    }
+
+    // 1. Initial State: Persona Selection Launchpad
+    if (!RAG_STATE.sessionActive || !RAG_STATE.activePersona) {
+      return renderPersonaSelectionScreen(proj);
+    }
+
+    // 2. Independent MCQ Quiz
+    if (RAG_STATE.currentStep === "mcq") {
+      return proctored(() => renderSequentialMcqScreen(proj));
+    }
+    if (RAG_STATE.currentStep === "mcq_report") {
+      return renderMcqReportScreen(proj);
+    }
+
+    // 3. Independent Descriptive Oral Viva Quiz
+    if (RAG_STATE.currentStep === "descriptive") {
+      return proctored(() => renderSequentialDescriptiveScreen(proj));
+    }
+    if (RAG_STATE.currentStep === "descriptive_review") {
+      return proctored(() => renderDescriptiveReviewScreen(proj));
+    }
+    if (RAG_STATE.currentStep === "descriptive_report") {
+      return renderDescriptiveReportScreen(proj);
+    }
+
+    return renderPersonaSelectionScreen(proj);
+  }
+
+  // ==================== SCREEN 1: PERSONA SELECTION LAUNCHPAD ====================
+
+  // Generate the question banks for all three personas in the background as soon as the
+  // AI Mentor page shows the persona cards, so "Start" usually finds a ready bank.
+  function scheduleQuestionBankWarmup(proj) {
+    const role = window.APP && window.APP.session && window.APP.session.role;
+    if (role !== "Student" && role !== "Team Lead") return;
+    const stageNum = Number(RAG_STATE.mentorStage || 0);
+    if (!getStageLockStatus(stageNum) || !checkStageHasDeliverables(proj, stageNum)) return;
+    RAG_STATE.warmedStages = RAG_STATE.warmedStages || {};
+    const key = String((proj.team && proj.team.team_id) || proj.project_id) + "|" + stageNum;
+    if (RAG_STATE.warmedStages[key]) return;
+    RAG_STATE.warmedStages[key] = true;
+    // One request at a time: the web app shares ~30 simultaneous executions across all users.
+    setTimeout(() => {
+      MENTOR_PERSONAS.reduce((chain, p) => chain.then(() =>
+        callServer("prepareQuestionBank", { stage: stageNum, personaId: p.id, optKey: RAG_STATE.geminiKey || "" })
+          .catch(err => console.warn("[AI Mentor] background bank preparation:", p.id, err && err.message))
+      ), Promise.resolve());
+    }, 0);
+  }
+
+  function renderPersonaSelectionScreen(proj) {
+    scheduleQuestionBankWarmup(proj);
+    const hasKey = Boolean(RAG_STATE.geminiKey || (RAG_STATE.teamKeyPool && RAG_STATE.teamKeyPool.length));
+    const title = proj.project_title || "Mini RDBMS Engine with Query Processing & Transaction Support";
+
+    return `${renderMentorHistoryModal()}
+      ${renderFacultyMatrixModal()}
+
+      <div class="mentor-dashboard" style="padding:24px 32px;max-width:1380px;margin:0 auto;font-family:inherit">
+        <!-- Top Navigation Bar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px;margin-bottom:24px">
+          <div>
+            <h1 style="margin:0;font-size:1.65rem;font-weight:800;letter-spacing:-0.02em;color:var(--ink,#0f172a)">
+              ${window.esc(title)}
+            </h1>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <button type="button" class="btn secondary" style="padding:8px 16px;font-size:.84rem;font-weight:700;display:inline-flex;align-items:center;gap:6px;border-radius:999px;border:1.5px solid #2563eb;background:#eff6ff;color:#1e40af;cursor:pointer" onclick="openMentorHistoryModal()">
+              <span>📜 Past Assessments</span>
+            </button>
+            <button type="button" class="btn secondary" style="padding:8px 20px;font-size:.86rem;font-weight:700;border-radius:999px;border:1.5px solid var(--line,#cbd5e1);background:#ffffff;color:var(--ink,#0f172a);cursor:pointer;transition:all .15s ease" onclick="backToPortfolio()">
+              Back to portfolio
+            </button>
+          </div>
+        </div>
+
+        <!-- Two-Column Layout: Sidebar + Main Content -->
+        <div style="display:grid;grid-template-columns:280px minmax(0, 1fr);gap:24px;align-items:start">
+          
+          <!-- LEFT SIDEBAR: EXAMINATION STAGE SELECTOR -->
+          <div class="mentor-navigation-column" style="display:flex;flex-direction:column;gap:16px">
+            <div style="background:#ffffff;border:1.5px solid var(--line,#cbd5e1);border-radius:14px;padding:14px 12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 3px rgba(0,0,0,0.03)">
+              <div style="padding:0 6px 6px;border-bottom:1px solid #e2e8f0;margin-bottom:2px">
+                <span style="font-size:11px;font-weight:800;color:var(--muted,#64748b);text-transform:uppercase;letter-spacing:0.05em">Select Examination Stage</span>
+              </div>
+              ${STAGE_NAV_ITEMS.map(item => {
+                const isActive = Number(RAG_STATE.mentorStage || 0) === Number(item.stage);
+                return `
+                  <button type="button" style="width:100%;text-align:left;padding:12px 14px;border-radius:10px;border:1.5px solid ${isActive ? '#2563eb' : '#e2e8f0'};background:${isActive ? '#2563eb' : '#ffffff'};color:${isActive ? '#ffffff' : '#0f172a'};font-size:.88rem;font-weight:700;line-height:1.35;cursor:pointer;transition:all .15s ease;display:flex;align-items:center;justify-content:space-between" onclick="setMentorStage(${item.stage})">
+                    <span>${window.esc(item.label)} ${!getStageLockStatus(item.stage) ? '<span title="Stage locked by HOD" style="font-size:12px;margin-left:4px">🔒</span>' : ''}</span>
+                    ${isActive ? '<span style="font-size:13px">✓</span>' : (!getStageLockStatus(item.stage) ? '<span style="font-size:11px;color:#991b1b;font-weight:700">LOCKED</span>' : '')}
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </div>
+
+          <!-- RIGHT MAIN CONTENT -->
+          <div style="min-width:0">
+            ${renderPersonaMainCard(proj)}
+          </div>
+
+        </div>
+
+        ${renderAiSettingsCard()}
+      </div>
+    `;
+  }
+
+  function checkStageHasDeliverables(proj, stageNum) {
+    if (!proj) return false;
+    const sNum = Number(stageNum !== undefined ? stageNum : 0);
+    // 1. Check if chunks for this stage exist and have content
+    const chunks = buildPortfolioChunks(proj).filter(c => Number(c.stage) === sNum);
+    if (chunks && chunks.length > 0) {
+      const totalLen = chunks.reduce((acc, c) => acc + (c.text ? String(c.text).trim().length : 0), 0);
+      if (totalLen >= 15) return true;
+    }
+    // 2. Direct stage inspection
+    const getSt = n => (Array.isArray(proj.stages) ? proj.stages.find(s => Number(s.stage_number) === n) : (proj.stages && (proj.stages[n] || proj.stages[String(n)]))) || { fields: {} };
+    const stg = getSt(sNum);
+    const f = stg.fields || {};
+    const keys = Object.keys(f);
+    for (let i = 0; i < keys.length; i++) {
+      const val = f[keys[i]];
+      if (val !== null && val !== undefined) {
+        if (typeof val === "string" && val.trim().length > 5) return true;
+        if (Array.isArray(val) && val.length > 0) return true;
+        if (typeof val === "object" && Object.keys(val).length > 0) return true;
+      }
+    }
+    return false;
+  }
+
+  window.navigateToStageInPortfolio = function(stageNum) {
+    const s = Number(stageNum !== undefined ? stageNum : 0);
+    try {
+      if (window.parent && typeof window.parent.switchPortfolioStage === "function") {
+        window.parent.switchPortfolioStage(s);
+      }
+      if (window.parent && typeof window.parent.switchPage === "function") {
+        window.parent.switchPage("portfolio");
+      } else if (typeof window.switchPage === "function") {
+        window.switchPage("portfolio");
+      }
+    } catch(e) {
+      console.warn("Navigation error:", e);
+    }
+  };
+
+  
+  function getStageLockStatus(stageNum) {
+    const s = String(stageNum);
+    const parentLocks = (window.parent && window.parent.APP && window.parent.APP.featureFlags && window.parent.APP.featureFlags.stageLocks) ||
+                        (window.APP && window.APP.featureFlags && window.APP.featureFlags.stageLocks);
+    if (parentLocks && typeof parentLocks === "object") {
+      return parentLocks[s] !== false;
+    }
+    // Default locks: Stages 0, 1, 2 are open (true); Stages 3 and 4 are locked (false)
+    return Number(stageNum) < 3;
+  }
+
+  window.toggleStageLockFromMentor = async function(stageNum) {
+    if (window.parent && typeof window.parent.toggleStageLock === "function") {
+      await window.parent.toggleStageLock(stageNum);
+      setTimeout(function() { if (typeof renderMainMentorView === "function") renderMainMentorView(); }, 300);
+    } else {
+      window.APP = window.APP || {};
+      window.APP.featureFlags = window.APP.featureFlags || {};
+      window.APP.featureFlags.stageLocks = window.APP.featureFlags.stageLocks || { "0": true, "1": true, "2": true, "3": false, "4": false };
+      window.APP.featureFlags.stageLocks[String(stageNum)] = !getStageLockStatus(stageNum);
+      if (typeof renderMainMentorView === "function") renderMainMentorView();
+    }
+  };
+
+  function renderPersonaMainCard(proj) {
+    const isFaculty = window.APP && window.APP.session && (window.APP.session.role === "Faculty" || window.APP.session.role === "HOD");
+    const stageNum = Number(RAG_STATE.mentorStage || 0);
+    const isStageUnlocked = getStageLockStatus(stageNum);
+    const isHod = window.APP && window.APP.session && window.APP.session.role === "HOD" || (window.parent && window.parent.APP && window.parent.APP.session && window.parent.APP.session.role === "HOD");
+    const hasData = isStageUnlocked && checkStageHasDeliverables(proj, stageNum);
+    const stageLabel = (STAGE_NAV_ITEMS.find(s => Number(s.stage) === stageNum) || {}).label || ("Stage " + stageNum);
+
+    return `
+      <div class="card" style="padding:26px 30px;border:1.5px solid var(--line,#cbd5e1);border-radius:16px;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.03)">
+        <!-- Card Header -->
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:24px">
+          <div>
+            <h2 style="margin:0;font-size:1.35rem;font-weight:800;color:var(--ink,#0f172a)">
+              AI MENTOR PERSONA
+            </h2>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            ${isFaculty ? `
+              <button type="button" style="padding:7px 16px;border-radius:999px;border:1.5px solid #7c3aed;background:#f5f3ff;color:#6d28d9;font-size:.84rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:6px" onclick="openFacultyMatrixModal()">
+                <span>🎓 Faculty Matrix & Banks</span>
+              </button>
+            ` : ""}
+            ${!hasData ? `
+              <span style="background:#d97706;color:#ffffff;padding:6px 18px;border-radius:999px;font-size:.84rem;font-weight:700;letter-spacing:0.01em">
+                Deliverables Required
+              </span>
+            ` : ""}
+          </div>
+        </div>
+
+        ${!isStageUnlocked ? `
+          <!-- Prominent Stage Locked Notice -->
+          <div style="padding:28px 24px;border-radius:14px;border:1.5px solid #fed7aa;background:#fffbeb;margin-bottom:24px;display:flex;align-items:flex-start;gap:16px">
+            <span style="font-size:32px;line-height:1;flex-shrink:0">🔒</span>
+            <div style="flex:1">
+              <h3 style="margin:0 0 6px;font-size:1.15rem;font-weight:800;color:#9a3412">
+                Stage ${stageNum} AI Mentor Locked by HOD
+              </h3>
+              <p style="margin:0 0 14px;color:#7c2d12;font-size:.92rem;line-height:1.55">
+                AI Mentor for <b>Stage ${stageNum} (${stageLabel})</b> is currently locked by the Head of Department (HOD) pending cohort stage deliverables. Once enabled by HOD, question generation and descriptive quizzes will automatically unlock.
+              </p>
+              ${isHod ? `
+                <button type="button" style="padding:8px 18px;border-radius:8px;border:none;background:#2563eb;color:#ffffff;font-size:.86rem;font-weight:700;cursor:pointer" onclick="toggleStageLockFromMentor(${stageNum})">
+                  🔓 Unlock Stage ${stageNum} Now (HOD)
+                </button>
+              ` : `
+                <div style="font-size:.82rem;font-weight:700;color:#9a3412">Status: Locked by Department Policy</div>
+              `}
+            </div>
+          </div>
+        ` : ""}
+
+        ${(isStageUnlocked && !hasData) ? `
+          <!-- Prominent Alert Banner when Stage has no data -->
+          <div style="padding:22px 24px;border-radius:14px;border:1.5px solid #fed7aa;background:#fffbeb;margin-bottom:24px;display:flex;align-items:flex-start;gap:16px">
+            <span style="font-size:32px;line-height:1;flex-shrink:0">⚠️</span>
+            <div style="flex:1">
+              <h3 style="margin:0 0 6px;font-size:1.15rem;font-weight:800;color:#9a3412">
+                Stage ${stageNum} Deliverables Not Available
+              </h3>
+              <p style="margin:0 0 14px;font-size:0.9rem;color:#78350f;line-height:1.5;max-width:760px">
+                Your team has not yet completed or saved deliverables for <b>Stage ${stageNum} (${window.esc(stageLabel)})</b> in the Team Portfolio. The AI Viva Defense and technical assessment require stage deliverables to synthesize authentic, curriculum-grounded questions.
+              </p>
+              <button type="button" class="btn primary" onclick="navigateToStageInPortfolio(${stageNum})" style="padding:10px 22px;border-radius:999px;font-weight:800;font-size:13.5px;background:#2563eb;color:#ffffff;border:none;display:inline-flex;align-items:center;gap:8px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,0.25)">
+                <span>Go to Stage ${stageNum} in Portfolio</span>
+                <span>→</span>
+              </button>
+            </div>
+          </div>
+        ` : ""}
+
+        <!-- 3 Active Personas Grid -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:20px;${!hasData ? 'opacity:0.75' : ''}">
+          ${MENTOR_PERSONAS.map(p => `
+            <div style="padding:22px;border:1.5px solid var(--line,#cbd5e1);border-radius:14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:190px;transition:box-shadow .15s ease" onmouseover="this.style.boxShadow='0 4px 12px rgba(0,0,0,0.05)'" onmouseout="this.style.boxShadow='none'">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+                  <span style="font-size:1.6rem;line-height:1">${p.icon}</span>
+                  <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">${window.esc(p.name)}</h3>
+                </div>
+                <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:#334155;font-weight:800;margin-bottom:6px">${p.badge}</span>
+                
+              </div>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid #f1f5f9">
+                ${hasData ? `
+                  <button type="button" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid #2563eb;background:#ffffff;color:#2563eb;font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='#ffffff'" onclick="startAssessmentQuiz('${p.id}', 'mcq')">
+                    MCQ (5 Qs · 5M)
+                  </button>
+                  <button type="button" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid #2563eb;background:#2563eb;color:#ffffff;font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" onclick="startAssessmentQuiz('${p.id}', 'descriptive')">
+                    DESC QUIZ (5 Qs · 5M)
+                  </button>
+                ` : `
+                  <div style="width:100%;text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px dashed #cbd5e1;color:#64748b;font-size:.82rem;font-weight:700">
+                    🔒 Stage Deliverables Required
+                  </div>
+                `}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // ==================== SCREEN 2: PART 1 - SEQUENTIAL MCQS (1-BY-1) ====================
+
+  // ---------- shared quiz helpers ----------
+  function quizMarksBar(kind) {
+    const isMcq = kind === "mcq";
+    const list = isMcq ? (RAG_STATE.assessment.mcqs || []) : (RAG_STATE.assessment.descriptives || []);
+    const attempted = list.filter(q => (q.attemptsCount || 0) > 0).length;
+    const unsaved = list.filter(q => vivaItem(kind, q).state === "failed").length;
+    const marks = list.reduce((sum, q) => sum + Number(q.bestScore || 0), 0);
+    const submitted = isMcq ? RAG_STATE.mcqSubmitted : RAG_STATE.descSubmitted;
+    return `
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+        <span class="tag blue" style="font-weight:800">Attempted: ${attempted} / ${list.length}</span>
+        ${submitted ? "" : vivaSaveStatus(kind, list)}
+        ${unsaved ? `<span class="tag red" style="font-weight:800">⚠ ${unsaved} answer(s) not saved: open the red question(s), select your answer and click Next again</span>` : ""}
+        ${list.some(q => q.resultHidden) && !submitted
+          ? `<span class="tag gray" style="font-weight:700">Marks shown after you submit</span>`
+          : `<span class="tag ${marks >= list.length * 0.6 ? "green" : "amber"}" style="font-weight:800">Marks: ${marks} / ${list.length}</span>`}
+        <span class="tag ${submitted ? "green" : "gray"}" style="font-weight:700">${submitted ? "🔒 Submitted" : (list.some(q => q.resultHidden)
+          ? `You can change each answer up to ${RAG_STATE.maxAttemptsPerQuestion || 3} times · your final answer counts`
+          : `Up to ${RAG_STATE.maxAttemptsPerQuestion || 3} attempts per question · best attempt counts`)}</span>
+      </div>`;
+  }
+
+  function quizDot(q, i, currentIdx, onclickFn) {
+    let bg = "#f1f5f9", border = "#cbd5e1", color = "#475569";
+    const attempted = (q.attemptsCount || 0) > 0;
+    const state = vivaItem("mcq", q).state;
+    const failed = state === "failed";
+    if (q.resultHidden) {
+      // Dark grey = confirmed by the server (like the descriptive quiz). A choice kept on the device
+      // but not confirmed yet is a dashed circle, so it never looks saved; a refused one is a red "!".
+      let style = "solid";
+      if (failed) { bg = "#fee2e2"; border = "#dc2626"; color = "#991b1b"; }
+      else if (state === "pending") { bg = "#ffffff"; border = "#475569"; color = "#475569"; style = "dashed"; }
+      else if (attempted) { bg = "#475569"; border = "#475569"; color = "#ffffff"; }
+      if (i === currentIdx) border = "#2563eb";
+      return `<button type="button" title="${failed ? "Not saved" : (state === "pending" ? "Not saved yet" : (attempted ? "Saved" : "Not answered"))}" style="width:32px;height:32px;border-radius:50%;border:2px ${style} ${border};background:${bg};color:${color};font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;cursor:pointer" onclick="${onclickFn}(${i})">${failed ? "!" : i + 1}</button>`;
+    }
+    if (Number(q.bestScore || 0) >= 1) { bg = "#dcfce7"; border = "#22c55e"; color = "#166534"; }
+    else if (Number(q.bestScore || 0) > 0) { bg = "#fef3c7"; border = "#f59e0b"; color = "#92400e"; }
+    else if (attempted && q.isLocked) { bg = "#fee2e2"; border = "#ef4444"; color = "#991b1b"; }
+    else if (attempted) { bg = "#fffbeb"; border = "#f59e0b"; color = "#92400e"; }
+    if (failed) { bg = "#fee2e2"; border = "#dc2626"; color = "#991b1b"; }
+    if (i === currentIdx) border = "#2563eb";
+    return `<button type="button" style="width:32px;height:32px;border-radius:50%;border:2px solid ${border};background:${bg};color:${color};font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;cursor:pointer" onclick="${onclickFn}(${i})">${failed ? "!" : i + 1}</button>`;
+  }
+
+  // ---------- MCQ quiz screen ----------
+  function renderSequentialMcqScreen(proj) {
+    const mcqs = RAG_STATE.assessment.mcqs || [];
+    const idx = RAG_STATE.currentMcqIndex;
+    const q = mcqs[idx];
+    if (!q) return '<div class="card" style="padding:24px">Assessment initialized. Click start to begin.</div>';
+
+    const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
+    const submitted = Boolean(RAG_STATE.mcqSubmitted);
+    const picked = RAG_STATE.quizAnswers[q.qid];
+    const busy = Boolean(RAG_STATE.mcqSubmitting);
+    const isLast = idx === mcqs.length - 1;
+    const evaluated = (q.attemptsCount || 0) > 0;
+
+    const optionsHtml = (q.options || []).map((opt, oi) => {
+      let bg = "#ffffff", border = "#cbd5e1", color = "#0f172a", badge = "";
+      if (submitted) {
+        if (oi === q.correct) { bg = "#dcfce7"; border = "#22c55e"; color = "#166534"; badge = "CORRECT ANSWER"; }
+        else if (oi === q.lastSelected) { bg = "#fee2e2"; border = "#ef4444"; color = "#991b1b"; badge = "YOUR ANSWER"; }
+      } else if (evaluated && q.resultHidden && oi === q.lastSelected && picked === q.lastSelected) {
+        bg = "#eff6ff"; border = "#2563eb"; color = "#1e40af"; badge = "✓ SAVED";
+      } else if (evaluated && oi === q.lastSelected && picked === q.lastSelected) {
+        if (q.lastIsCorrect) { bg = "#dcfce7"; border = "#22c55e"; color = "#166534"; badge = "✓ CORRECT"; }
+        else { bg = "#fff1f2"; border = "#f87171"; color = "#991b1b"; badge = "✗ NOT CORRECT"; }
+      } else if (oi === picked) {
+        bg = "#eff6ff"; border = "#2563eb"; color = "#1e40af"; badge = "SELECTED";
+      }
+      const locked = submitted || q.isLocked || busy;
+      return `
+        <button type="button" ${locked ? "disabled" : ""} style="text-align:left;padding:14px 18px;border:2px solid ${border};border-radius:10px;background:${bg};color:${color};cursor:${locked ? "default" : "pointer"};font-size:.92rem;line-height:1.45;display:flex;align-items:center;justify-content:space-between;gap:10px" onclick="selectMcqOption(${idx}, ${oi})">
+          <div><b style="display:inline-block;width:24px">${String.fromCharCode(65 + oi)}.</b> ${window.esc(opt)}</div>
+          ${badge ? `<span style="font-size:11px;font-weight:800;white-space:nowrap">${badge}</span>` : ""}
+        </button>`;
+    }).join("");
+
+    let feedback = "";
+    const saveItem = vivaItem("mcq", q);
+    if (saveItem.state === "failed" && !submitted) {
+      feedback = `<div style="padding:12px 16px;border-radius:10px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:.86rem;margin-bottom:20px"><b>⚠ This answer was NOT saved:</b> ${window.esc(saveItem.error)}<br>Select your answer and click Next again to retry.</div>`;
+    } else if (submitted) {
+      feedback = `
+        <div style="padding:16px 18px;border-radius:10px;background:#f8fafc;border-left:4px solid ${q.bestScore >= 1 ? "#22c55e" : "#ef4444"};font-size:.88rem;margin-bottom:20px">
+          <div style="font-weight:800;color:${q.bestScore >= 1 ? "#166534" : "#991b1b"};margin-bottom:6px">
+            ${q.bestScore >= 1 ? "✓ 1 mark" : "✗ 0 marks"} · Correct answer: ${window.esc((q.options || [])[q.correct] || "—")}
+          </div>
+          ${q.explanation ? `<div style="color:var(--ink);line-height:1.5">${window.esc(q.explanation)}</div>` : ""}
+        </div>`;
+    } else if (evaluated && q.resultHidden) {
+      feedback = `
+        <div style="padding:12px 16px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:.86rem;margin-bottom:20px">
+          ✓ Answer saved. ${q.attemptsLeft > 0 ? `You can change it ${q.attemptsLeft} more time(s) before submitting.` : "It can no longer be changed."} Results are shown after you submit the quiz.
+        </div>`;
+    } else if (evaluated) {
+      feedback = q.lastIsCorrect ? `
+        <div style="padding:14px 16px;border-radius:10px;background:#ecfdf5;border:1px solid #86efac;color:#166534;font-weight:700;font-size:.88rem;margin-bottom:20px">
+          ✓ Correct — 1 mark secured. This question is now locked.
+        </div>` : `
+        <div style="padding:14px 16px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;font-size:.88rem;margin-bottom:20px;color:#92400e">
+          <div style="font-weight:800;margin-bottom:4px">✗ Not correct yet · ${q.attemptsLeft > 0 ? `${q.attemptsLeft} attempt(s) left` : "no attempts left (0 marks)"}</div>
+          ${q.hint && q.attemptsLeft > 0 ? `<div style="line-height:1.45"><b>💡 Hint:</b> ${window.esc(q.hint)}</div>` : ""}
+        </div>`;
+    }
+
+    return `
+      <div class="mentor-dashboard" style="padding:16px;max-width:920px;margin:0 auto">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="tag blue" style="font-weight:700">${persona.icon} ${persona.name}</span>
+              <span class="tag gray" style="font-weight:600">Stage ${RAG_STATE.mentorStage}</span>
+              <span class="tag ${q.difficulty === 'simple' ? 'green' : (q.difficulty === 'medium' ? 'amber' : 'red')}" style="font-weight:700;text-transform:uppercase">${window.esc(q.difficulty)}</span>
+            </div>
+            <h3 style="margin:6px 0 0;font-size:1.25rem;font-weight:800;color:var(--ink)">MCQ Quiz (${mcqs.length} Questions · ${mcqs.length} Marks)</h3>
+          </div>
+          ${isTestInProgress() ? "" : `<button type="button" class="btn secondary" style="padding:6px 14px;border-radius:999px;font-size:.82rem;font-weight:700" onclick="cancelAssessmentSession()">← Back to Personas</button>`}
+        </div>
+
+        ${quizMarksBar("mcq")}
+
+        <div style="margin-bottom:20px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:12px;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+          <strong style="font-size:.92rem;color:var(--brand)">Question ${idx + 1} of ${mcqs.length}</strong>
+          <div style="display:flex;gap:8px">${mcqs.map((m, i) => quizDot(m, i, idx, "jumpToMcq")).join("")}</div>
+        </div>
+
+        <div class="card" style="padding:24px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface,#fff);margin-bottom:20px">
+          <p style="font-size:1.05rem;font-weight:700;color:var(--ink);margin:0 0 18px;line-height:1.5">
+            <b>Q${idx + 1}.</b> ${window.esc(cleanQuestionText(q.prompt))}
+          </p>
+          <div style="display:flex;flex-direction:column;gap:11px;margin-bottom:20px">${optionsHtml}</div>
+          ${feedback}
+          ${submitWaitNote()}
+
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-top:14px;border-top:1px solid #f1f5f9">
+            <div>
+              ${idx > 0 ? `<button type="button" class="btn secondary" ${busy ? "disabled" : ""} style="padding:8px 16px;font-size:.84rem;font-weight:700" onclick="mcqPrev()">← Previous</button>` : ""}
+            </div>
+            <div>
+              ${!isLast ? `
+                <button type="button" class="btn primary" ${busy ? "disabled" : ""} style="padding:10px 22px;font-weight:800;font-size:.9rem" onclick="mcqNext()">
+                  Next Question →
+                </button>` : (!submitted ? `
+                <button type="button" class="btn primary" ${busy ? "disabled" : ""} style="padding:10px 24px;font-weight:800;font-size:.92rem;background:#16a34a;border-radius:999px" onclick="submitMcqQuiz()">
+                  ${RAG_STATE.mcqSubmitting ? "Finishing checks & submitting… ⏳" : "Submit MCQ Quiz ✓"}
+                </button>` : `
+                <button type="button" class="btn primary" style="padding:10px 24px;font-weight:800;font-size:.92rem;border-radius:999px" onclick="finalizeMcqReport()">
+                  View Results →
+                </button>`)}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ==================== SCREEN 3: PART 2 - SEQUENTIAL DESCRIPTIVE (1-BY-1) ====================
+
+  // ---------- Descriptive quiz: answer once per question, then review ----------
+  // Neutral progress dots, no correctness colours: dark grey = saved (confirmed by the server),
+  // dashed = kept on the device, not confirmed yet, red "!" = refused, light grey = not answered.
+  function descDot(dq, isCurrent, jumpIdx) {
+    const state = vivaItem("desc", dq).state;
+    const failed = state === "failed", pending = state === "pending";
+    const saved = !failed && !pending && (dq.attemptsCount || 0) > 0;
+    const bg = saved ? "#475569" : (failed ? "#fee2e2" : (pending ? "#ffffff" : "#e2e8f0"));
+    const color = saved ? "#ffffff" : (failed ? "#991b1b" : (pending ? "#475569" : "#64748b"));
+    const border = isCurrent ? "#2563eb" : (failed ? "#dc2626" : (saved || pending ? "#475569" : "#cbd5e1"));
+    const tag = jumpIdx === undefined ? "span" : "button";
+    return `<${tag} ${tag === "button" ? `type="button" onclick="jumpToDesc(${jumpIdx})" aria-label="Go to question ${dq._pos}"` : ""} title="${failed ? "Not saved" : (pending ? "Not saved yet" : (saved ? "Saved" : "Not answered"))}" style="cursor:${tag === "button" ? "pointer" : "default"};padding:0;width:30px;height:30px;border-radius:50%;border:2px ${pending ? "dashed" : "solid"} ${border};background:${bg};color:${color};font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center">${failed ? "!" : dq._pos}</${tag}>`;
+  }
+
+  // Saved in the current round (first answers, or this reattempt round): read-only until the next round.
+  function descSavedThisRound(dq) {
+    if (RAG_STATE.descPhase === "review") return Boolean((RAG_STATE.descRoundSaved || {})[dq.id]);
+    const st = vivaItem("desc", dq).state;
+    return (dq.attemptsCount || 0) > 0 || st === "pending" || st === "confirmed";
+  }
+
+  function currentDescQueue() {
+    const descs = RAG_STATE.assessment.descriptives || [];
+    const q = Array.isArray(RAG_STATE.descQueue) && RAG_STATE.descQueue.length ? RAG_STATE.descQueue : descs.map((d, i) => i);
+    return q.filter(i => descs[i]);
+  }
+
+  function renderSequentialDescriptiveScreen(proj) {
+    const descs = RAG_STATE.assessment.descriptives || [];
+    descs.forEach((d, i) => { d._pos = i + 1; });
+    const queue = currentDescQueue();
+    const pos = Math.min(Math.max(0, RAG_STATE.descQueuePos || 0), Math.max(0, queue.length - 1));
+    const idx = queue[pos];
+    const dq = descs[idx];
+    if (!dq) return '<div class="card" style="padding:24px">Descriptive quiz not available.</div>';
+    RAG_STATE.currentDescIndex = idx;
+
+    const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
+    const isReattempt = RAG_STATE.descPhase === "review";
+    const busy = Boolean(RAG_STATE.descSubmitting);
+    const isLast = pos === queue.length - 1;
+    // Only the current question's own text: never another question's saved answer.
+    const currentVal = RAG_STATE.descriptiveAnswers[dq.id] !== undefined ? RAG_STATE.descriptiveAnswers[dq.id] : "";
+    const answeredCount = descs.filter(d => (d.attemptsCount || 0) > 0 || vivaItem("desc", d).state === "pending").length;
+    const saveItem = vivaItem("desc", dq);
+    const refusedOthers = descs.filter(d => d !== dq && vivaItem("desc", d).state === "failed");
+    const diff = String(dq.difficulty || "medium").toLowerCase();
+    const locked = descSavedThisRound(dq) && saveItem.state !== "failed";
+    const lockedText = RAG_STATE.descriptiveAnswers[dq.id] || saveItem.text || "";
+
+    return `
+      <div class="mentor-dashboard" style="padding:16px;max-width:920px;margin:0 auto">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="tag blue" style="font-weight:700">${persona.name}</span>
+              <span class="tag ${diff === "simple" ? "green" : (diff === "medium" ? "blue" : "amber")}" style="font-weight:800;font-size:.74rem">${window.esc(diff.toUpperCase())} (1 Mark)</span>
+            </div>
+            <h3 style="margin:6px 0 0;font-size:1.25rem;font-weight:800;color:var(--ink)">${isReattempt ? "Descriptive Quiz · Reattempt" : "Descriptive Quiz"} (${descs.length} Questions · ${descs.length} Marks)</h3>
+          </div>
+          ${isTestInProgress() ? "" : `<button type="button" class="btn secondary" style="padding:6px 14px;border-radius:999px;font-size:.82rem;font-weight:700" onclick="cancelAssessmentSession()">← Back to Mentor Persona</button>`}
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+          <span class="tag blue" style="font-weight:800">Answered: ${answeredCount} / ${descs.length}</span>
+          <span class="tag gray" style="font-weight:700">${isReattempt
+            ? "Reattempting " + queue.length + " question(s) · results after you submit"
+            : "Click a question number to move · an answer is saved when you leave its question · you can reattempt after submitting"}</span>
+          ${vivaSaveStatus("desc", descs)}
+        </div>
+        ${refusedOthers.map(d => `<div style="padding:10px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:.84rem;margin-bottom:12px"><b>Question ${d._pos} was not saved:</b> ${window.esc(vivaItem("desc", d).error)}</div>`).join("")}
+
+        <div style="margin-bottom:20px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:12px;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+          <strong style="font-size:.95rem;font-weight:800;color:var(--brand)">Question ${idx + 1} of ${descs.length}${isReattempt ? ` · ${pos + 1} of ${queue.length} to reattempt` : ""}</strong>
+          <div style="display:flex;gap:6px">${descs.map((d, i) => descDot(d, i === idx, queue.indexOf(i) !== -1 && !busy ? i : undefined)).join("")}</div>
+        </div>
+
+        <div class="card" style="padding:22px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface,#fff);margin-bottom:20px">
+          <p style="font-size:1.05rem;font-weight:700;color:var(--ink);margin:0 0 14px;line-height:1.5">
+            <b>Question ${idx + 1}.</b> ${window.esc(cleanQuestionText(dq.prompt || "Descriptive prompt unavailable."))}
+          </p>
+          ${dq.objective ? `
+            <div style="background:var(--surface-2,#f8fafc);padding:12px 14px;border-radius:10px;font-size:.84rem;margin-bottom:14px;border:1px solid var(--line,#e2e8f0)">
+              <strong style="color:var(--brand,#2563eb);font-size:.78rem;text-transform:uppercase">Assessment Objective</strong>
+              <div style="color:var(--ink);line-height:1.45;margin-top:4px">${window.esc(dq.objective)}</div>
+            </div>` : ""}
+          ${isReattempt ? `<div class="muted" style="font-size:.82rem;margin-bottom:8px">Your previous answer is shown below. Improve it and click ${isLast ? "Submit" : "Next"}. Attempts left: ${dq.attemptsLeft !== undefined ? dq.attemptsLeft : "-"}.</div>` : ""}
+
+          ${locked ? `<div style="padding:12px 14px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;font-size:.88rem;line-height:1.45;margin-bottom:14px;color:#334155;white-space:pre-wrap">${lockedText ? window.esc(lockedText) : "Your answer is saved."}</div>
+          <div class="muted" style="font-size:.82rem;margin-bottom:14px">🔒 This answer is saved and cannot be changed now.${isReattempt ? "" : " You can improve it after you submit, if it is not fully correct."}</div>` : `<textarea id="desc-inp-active" rows="5" style="width:100%;box-sizing:border-box;padding:12px;border:1.5px solid var(--line);border-radius:10px;font-size:.88rem;line-height:1.45;margin-bottom:14px;background:#fff" placeholder="Explain in your own words, based on your project." ${busy ? "disabled" : ""} oninput="window.onDescriptiveInput(${idx}, this.value)">${window.esc(currentVal)}</textarea>`}
+
+          ${saveItem.state === "failed" ? `<div style="padding:12px 16px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:.86rem;margin-bottom:16px"><b>This answer could not be saved:</b> ${window.esc(saveItem.error)}<br>Click ${isLast ? "Submit" : "Next"} to try again.</div>` : ""}
+          ${submitWaitNote()}
+
+          <div style="display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:12px;padding-top:14px;border-top:1px solid #f1f5f9">
+            ${!isLast ? `
+              <button type="button" class="btn primary" ${busy ? "disabled" : ""} style="padding:10px 22px;font-weight:800;font-size:.9rem" onclick="descNext()">
+                Next Question →
+              </button>` : `
+              <button type="button" class="btn primary" ${busy ? "disabled" : ""} style="padding:10px 24px;font-weight:800;font-size:.92rem;background:#16a34a;border-radius:999px" onclick="submitDescriptiveQuiz()">
+                ${busy ? "Evaluating your answer… ⏳" : "Submit ✓"}
+              </button>`}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Review after Submit: correctness only; choose questions to reattempt, or submit for results.
+  function renderDescriptiveReviewScreen(proj) {
+    const descs = RAG_STATE.assessment.descriptives || [];
+    const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
+    const busy = Boolean(RAG_STATE.descFinalizing || RAG_STATE.descChecking); // nothing to submit while answers are checked
+    RAG_STATE.reattemptPick = RAG_STATE.reattemptPick || {};
+    const labels = {
+      correct: ["Correct", "green"],
+      partial: ["Partly correct", "amber"],
+      incorrect: ["Incorrect", "red"],
+      evaluating: ["Checking…", "gray"],
+      not_attempted: ["Not attempted", "gray"]
+    };
+    const eligible = descs.map((d, i) => (d.canReattempt ? i : -1)).filter(i => i >= 0);
+    const picked = eligible.filter(i => RAG_STATE.reattemptPick[i] !== false);
+
+    return `
+      <div class="mentor-dashboard" style="padding:24px;max-width:960px;margin:0 auto">
+        <div class="card" style="padding:24px;border-radius:16px;background:var(--surface,#fff);border:1.5px solid var(--line);margin-bottom:20px">
+          <h2 style="margin:0 0 6px;font-size:1.4rem;font-weight:800;color:var(--ink)">Check your answers</h2>
+          <p class="muted" style="margin:0;font-size:.9rem">
+            ${window.esc(proj.project_title || "Project")} • ${persona.name} • Stage ${RAG_STATE.mentorStage}.
+            ${eligible.length
+              ? "Select the questions you want to reattempt, or submit now to see your marks."
+              : "No questions can be reattempted. Submit to see your marks."}
+          </p>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:20px">
+          ${descs.map((dq, i) => {
+            const st = labels[dq.reviewStatus] || labels.not_attempted;
+            return `
+              <div class="card" style="padding:14px 18px;border-radius:12px;border:1px solid var(--line);background:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+                <div style="flex:1;min-width:240px">
+                  <strong style="color:var(--ink);font-size:.92rem">Q${i + 1}. ${window.esc(cleanQuestionText(dq.prompt))}</strong>
+                  <div class="muted" style="font-size:.8rem;margin-top:4px">Attempts used: ${dq.attemptsCount || 0} / ${dq.maxAttempts || 3}</div>
+                  ${dq.latestHint ? `<div style="font-size:.82rem;margin-top:6px;color:#9a3412"><b>Why:</b> ${window.esc(dq.latestHint)}</div>` : ""}
+                </div>
+                <span class="tag ${st[1]}" style="font-weight:800;white-space:nowrap">${st[0]}</span>
+                ${dq.canReattempt ? `
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:.85rem;font-weight:700;cursor:pointer">
+                    <input type="checkbox" ${RAG_STATE.reattemptPick[i] !== false ? "checked" : ""} ${busy ? "disabled" : ""} onchange="toggleReattemptPick(${i}, this.checked)"> Reattempt
+                  </label>` : ""}
+              </div>`;
+          }).join("")}
+        </div>
+
+        ${submitWaitNote()}
+        <div style="display:flex;justify-content:flex-end;gap:12px;flex-wrap:wrap">
+          ${eligible.length ? `
+            <button type="button" class="btn secondary" ${busy || !picked.length ? "disabled" : ""} style="padding:10px 22px;font-weight:800;border-radius:999px" onclick="startDescReattempt()">
+              Reattempt selected (${picked.length}) →
+            </button>` : ""}
+          <button type="button" class="btn primary" ${busy ? "disabled" : ""} style="padding:10px 24px;font-weight:800;background:#16a34a;border-radius:999px" onclick="finalizeDescriptiveSubmission()">
+            ${RAG_STATE.descFinalizing ? "Submitting… ⏳" : "Submit & view results ✓"}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ==================== SEPARATE SCORECARDS: MCQ & DESCRIPTIVE ====================
+
+  function renderMcqReportScreen(proj) {
+    const mcqs = RAG_STATE.assessment.mcqs || [];
+    const marks = mcqs.reduce((s, q) => s + Number(q.bestScore || 0), 0);
+    const attempted = mcqs.filter(q => (q.attemptsCount || 0) > 0).length;
+    const pct = Math.round((marks / (mcqs.length || 1)) * 100);
+    const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
+
+    return `
+      <div class="mentor-dashboard" style="padding:24px;max-width:960px;margin:0 auto">
+        <div class="card" style="padding:28px;border-radius:16px;background:var(--surface,#fff);border:1.5px solid var(--line);text-align:center;margin-bottom:24px">
+          <h2 style="margin:0 0 6px;font-size:1.5rem;font-weight:800;color:var(--ink)">MCQ Quiz Results</h2>
+          <p class="muted" style="margin:0 0 20px;font-size:.92rem">${window.esc(proj.project_title || "Project")} • ${persona.name} • Stage ${RAG_STATE.mentorStage}</p>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:14px;max-width:620px;margin:0 auto 24px">
+            <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2,#f8fafc)">
+              <div style="font-size:.82rem;color:var(--muted);font-weight:600">Questions Attempted</div>
+              <div style="font-size:1.8rem;font-weight:800;color:#2563eb;margin-top:4px">${attempted} / ${mcqs.length}</div>
+            </div>
+            <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2,#f8fafc)">
+              <div style="font-size:.82rem;color:var(--muted);font-weight:600">Marks Obtained</div>
+              <div style="font-size:1.8rem;font-weight:800;color:#16a34a;margin-top:4px">${marks} / ${mcqs.length}</div>
+            </div>
+            <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2,#f8fafc)">
+              <div style="font-size:.82rem;color:var(--muted);font-weight:600">Score</div>
+              <div style="font-size:1.8rem;font-weight:800;color:var(--ink);margin-top:4px">${pct}%</div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
+            ${!RAG_STATE.descSubmitted ? `<button type="button" class="btn primary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="startAssessmentQuiz('${persona.id}', 'descriptive')">Go to Descriptive Quiz →</button>` : ""}
+            <button type="button" class="btn secondary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="cancelAssessmentSession()">← Back to Mentor Persona</button>
+          </div>
+        </div>
+
+        <h3 style="margin:0 0 16px;font-size:1.15rem;font-weight:800;color:var(--ink)">Question-by-Question Review</h3>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          ${mcqs.map((q, i) => {
+            const isCorrect = Number(q.bestScore || 0) >= 1;
+            const yours = q.lastSelected !== null && q.lastSelected !== undefined ? (q.options || [])[q.lastSelected] : null;
+            return `
+              <div class="card" style="padding:18px;border-radius:12px;border:1px solid var(--line);background:#fff">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px">
+                  <strong style="color:var(--ink);font-size:.95rem">Q${i + 1}. ${window.esc(cleanQuestionText(q.prompt))}</strong>
+                  <span class="tag ${isCorrect ? "green" : "red"}" style="font-weight:800;white-space:nowrap">${isCorrect ? "✓ 1 mark" : (q.attemptsCount ? "✗ 0 marks" : "Not attempted")}</span>
+                </div>
+                <div style="font-size:.85rem;color:var(--muted);margin-bottom:8px">
+                  Your answer: <b style="color:${isCorrect ? "#16a34a" : "#dc2626"}">${window.esc(yours || "None")}</b>
+                  • Correct answer: <b style="color:#16a34a">${window.esc((q.options || [])[q.correct] || "—")}</b>
+                  • Attempts used: ${q.attemptsCount || 0} / ${q.maxAttempts || 3}
+                </div>
+                ${q.explanation ? `<div style="padding:10px 12px;border-radius:8px;background:var(--surface-2,#f8fafc);font-size:.82rem;color:var(--ink)"><b>Explanation:</b> ${window.esc(q.explanation)}</div>` : ""}
+              </div>`;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDescriptiveReportScreen(proj) {
+    const descs = RAG_STATE.assessment.descriptives || [];
+    // An answer still being graded (test ended by tab switches) has no mark yet: never shown or counted as 0.
+    const checking = d => d.reviewStatus === "evaluating";
+    const marks = descs.reduce((s, d) => s + (checking(d) ? 0 : Number(d.bestScore || 0)), 0);
+    const attempted = descs.filter(d => (d.attemptsCount || 0) > 0).length;
+    const pct = Math.round((marks / (descs.length || 1)) * 100);
+    const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
+
+    return `
+      <div class="mentor-dashboard" style="padding:24px;max-width:960px;margin:0 auto">
+        <div class="card" style="padding:28px;border-radius:16px;background:var(--surface,#fff);border:1.5px solid var(--line);text-align:center;margin-bottom:24px">
+          <h2 style="margin:0 0 6px;font-size:1.5rem;font-weight:800;color:var(--ink)">Descriptive Quiz Results</h2>
+          <p class="muted" style="margin:0 0 20px;font-size:.92rem">${window.esc(proj.project_title || "Project")} • ${persona.name} • Stage ${RAG_STATE.mentorStage}</p>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:14px;max-width:620px;margin:0 auto 24px">
+            <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2,#f8fafc)">
+              <div style="font-size:.82rem;color:var(--muted);font-weight:600">Questions Attempted</div>
+              <div style="font-size:1.8rem;font-weight:800;color:#2563eb;margin-top:4px">${attempted} / ${descs.length}</div>
+            </div>
+            <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2,#f8fafc)">
+              <div style="font-size:.82rem;color:var(--muted);font-weight:600">Marks Obtained</div>
+              <div style="font-size:1.8rem;font-weight:800;color:#16a34a;margin-top:4px">${marks} / ${descs.length}</div>
+              ${descs.some(checking) ? `<div class="muted" style="font-size:.75rem;margin-top:4px">${descs.filter(checking).length} still being checked</div>` : ""}
+            </div>
+            <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2,#f8fafc)">
+              <div style="font-size:.82rem;color:var(--muted);font-weight:600">Score</div>
+              <div style="font-size:1.8rem;font-weight:800;color:var(--ink);margin-top:4px">${pct}%</div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
+            ${!RAG_STATE.mcqSubmitted ? `<button type="button" class="btn primary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="startAssessmentQuiz('${persona.id}', 'mcq')">Go to MCQ Quiz →</button>` : ""}
+            <button type="button" class="btn secondary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="cancelAssessmentSession()">← Back to Mentor Persona</button>
+          </div>
+        </div>
+
+        <h3 style="margin:0 0 16px;font-size:1.15rem;font-weight:800;color:var(--ink)">Question-by-Question Review</h3>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          ${descs.map((dq, i) => {
+            const best = Number(dq.bestScore || 0);
+            return `
+              <div class="card" style="padding:18px;border-radius:12px;border:1px solid var(--line);background:#fff">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px">
+                  <strong style="color:var(--ink);font-size:.95rem">Q${i + 1}. ${window.esc(cleanQuestionText(dq.prompt))}</strong>
+                  ${checking(dq) ? `<span class="tag gray" style="font-weight:800;white-space:nowrap">Being checked</span>`
+                    : `<span class="tag ${best >= 1 ? "green" : (best > 0 ? "amber" : "red")}" style="font-weight:800;white-space:nowrap">${dq.attemptsCount ? `${best} / 1 mark` : "Not attempted"}</span>`}
+                </div>
+                <div style="font-size:.84rem;color:var(--muted);margin-bottom:8px">
+                  <strong style="color:var(--ink)">Your answer:</strong> ${window.esc(dq.lastAnswer || "—")}
+                  <div style="margin-top:4px">Attempts used: ${dq.attemptsCount || 0} / ${dq.maxAttempts || 3}</div>
+                </div>
+                ${dq.needsReview ? `<div style="padding:8px 12px;border-radius:8px;background:#fff7ed;border:1px solid #fdba74;font-size:.8rem;color:#9a3412;font-weight:700;margin-bottom:8px">⚠ This mark will be reviewed by your faculty: the AI was unavailable, so it was checked automatically by keywords.</div>` : ""}
+                ${dq.latestHint && best < 1 ? `<div style="font-size:.82rem;margin-bottom:8px;color:#9a3412"><b>Why:</b> ${window.esc(dq.latestHint)}</div>` : ""}
+                ${dq.expectedAnswer ? `<div style="padding:10px 12px;border-radius:8px;background:#ecfdf5;font-size:.82rem;color:#166534"><b>Model answer:</b> ${window.esc(dq.expectedAnswer)}</div>` : ""}
+              </div>`;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // ==================== AI SETTINGS MODAL / PANEL ====================
+
+  function renderMentorHistoryModal() {
+    if (!RAG_STATE.historyModalOpen) return "";
+    const list = RAG_STATE.testHistory || [];
+    const detail = RAG_STATE.selectedHistoryDetail;
+
+    return `
+      <div style="position:fixed;inset:0;background:rgba(15,23,42,0.65);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)">
+        <div style="background:#ffffff;border-radius:18px;max-width:850px;width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border:1px solid #cbd5e1;padding:26px">
+          
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;padding-bottom:14px;border-bottom:1.5px solid #e2e8f0">
+            <div>
+              <h2 style="margin:0 0 4px;font-size:1.35rem;font-weight:800;color:#0f172a">
+                ${detail ? "Assessment Transcript Details" : "Past Assessment History & Transcripts"}
+              </h2>
+              <span class="muted" style="font-size:.84rem">Formal evaluation records stored securely in Google Sheets</span>
+            </div>
+            <button type="button" style="border:none;background:#f1f5f9;border-radius:50%;width:34px;height:34px;font-size:16px;font-weight:800;cursor:pointer;color:#475569" onclick="closeMentorHistoryModal()">✕</button>
+          </div>
+
+          ${RAG_STATE.historyLoading ? `
+            <div style="text-align:center;padding:48px;color:#64748b">
+              <div style="font-size:2rem;margin-bottom:12px">⏳</div>
+              <strong style="color:#0f172a;font-size:1.05rem">Loading Examination History...</strong>
+              <p style="margin:6px 0 0;font-size:.84rem">Reading transcripts from Google Sheets</p>
+            </div>
+          ` : (detail ? `
+            <div>
+              <div style="margin-bottom:16px">
+                <button type="button" class="btn secondary" style="padding:6px 14px;font-size:.82rem;font-weight:700;border-radius:999px" onclick="closeSessionDetail()">← Back to Session List</button>
+              </div>
+              <div style="padding:16px;background:#f8fafc;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+                <div>
+                  <strong style="font-size:1rem;color:#0f172a">${window.esc(detail.session.persona)} • Stage ${detail.session.stage}</strong>
+                  <span class="muted" style="font-size:.82rem;display:block">${detail.session.type === 'MCQ' ? 'Technical MCQ Assessment' : 'Descriptive Quiz'} • ${new Date(detail.session.createdAt).toLocaleString()}</span>
+                </div>
+                <div style="text-align:right">
+                  <div style="font-size:1.4rem;font-weight:800;color:#2563eb">${detail.session.totalScore} / ${detail.session.maxScore || 100} Marks</div>
+                  <span class="tag green" style="font-size:.75rem">${detail.session.status}</span>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:14px">
+                ${(detail.questions || []).map((q, qi) => `
+                  <div style="padding:16px;border-radius:12px;border:1px solid #e2e8f0;background:#ffffff">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px">
+                      <strong style="color:#0f172a;font-size:.92rem">Q${qi + 1}. ${window.esc(q.questionText)}</strong>
+                      ${q.locked ? '<span class="tag gray">Result after submit</span>' : (q.attempt ? `<span class="tag ${q.attempt.score > 0 ? "green" : "red"}" style="font-weight:700">${q.attempt.score} Marks</span>` : '<span class="tag gray">Not Attempted</span>')}
+                    </div>
+                    ${q.attempt && q.attempt.answerText ? `
+                      <div style="padding:10px 12px;background:#f8fafc;border-radius:8px;font-size:.84rem;color:#334155;margin-bottom:10px">
+                        <strong>Student Defense:</strong> ${window.esc(q.attempt.answerText)}
+                      </div>
+                    ` : ""}
+                    ${q.attempt && q.attempt.eval ? `
+                      <div style="padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:.82rem;color:#166534">
+                        ${q.attempt.eval.improvements ? `<div style="margin-top:4px"><strong>Improvement Focus:</strong> ${window.esc(q.attempt.eval.improvements)}</div>` : ""}
+                        ${q.attempt.eval.modelAnswerSummary ? `<div style="margin-top:4px;color:#1e3a8a"><strong>Model Answer:</strong> ${window.esc(q.attempt.eval.modelAnswerSummary)}</div>` : ""}
+                      </div>
+                    ` : ""}
+                    ${q.rationale ? `
+                      <div style="margin-top:8px;font-size:.82rem;color:#475569">
+                        <strong>Rationale:</strong> ${window.esc(q.rationale)}
+                      </div>
+                    ` : ""}
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          ` : `
+            <div>
+              ${list.length ? `
+                <div style="display:flex;flex-direction:column;gap:10px">
+                  ${list.map(s => `
+                    <div style="padding:14px 18px;border-radius:12px;border:1px solid #e2e8f0;background:#ffffff;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+                      <div>
+                        <div style="display:flex;align-items:center;gap:8px">
+                          <strong style="color:#0f172a;font-size:.95rem">${window.esc(s.persona)} • Stage ${s.stage}</strong>
+                          <span class="tag blue" style="font-size:.72rem">${s.type}</span>
+                          <span class="tag ${s.status === 'completed' ? 'green' : 'amber'}" style="font-size:.72rem">${s.status}</span>
+                        </div>
+                        <div style="font-size:.8rem;color:#64748b;margin-top:4px">
+                          ${new Date(s.createdAt).toLocaleString()} • Student: ${window.esc(s.userName || s.userId)}
+                        </div>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:14px">
+                        <strong style="font-size:1.15rem;color:#2563eb">${s.totalScore} / ${s.maxScore}</strong>
+                        ${(() => {
+                          const loadingThis = RAG_STATE.transcriptLoadingId === s.sessionId;
+                          const failedThis = RAG_STATE.transcriptError && RAG_STATE.transcriptError.id === s.sessionId;
+                          return `
+                            <button type="button" class="btn secondary" ${loadingThis ? "disabled" : ""} style="padding:6px 14px;font-size:.8rem;font-weight:700;border-radius:999px;display:inline-flex;align-items:center;gap:6px${loadingThis ? ";opacity:.75;cursor:wait" : ""}" onclick="viewSessionDetail('${s.sessionId}')">
+                              ${loadingThis
+                                ? '<span style="display:inline-block;width:12px;height:12px;border:2px solid var(--line,#e2e8f0);border-top-color:var(--brand,#2563eb);border-radius:50%;animation:pgSpin 0.8s linear infinite"></span> Loading Transcript...'
+                                : (failedThis ? "Retry View Transcript ↻" : "View Transcript →")}
+                            </button>
+                            ${failedThis ? `<div style="flex-basis:100%;font-size:.78rem;color:#b91c1c;text-align:right">${window.esc(RAG_STATE.transcriptError.message)}</div>` : ""}`;
+                        })()}
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>
+              ` : `
+                <div style="text-align:center;padding:40px 20px;color:#64748b">
+                  <div style="font-size:36px;margin-bottom:10px">📜</div>
+                  <strong style="font-size:1rem;color:#0f172a">No Past Sessions Logged Yet</strong>
+                  <p style="font-size:.85rem;margin:6px 0 0">Completed MCQ assessments and descriptive quizzes will appear here with full AI evaluation transcripts.</p>
+                </div>
+              `}
+            </div>
+          `) }
+
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAiSettingsCard() {
+    return `
+      <div id="ai-settings-modal-backdrop" style="display:${RAG_STATE.aiSettingsOpen ? "flex" : "none"};position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)closeAiSettingsModal()">
+        <div class="card" style="max-width:540px;width:100%;border-radius:16px;padding:24px;box-shadow:0 20px 25px -5px rgba(0,0,0,0.2);border:1px solid var(--line)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+            <h3 style="margin:0;font-size:1.2rem;font-weight:800;color:var(--ink)">⚙️ AI Mentor &amp; Gemini Settings</h3>
+            <button type="button" class="btn text" style="font-size:18px;cursor:pointer;color:var(--muted)" onclick="closeAiSettingsModal()">✕</button>
+          </div>
+
+          <p style="font-size:.84rem;color:var(--muted);margin:0 0 16px;line-height:1.45">
+            Configure your personal Google Gemini API key. Validated keys are pooled with your team members so evaluations automatically rotate if quota limits are encountered.
+            Don't have one? <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" onclick="openAiStudioKeys()" style="color:#2563eb;font-weight:700">Get a free API key from Google AI Studio ↗</a>
+          </p>
+
+          <div style="margin-bottom:16px">
+            <label style="display:block;font-size:.8rem;font-weight:700;margin-bottom:6px;color:var(--ink)">
+              Google Gemini API Key (e.g. <code>AQ.Ab8RN...</code> or <code>AIzaSy...</code>)
+            </label>
+            <input type="password" id="gemini-key-input-modal" placeholder="e.g. AQ.Ab8RN6... or AIzaSy..." value="${window.esc(RAG_STATE.geminiKey)}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid var(--line);border-radius:8px;font-size:.85rem;font-family:monospace;margin-bottom:8px">
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span style="font-size:.76rem;color:var(--muted)">Direct Gemini 3.8 Flash Endpoint</span>
+              <button type="button" class="btn primary" style="padding:6px 14px;font-size:.8rem;font-weight:700" onclick="submitValidateGeminiKey()">
+                ${RAG_STATE.keyValidationStatus === "checking" ? "Validating ⏳..." : "Validate &amp; Save Key"}
+              </button>
+            </div>
+
+            ${RAG_STATE.keyValidationMessage ? `
+              <div style="margin-top:10px;padding:10px 12px;border-radius:8px;font-size:.82rem;background:${RAG_STATE.keyValidationStatus === "valid" ? "#ecfdf5" : (RAG_STATE.keyValidationStatus === "checking" ? "#eff6ff" : "#fef2f2")};color:${RAG_STATE.keyValidationStatus === "valid" ? "#166534" : (RAG_STATE.keyValidationStatus === "checking" ? "#1e40af" : "#991b1b")};border:1px solid ${RAG_STATE.keyValidationStatus === "valid" ? "#86efac" : (RAG_STATE.keyValidationStatus === "checking" ? "#bfdbfe" : "#fca5a5")}">
+                ${window.esc(RAG_STATE.keyValidationMessage)}
+              </div>
+            ` : ""}
+          </div>
+
+          <!-- Team Fallback Key Pool Details -->
+          <div style="background:var(--surface-2,#f8fafc);padding:12px 14px;border-radius:10px;border:1px solid var(--line);margin-bottom:18px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <strong style="font-size:.84rem;color:var(--ink)">Team Fallback Pool:</strong>
+              <span class="tag blue" style="font-size:.72rem">${RAG_STATE.teamKeyPool.length} Active Key(s)</span>
+            </div>
+            <p style="margin:0;font-size:.78rem;color:var(--muted);line-height:1.4">
+              If any member's key hits Google's free-tier rate limit (429), AI Mentor automatically rotates to other team keys, then Institutional Server, and finally Zero-Key BM25 RAG. <b>The quiz never interrupts.</b>
+            </p>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end">
+            <button type="button" class="btn secondary" style="padding:8px 18px;font-size:.84rem;font-weight:700" onclick="closeAiSettingsModal()">Close</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ==================== GLOBAL CONTROLLERS & EVENT BINDINGS ====================
+
+  window.closeAiSettingsModal = function () {
+    RAG_STATE.aiSettingsOpen = false;
+    refreshMentorView();
+  };
+
+  window.submitValidateGeminiKey = function () {
+    const inp = document.getElementById("gemini-key-input-modal");
+    const val = inp ? inp.value : "";
+    testAndSaveGeminiKey(val);
+  };
+
+
+  window.cancelAssessmentSession = function () {
+    if (isTestInProgress()) { if (window.toast) window.toast("Submit your quiz to leave it.", true); return; }
+    leaveVivaTest();
+    RAG_STATE.sessionActive = false;
+    RAG_STATE.currentStep = "persona";
+    RAG_STATE.quizAnswers = {};
+    RAG_STATE.descriptiveAnswers = {};
+    RAG_STATE.descriptiveScores = {};
+    refreshMentorView();
+  };
+
+  // ---------- MCQ quiz handlers: evaluate on navigation, submit on the last question ----------
+  window.selectMcqOption = function (idx, oi) {
+    const q = (RAG_STATE.assessment.mcqs || [])[idx];
+    if (!q || RAG_STATE.mcqSubmitted || q.isLocked || RAG_STATE.mcqSubmitting) return;
+    RAG_STATE.quizAnswers[q.qid] = oi;
+    const rec = vivaStoreRead(); // on the device before any request; sent when the student moves on
+    rec.mcq[q.qid] = { sel: oi, state: "pending" };
+    vivaStoreWrite(rec);
+    refreshMentorView();
+  };
+
+  // ---------- Test integrity: no copy/paste, tab switches counted on the server ----------
+  function isTestInProgress() {
+    if (!RAG_STATE.sessionActive || RAG_STATE.proctorEnded || !isProctoredRole()) return false;
+    const step = RAG_STATE.currentStep;
+    if (step === "mcq") return !RAG_STATE.mcqSubmitted;
+    if (step === "descriptive" || step === "descriptive_review") return !RAG_STATE.descSubmitted;
+    return false;
+  }
+  window.isVivaTestInProgress_ = isTestInProgress;
+
+  function isProctoredRole() {
+    const role = (window.APP && (window.APP.role || (window.APP.session && window.APP.session.role))) || "";
+    return role === "Student" || role === "Team Lead";
+  }
+
+  function proctored(screen) {
+    if (!isTestInProgress()) return screen();
+    return proctorBanner() + (RAG_STATE.proctorAway ? proctorAwayScreen() : screen()) + (RAG_STATE.proctorRulesOpen ? proctorRulesPopup() : "");
+  }
+
+  function proctorAwayScreen() {
+    const n = Number(RAG_STATE.tabSwitches || 0) + (proctorReporting ? 1 : 0);
+    return `<div style="max-width:620px;margin:40px auto;padding:28px;border-radius:14px;background:#fef2f2;border:1.5px solid #fca5a5;text-align:center;color:#991b1b">
+      <div style="font-size:1.15rem;font-weight:800">${RAG_STATE.proctorAwayCounted === false ? "Full screen was closed" : `⚠ Warning ${n} of ${Number(RAG_STATE.tabSwitchLimit || 3)}: you left the test window`}</div>
+      <p style="margin:10px 0 18px;color:#7f1d1d">${RAG_STATE.proctorAwayCounted === false ? "This is not a warning. Return to full screen to continue." : "Reason: " + window.esc(RAG_STATE.proctorAwayReason || "") + ". Your answers are saved. Return to continue."}</p>
+      ${RAG_STATE.fsByTest ? `<button type="button" class="btn primary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="resumeVivaFullscreen()">Return to full screen</button>` : ""}
+    </div>`;
+  }
+
+  // Rules once at the start (an in-page popup: a browser alert would close full screen); the header keeps the count only.
+  function proctorRulesPopup() {
+    const limit = Number(RAG_STATE.tabSwitchLimit || 3);
+    return `<div style="position:fixed;inset:0;background:#0f172a;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px">
+      <div role="dialog" aria-modal="true" aria-labelledby="pg-rules-title" style="max-width:480px;width:100%;background:#fff;border-radius:16px;padding:24px;color:#0f172a">
+        <h3 id="pg-rules-title" style="margin:0 0 12px;font-size:1.15rem;font-weight:800">🔒 Test rules</h3>
+        <ul style="margin:0 0 16px;padding-left:20px;line-height:1.6;font-size:.92rem">
+          <li>Stay in full screen until you submit.</li>
+          <li>Copy and paste are disabled.</li>
+          <li>Leaving full screen, split screen or switching tabs counts as a warning.</li>
+          <li>The ${limit}${limit === 3 ? "rd" : "th"} warning ends this quiz; your saved answers are submitted.</li>
+          ${RAG_STATE.noFullscreen ? "<li>Full screen is not available on this device: keep this window maximised.</li>" : ""}
+        </ul>
+        <div style="text-align:right"><button type="button" class="btn primary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="closeProctorRules()">I understand, start in full screen</button></div>
+      </div></div>`;
+  }
+  // Browsers allow full screen only right after a click. The quiz may have opened without one (after the
+  // API key box) or the student may have left full screen while reading: this click enters it again.
+  window.closeProctorRules = function () {
+    RAG_STATE.proctorRulesOpen = false;
+    lastingReason = ""; lastingTicks = 0;
+    if (isProctoredRole() && isTestInProgress() && !document.fullscreenElement) {
+      requestTestFullscreen(ok => {
+        if (!ok) { try { Promise.resolve(callServer("reportVivaNoFullscreen", vivaPayload())).catch(() => {}); } catch (e) {} }
+        refreshMentorView();
+      });
+    }
+    refreshMentorView();
+  };
+
+  function proctorBanner() {
+    const n = Number(RAG_STATE.tabSwitches || 0);
+    const limit = Number(RAG_STATE.tabSwitchLimit || 3);
+    return `<div style="max-width:920px;margin:8px auto 0;text-align:right;font-size:.8rem;font-weight:800;${n ? "color:#991b1b" : "color:#64748b"}" title="Leaving full screen, split screen or switching tabs counts as a warning">
+      🔒 Warnings: ${n} / ${limit}${RAG_STATE.noFullscreen ? " · keep this window maximised" : ""}
+    </div>`;
+  }
+
+  let proctorReporting = false, proctorQueued = [];
+  async function reportTabSwitch(reason) {
+    if (!isTestInProgress()) return;
+    // A leave while the previous one is still being sent is queued, not dropped (quick Alt+Tabs were lost).
+    if (proctorReporting) { proctorQueued.push(reason); return; }
+    proctorReporting = true;
+    // Shown at once; the server's count replaces it when it answers.
+    RAG_STATE.tabSwitches = Number(RAG_STATE.tabSwitches || 0) + 1;
+    refreshMentorView();
+    try {
+      // The report that reaches the limit ends (submits) the test: let the queued answers reach the server first.
+      if (Number(RAG_STATE.tabSwitches || 0) >= Number(RAG_STATE.tabSwitchLimit || 3)) { // already counted on screen
+        await Promise.race([vivaQueueIdle(), new Promise(r => setTimeout(r, 20000))]);
+      }
+      const res = await callServer("reportVivaTabSwitch", vivaPayload({ reason, part: RAG_STATE.currentStep === "mcq" ? "mcq" : "descriptive" }));
+      RAG_STATE.tabSwitches = res.count;
+      RAG_STATE.tabSwitchLimit = res.limit || RAG_STATE.tabSwitchLimit || 3;
+      if (res.ended) {
+        const mode = (RAG_STATE.currentStep === "mcq") ? "mcq" : "descriptive";
+        RAG_STATE.proctorRemarks = res.remarks || "";
+        if (mode === "mcq") RAG_STATE.mcqSubmitted = true; else RAG_STATE.descSubmitted = true; // only this part ended
+        await pgConfirm("Your " + (mode === "mcq" ? "MCQ" : "descriptive") + " quiz has been ended because you left the test window " + res.count + " times.\n\nYour saved answers were submitted." +
+          (mode === "mcq" ? "\nThe descriptive quiz of this persona is still open." : ""), "OK", null);
+        if (typeof window.startAssessmentQuiz === "function") {
+          await window.startAssessmentQuiz(RAG_STATE.activePersona, mode); // reload: opens on the results
+        }
+      }
+    } catch (e) {
+      console.warn("reportVivaTabSwitch failed:", e);
+      RAG_STATE.tabSwitches = Math.max(0, Number(RAG_STATE.tabSwitches || 0) - 1); // not counted by the server
+    } finally {
+      proctorReporting = false;
+      refreshMentorView();
+      if (proctorQueued.length) {
+        const next = proctorQueued.shift();
+        if (isTestInProgress()) reportTabSwitch(next); else proctorQueued = [];
+      }
+    }
+  }
+
+  if (!window.__pgProctorBound) {
+    window.__pgProctorBound = true;
+    const block = (e) => {
+      if (!isTestInProgress()) return;
+      e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
+      if (window.toast) window.toast("Copy and paste are disabled during the test.", true);
+    };
+    ["copy", "cut", "paste", "contextmenu", "drop", "dragstart"].forEach(ev => document.addEventListener(ev, block, true));
+    document.addEventListener("keydown", (e) => {
+      if (!isTestInProgress()) return;
+      const k = String(e.key || "").toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && (k === "c" || k === "v" || k === "x" || k === "insert")) block(e);
+      if (e.shiftKey && k === "insert") block(e);
+    }, true);
+    document.addEventListener("visibilitychange", () => checkProctor());
+    // Reloading or closing the page during a quiz also leaves it: noted on the device, counted when the quiz reopens.
+    window.addEventListener("pagehide", () => {
+      if (!isTestInProgress()) return;
+      try { localStorage.setItem(vivaStoreKey() + "_left", String(Date.now())); } catch (e) {}
+    });
+    document.addEventListener("fullscreenchange", () => checkProctor());
+    ["resize", "blur", "focus"].forEach(ev => window.addEventListener(ev, () => checkProctor()));
+    setInterval(() => checkProctor(true), 1000);
+    // Chrome closes full screen while the page's own alert/confirm box is open: that is not leaving the test.
+    ["alert", "confirm"].forEach(name => {
+      const orig = window[name];
+      if (typeof orig !== "function") return;
+      window[name] = function () {
+        try { return orig.apply(window, arguments); } finally { ownDialogUntil = Date.now() + 4000; }
+      };
+    });
+  }
+
+  // Browser alert/confirm boxes close full screen (Chrome always; Safari then may refuse to re-enter,
+  // WebKit bugs 239071 / 255142), so while in full screen the test asks with an in-page box instead.
+  let pgDialogOpen = false;
+  function pgConfirm(message, okLabel, cancelLabel) {
+    if (!document.fullscreenElement) return Promise.resolve(cancelLabel === null ? (alert(message), true) : confirm(message));
+    if (pgDialogOpen) return Promise.resolve(false);
+    pgDialogOpen = true;
+    return new Promise(resolve => {
+      const wrap = document.createElement("div");
+      wrap.setAttribute("style", "position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px");
+      const box = document.createElement("div");
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-modal", "true");
+      box.setAttribute("style", "max-width:460px;width:100%;background:#fff;border-radius:14px;padding:22px;color:#0f172a;font-size:.95rem;line-height:1.5");
+      const text = document.createElement("div");
+      text.setAttribute("style", "white-space:pre-wrap;margin-bottom:16px");
+      text.textContent = message;
+      const row = document.createElement("div");
+      row.setAttribute("style", "display:flex;justify-content:flex-end;gap:10px");
+      const close = ok => { pgDialogOpen = false; if (wrap.parentNode) wrap.parentNode.removeChild(wrap); resolve(ok); };
+      const btn = (label, cls, ok) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "btn " + cls; b.textContent = label;
+        b.setAttribute("style", "padding:9px 20px;font-weight:700;border-radius:999px");
+        b.onclick = () => close(ok);
+        return b;
+      };
+      if (cancelLabel !== null) row.appendChild(btn(cancelLabel || "Cancel", "secondary", false));
+      const okBtn = btn(okLabel || "OK", "primary", true);
+      row.appendChild(okBtn);
+      box.appendChild(text); box.appendChild(row); wrap.appendChild(box);
+      document.body.appendChild(wrap);
+      try { okBtn.focus(); } catch (e) {}
+    });
+  }
+  window.__pgConfirm = pgConfirm;
+
+  // Full screen + split-screen / focus proctoring. One leave = one warning: "away" until fully back.
+  let proctorHoldUntil = 0, ownDialogUntil = 0, lastingReason = "", lastingTicks = 0;
+  function requestTestFullscreen(after) {
+    const done = ok => { RAG_STATE.fsByTest = ok; RAG_STATE.noFullscreen = !ok; if (after) after(ok); };
+    try {
+      const el = document.documentElement;
+      const p = el && el.requestFullscreen ? el.requestFullscreen() : null;
+      if (p && p.then) p.then(() => { done(true); checkProctor(); }, () => done(false));
+      else done(false); // shortcut: no webkit-prefixed full screen, older iPad Safari runs without it
+    } catch (e) { done(false); }
+  }
+  // If the browser refuses (Safari after a dialog or Esc inside the page frame), the test continues
+  // without full screen: split-screen and focus checks still apply, and faculty see "No full screen (device)".
+  function continueWithoutFullscreen() {
+    RAG_STATE.fsByTest = false;
+    RAG_STATE.noFullscreen = true;
+    RAG_STATE.proctorAway = false;
+    lastingReason = ""; lastingTicks = 0;
+    try { Promise.resolve(callServer("reportVivaNoFullscreen", vivaPayload())).catch(() => {}); } catch (e) {}
+    if (window.toast) window.toast("This browser did not allow full screen again. Continue the test in this window; keep it maximised.", true);
+    refreshMentorView();
+  }
+  window.resumeVivaFullscreen = function () {
+    try {
+      const el = document.documentElement;
+      const p = el && el.requestFullscreen ? el.requestFullscreen() : null;
+      if (p && p.then) p.then(() => checkProctor(), continueWithoutFullscreen);
+      else continueWithoutFullscreen();
+    } catch (e) { continueWithoutFullscreen(); }
+  };
+  function isSplitScreen() {
+    const sc = window.screen, w = window.outerWidth, h = window.outerHeight;
+    if (!sc || !sc.availWidth || !sc.availHeight || !w || !h) return false;
+    if (w < sc.availWidth * 0.85) return true;
+    const a = document.activeElement;
+    return !(a && /^(TEXTAREA|INPUT)$/.test(a.tagName || "")) && h < sc.availHeight * 0.75; // a phone keyboard shrinks the height while typing
+  }
+  // tick: the 1 s timer. A tab switch counts at once; anything else only if it is still true on 2 timer
+  // checks in a row, so a redraw or a browser's momentary wrong reading (seen on Linux/Mac) is not a warning.
+  function checkProctor(tick) {
+    if (Date.now() < proctorHoldUntil) return; // the test is still opening
+    if (RAG_STATE.proctorRulesOpen && isTestInProgress()) return; // not started yet: the start click enters full screen
+    // Submitting is not leaving. The wait while descriptive answers are graded is still the test (the review
+    // lets the student answer again), so leaving then counts: Alt+Tab during that wait was not caught.
+    if (RAG_STATE.mcqSubmitting || RAG_STATE.descFinalizing) return;
+    if (!isTestInProgress()) {
+      if (RAG_STATE.fsByTest && document.fullscreenElement && document.exitFullscreen) {
+        try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      }
+      RAG_STATE.fsByTest = false;
+      RAG_STATE.proctorAway = false;
+      lastingReason = ""; lastingTicks = 0;
+      return;
+    }
+    const focused = typeof document.hasFocus !== "function" || document.hasFocus();
+    const immediate = document.hidden ? "tab switched or minimised" : "";
+    const lasting = immediate ? ""
+      : (RAG_STATE.fsByTest && !document.fullscreenElement) ? "left full screen"
+      : (!document.fullscreenElement && isSplitScreen()) ? "split screen" // in real full screen the window covers the screen
+      : !focused ? "left the test window" : "";
+    if (!lasting) { lastingReason = ""; lastingTicks = 0; }
+    else if (tick) { lastingTicks = lasting === lastingReason ? lastingTicks + 1 : 1; lastingReason = lasting; }
+    // Another window (Alt+Tab, Win+Tab) counts on the first timer check; full screen / split screen need 2,
+    // because some browsers misreport those for a moment.
+    const reason = immediate || (lastingTicks >= (lasting === "left the test window" ? 1 : 2) ? lasting : "");
+    if (reason && !RAG_STATE.proctorAway) {
+      RAG_STATE.proctorAway = true;
+      RAG_STATE.proctorAwayReason = reason;
+      // Full screen closed by our own dialog: ask to return, but it is not a warning.
+      RAG_STATE.proctorAwayCounted = !(reason === "left full screen" && Date.now() < ownDialogUntil);
+      if (RAG_STATE.proctorAwayCounted) reportTabSwitch(reason);
+      refreshMentorView();
+    } else if (!immediate && !lasting && RAG_STATE.proctorAway) {
+      RAG_STATE.proctorAway = false;
+      refreshMentorView();
+    }
+  }
+  window.__pgProctorCheck = checkProctor;
+
+  function vivaPayload(extra) {
+    return Object.assign({
+      stage: RAG_STATE.mentorStage,
+      personaId: RAG_STATE.activePersona,
+      optKey: RAG_STATE.geminiKey || ""
+    }, extra || {});
+  }
+
+  // Moving on from an MCQ sends its latest choice (kept on the device at each click) through the
+  // save queue. Only the latest choice is sent, so clicks in between do not use up changes.
+  function startMcqEvaluation(idx) {
+    const q = (RAG_STATE.assessment.mcqs || [])[idx];
+    if (!q || RAG_STATE.mcqSubmitted || q.isLocked) return;
+    const rec = vivaStoreRead();
+    const it = rec.mcq[q.qid];
+    if (!it || it.state !== "pending") return;
+    // Send only the choice on screen: the device may still hold a click from before the test was reopened.
+    const shown = RAG_STATE.quizAnswers[q.qid];
+    if (shown === undefined || shown === null) { delete rec.mcq[q.qid]; vivaStoreWrite(rec); return; }
+    it.sel = shown;
+    const sending = vivaQueue.some(e => e.key === vivaStoreKey() && e.kind === "mcq" && e.qid === q.qid);
+    if (it.sel === q.lastSelected && !sending) { // back to the answer the server already has
+      it.state = "confirmed";
+      vivaStoreWrite(rec);
+      return;
+    }
+    enqueueVivaSave("mcq", q.qid);
+  }
+
+  // The server's own refusals (Mentor.js, Code.js, Security.js): sending again cannot change them.
+  // Every other error (busy, Sheets / Apps Script load errors, timeouts, network, sign-in) is retried.
+  // Whole phrases only: a Sheets error quotes a document id, which may contain e.g. "403".
+  const VIVA_REFUSAL_RE = /already (been answered|submitted|changed)|No attempts left|same answer you gave|fully correct|not assigned to this student|write an answer|Answer is too long|listed options|not found in question bank|Question is required|identity is required|Invalid parameters|currently locked|403 Forbidden/i;
+  const isVivaRefusal = err => VIVA_REFUSAL_RE.test(String((err && err.message) || err || ""));
+
+  function callServerWithRetry(action, payload, retriesLeft) {
+    retriesLeft = retriesLeft === undefined ? 2 : retriesLeft;
+    return callServer(action, payload).catch(err => {
+      if (retriesLeft <= 0 || isVivaRefusal(err)) throw err;
+      const delay = retriesLeft === 2 ? 3000 : 7000;
+      return new Promise(resolve => setTimeout(resolve, delay)).then(() => callServerWithRetry(action, payload, retriesLeft - 1));
+    });
+  }
+
+  // ---------- Answers kept on the device, sent one at a time until the server confirms ----------
+  // Record per test: { v: 1, updatedAt, mcq: { qid: { sel, state } }, desc: { qid: { text, draft, state, error } } },
+  // state "pending" | "confirmed" | "failed". The page keeps its own copy; storage only mirrors it,
+  // so the quiz still works when device storage is blocked (private mode, quota).
+  const VIVA_RETRY_MS = [3000, 7000, 15000]; // then every 30 s while the page is open
+  const vivaMem = {};
+  const vivaQueue = []; // { key, kind, qid, sel, stage, personaId }, oldest first; the head is being sent
+  const vivaIdleWaiters = [];
+  let vivaRunning = false;
+  let vivaFails = 0; // transient failures in a row
+
+  function vivaStoreKey() {
+    const a = RAG_STATE.currentAllocation;
+    const s = (window.APP && window.APP.session) || {};
+    return "pg_viva_" + (a && a.allocationId ? a.allocationId
+      : [RAG_STATE.mentorStage, RAG_STATE.activePersona, s.usn || s.identifier || s.email || ""].join("_"));
+  }
+
+  function vivaStoreRead(key) {
+    key = key || vivaStoreKey();
+    if (!vivaMem[key]) {
+      let rec = null;
+      try { rec = JSON.parse(SafeStorage.getItem(key) || "null"); } catch (e) {}
+      if (rec && rec.v === 1) { rec.mcq = rec.mcq || {}; rec.desc = rec.desc || {}; }
+      else rec = { v: 1, updatedAt: Date.now(), mcq: {}, desc: {} };
+      vivaMem[key] = rec;
+    }
+    return vivaMem[key];
+  }
+
+  function vivaStoreWrite(rec, key) {
+    key = key || vivaStoreKey();
+    vivaMem[key] = rec;
+    rec.updatedAt = Date.now();
+    try { SafeStorage.setItem(key, JSON.stringify(rec)); } catch (e) {}
+  }
+
+  // The device entry of a question (q.qid for MCQs, q.id for descriptive), or {}.
+  function vivaItem(kind, q) {
+    return vivaStoreRead()[kind][q.qid || q.id] || {};
+  }
+
+  function vivaPendingCount() { return vivaQueue.length; }
+
+  function vivaQueueIdle() {
+    return new Promise(resolve => (vivaQueue.length ? vivaIdleWaiters.push(resolve) : resolve()));
+  }
+  window.vivaQueueIdle = vivaQueueIdle;
+
+  // Remove a test's record from the device and from the page's copy; kept while any of its
+  // answers is still queued (e.g. a test ended by tab switches before they were sent).
+  function vivaStoreClear(key) {
+    key = key || vivaStoreKey();
+    if (vivaQueue.some(e => e.key === key)) return;
+    delete vivaMem[key];
+    try { SafeStorage.removeItem(key); } catch (e) {}
+  }
+
+  // Submit gate: resolves true once every queued answer is confirmed, false if the student cancels.
+  // No time limit: the queue keeps retrying while the page is open.
+  let vivaWaitCancel = null;
+  function waitForVivaSaves() {
+    if (!vivaPendingCount()) return Promise.resolve(true);
+    return new Promise(resolve => {
+      vivaWaitCancel = () => resolve(false);
+      vivaQueueIdle().then(() => resolve(true));
+      refreshMentorView();
+    }).then(ok => { vivaWaitCancel = null; return ok; });
+  }
+  window.cancelVivaWait = function () { const c = vivaWaitCancel; vivaWaitCancel = null; if (c) c(); };
+
+  // Bumped whenever the student leaves a test or opens one. A submit or wait started on a test stops
+  // silently once it changes: no dialog, no server call, no clearing (it would hit the wrong test).
+  let vivaVisit = 0;
+  function vivaTestGuard() { const v = vivaVisit; return () => v === vivaVisit; }
+  function leaveVivaTest() {
+    vivaVisit++;
+    window.cancelVivaWait();
+    Object.assign(RAG_STATE, { mcqSubmitting: false, descSubmitting: false, descFinalizing: false, descChecking: null });
+  }
+
+  // Opened on the review while an answer is still being checked: wait for it as Submit does
+  // (final submit stays blocked meanwhile).
+  async function waitForDescGrading() {
+    const here = vivaTestGuard(), descs = RAG_STATE.assessment.descriptives;
+    RAG_STATE.descChecking = { done: descs.filter(d => d.reviewStatus !== "evaluating").length, total: descs.length, slow: false };
+    try {
+      const res = await loadDescReview(here);
+      if (res) applyDescReview(res);
+    } catch (err) {
+      if (here() && window.toast) window.toast("Could not check your answers: " + (err.message || err), true);
+    } finally {
+      if (here()) { RAG_STATE.descChecking = null; refreshMentorView(); }
+    }
+  }
+
+  // Shown while a Submit waits: for the saves (can be cancelled), then for the grading.
+  function submitWaitNote() {
+    const n = vivaPendingCount(), c = RAG_STATE.descChecking;
+    const box = inner => `<div style="padding:12px 16px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:.86rem;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">${inner}</div>`;
+    if (vivaWaitCancel && n) return box(`<b>Saving ${n} answer${n === 1 ? "" : "s"} before submitting…</b><button type="button" class="btn secondary" style="padding:6px 14px;font-size:.82rem;font-weight:700" onclick="cancelVivaWait()">Cancel</button>`);
+    if (c) return box(`<span><b>Checking your answers… (${c.done} of ${c.total} done)</b>${c.slow ? " This is taking longer than usual: the AI checker is busy and keeps trying for a few minutes. Your answers are saved." : ""}</span>`);
+    return "";
+  }
+
+  // After a test loads: send again what the device holds but the server may not have (a reload or
+  // a closed page while saving). Answers the server refused stay failed and shown.
+  function restoreVivaFromDevice() {
+    const key = vivaStoreKey();
+    try { // records of other tests untouched for 7 days are removed (SafeStorage cannot list keys)
+      Object.keys(localStorage).filter(k => k.indexOf("pg_viva_") === 0 && k !== key).forEach(k => {
+        let old = null;
+        try { old = JSON.parse(SafeStorage.getItem(k) || "null"); } catch (e) {}
+        if (!(old && Date.now() - old.updatedAt < 7 * 864e5)) vivaStoreClear(k);
+      });
+    } catch (e) {}
+    if (RAG_STATE.mcqSubmitted && RAG_STATE.descSubmitted) return vivaStoreClear(key);
+    const rec = vivaStoreRead(key);
+    const a = RAG_STATE.assessment;
+    a.mcqs.forEach(q => {
+      const it = rec.mcq[q.qid];
+      if (!it || it.state !== "pending") return;
+      if (RAG_STATE.mcqSubmitted || q.isLocked || it.sel === q.lastSelected || q.options[it.sel] === undefined) {
+        it.state = "confirmed"; // nothing to send: the server's answer stands
+        return;
+      }
+      RAG_STATE.quizAnswers[q.qid] = it.sel;
+      enqueueVivaSave("mcq", q.qid);
+    });
+    // Every unconfirmed answer is sent again, in any phase; the server accepts it or refuses it (shown).
+    const resend = a.descriptives.map((d, i) => (rec.desc[d.id] && rec.desc[d.id].state === "pending" && rec.desc[d.id].text ? i : -1)).filter(i => i >= 0);
+    resend.forEach(i => enqueueVivaSave("desc", a.descriptives[i].id));
+    if (RAG_STATE.currentStep === "descriptive_review" && resend.length) {
+      // Reloaded during a reattempt round: back on it, showing the answers being sent; its Submit waits for them.
+      resend.forEach(i => {
+        const d = a.descriptives[i];
+        d.savedAnswer = d.lastAnswer; // what the server had before (as startDescReattempt)
+        RAG_STATE.descriptiveAnswers[d.id] = rec.desc[d.id].text;
+      });
+      Object.assign(RAG_STATE, { descQueue: resend, descQueuePos: resend.length - 1, currentStep: "descriptive" });
+    }
+    const answering = RAG_STATE.descPhase === "answering";
+    const cur = answering && a.descriptives[RAG_STATE.descQueuePos];
+    const draft = cur && !cur.attemptsCount && (rec.desc[cur.id] || {}).draft; // a half-written answer
+    if (typeof draft === "string") RAG_STATE.descriptiveAnswers[cur.id] = draft;
+    vivaStoreWrite(rec, key);
+  }
+
+  function enqueueVivaSave(kind, qid) {
+    const key = vivaStoreKey();
+    const rec = vivaStoreRead(key);
+    const it = rec[kind][qid] = rec[kind][qid] || {};
+    it.state = "pending";
+    delete it.error;
+    vivaStoreWrite(rec, key);
+    // The MCQ choice is fixed here (clicks after this are sent only when the student moves on again),
+    // and so is the test it belongs to: the student may open another test before it is sent.
+    const queued = vivaQueue.find(e => e.key === key && e.kind === kind && e.qid === qid);
+    if (queued) queued.sel = it.sel;
+    else vivaQueue.push({ key, kind, qid, sel: it.sel, stage: RAG_STATE.mentorStage, personaId: RAG_STATE.activePersona });
+    runVivaQueue();
+  }
+
+  // Re-render after a background save, but never under a student who is typing (it would drop the cursor).
+  // A render error must not stop the queue.
+  function vivaRefresh() {
+    try {
+      const ta = document.getElementById("desc-inp-active");
+      if (!ta || document.activeElement !== ta) refreshMentorView();
+    } catch (e) { console.warn("viva refresh failed:", e); }
+  }
+
+  async function runVivaQueue() {
+    if (vivaRunning) return;
+    vivaRunning = true;
+    try {
+      while (vivaQueue.length) {
+        const e = vivaQueue[0];
+        const it = vivaStoreRead(e.key)[e.kind][e.qid];
+        if (!it) { vivaQueue.shift(); continue; }
+        const sent = e.kind === "mcq" ? e.sel : it.text;
+        let res = null, err = null;
+        try {
+          res = await callServer(e.kind === "mcq" ? "submitStudentMcq" : "submitStudentDescriptive", vivaPayload(Object.assign(
+            { stage: e.stage, personaId: e.personaId, questionId: e.qid },
+            e.kind === "mcq" ? { selectedIndex: sent } : { studentAnswer: sent })));
+        } catch (x) { err = x; }
+        const msg = err ? String((err && err.message) || err) : "";
+        if (err && !isVivaRefusal(err)) {
+          vivaFails++;
+          vivaRefresh();
+          // ±25% so students hit by the same busy moment do not all retry at once
+          await new Promise(r => setTimeout(r, (VIVA_RETRY_MS[vivaFails - 1] || 30000) * (0.75 + Math.random() * 0.5)));
+          continue;
+        }
+        vivaFails = 0;
+        const rec = vivaStoreRead(e.key);
+        const now = rec[e.kind][e.qid] || {};
+        const list = (e.key === vivaStoreKey() && RAG_STATE.assessment[e.kind === "mcq" ? "mcqs" : "descriptives"]) || [];
+        const i = list.findIndex(q => (q.qid || q.id) === e.qid);
+        if (!err && i >= 0) {
+          try { applyVivaSaved(e.kind, list[i], i, sent, res || {}); } catch (x) { console.warn("viva apply failed:", x); }
+        }
+        if ((e.kind === "mcq" ? e.sel : now.text) !== sent) continue; // a newer answer was given meanwhile: send it
+        vivaQueue.shift();
+        if ((e.kind === "mcq" ? now.sel : now.text) === sent) { // else: a later click, sent when the student moves on
+          now.state = err ? "failed" : "confirmed";
+          if (err) {
+            now.error = msg;
+            if (i >= 0 && window.toast) window.toast("Q" + (i + 1) + " NOT saved: " + msg, true);
+          }
+        }
+        vivaStoreWrite(rec, e.key);
+        vivaRefresh();
+      }
+    } catch (x) {
+      console.warn("viva queue error:", x);
+    } finally {
+      vivaRunning = false;
+      if (!vivaQueue.length) vivaIdleWaiters.splice(0).forEach(r => r());
+      else setTimeout(runVivaQueue, VIVA_RETRY_MS[0]); // stopped by an unexpected error: keep going while the page is open
+    }
+  }
+
+  // Update the question from a confirmed save (as the direct save did before the queue).
+  function applyVivaSaved(kind, q, idx, sent, res) {
+    q.attemptsCount = res.attemptsCount;
+    q.attemptsLeft = res.attemptsLeft;
+    if (kind === "desc") {
+      q.savedAnswer = sent;
+      if (window.toast) window.toast("Q" + (idx + 1) + ": answer saved", false);
+      return;
+    }
+    q.bestScore = res.bestScore;
+    q.lastSelected = res.selectedIndex;
+    q.isLocked = res.isLocked;
+    if (res.resultHidden) {
+      q.resultHidden = true;
+      if (window.toast) window.toast("Q" + (idx + 1) + ": answer saved", false);
+      return;
+    }
+    q.lastIsCorrect = res.isCorrect;
+    q.hint = res.hint || "";
+    if (window.toast) {
+      window.toast(res.isCorrect
+        ? "Q" + (idx + 1) + ": Correct ✓"
+        : "Q" + (idx + 1) + ": Not correct yet — " + (res.attemptsLeft > 0 ? res.attemptsLeft + " attempt(s) left. Go back to see the hint." : "no attempts left."), !res.isCorrect);
+    }
+  }
+
+  // Status bar: "All answers saved" / "Saving N answers…" / waiting for the server.
+  function vivaSaveStatus(kind, list) {
+    const n = vivaPendingCount();
+    if (n && vivaFails >= 2) return `<span class="tag amber" style="font-weight:800">Waiting for the server (retrying)… your answers are kept on this device. Do not close this page.</span>`;
+    if (n) return `<span class="tag gray" style="font-weight:800">Saving ${n} answer${n === 1 ? "" : "s"}…</span>`;
+    return list.some(q => vivaItem(kind, q).state === "pending" || vivaItem(kind, q).state === "failed")
+      ? "" : `<span class="tag blue" style="font-weight:800">All answers saved</span>`;
+  }
+
+  function goToMcq(target) {
+    const mcqs = RAG_STATE.assessment.mcqs || [];
+    if (target < 0 || target >= mcqs.length || RAG_STATE.mcqSubmitting) return;
+    startMcqEvaluation(RAG_STATE.currentMcqIndex);
+    RAG_STATE.currentMcqIndex = target;
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+  }
+
+  window.mcqNext = function () { return goToMcq(RAG_STATE.currentMcqIndex + 1); };
+  window.mcqPrev = function () { return goToMcq(RAG_STATE.currentMcqIndex - 1); };
+  window.jumpToMcq = function (i) { return goToMcq(i); };
+
+  window.submitMcqQuiz = async function () {
+    if (RAG_STATE.mcqSubmitted || RAG_STATE.mcqSubmitting) return;
+    const here = vivaTestGuard();
+    startMcqEvaluation(RAG_STATE.currentMcqIndex);
+    RAG_STATE.mcqSubmitting = true;
+    refreshMentorView();
+    const saved = await waitForVivaSaves();
+    if (!here()) return; // the student left this test meanwhile
+
+    const mcqs = RAG_STATE.assessment.mcqs || [];
+    const picked = q => RAG_STATE.quizAnswers[q.qid] !== undefined && RAG_STATE.quizAnswers[q.qid] !== null;
+    const attempted = mcqs.filter(q => (q.attemptsCount || 0) > 0 || picked(q)).length;
+    const missing = mcqs.map((q, i) => ((q.attemptsCount || 0) > 0 || picked(q) ? null : "Q" + (i + 1))).filter(Boolean);
+    const msg = "Submit the MCQ quiz?\n\nAttempted: " + attempted + " of " + mcqs.length +
+      (missing.length ? "\nNOT attempted / not saved: " + missing.join(", ") + " (0 marks). Cancel to go back and answer them." : "") +
+      "\nAfter submitting you cannot change any answer.";
+    if (!saved || !(await pgConfirm(msg, "Submit MCQ quiz"))) { // cancelled while saving, or at the dialog: keep answering
+      RAG_STATE.mcqSubmitting = false;
+      refreshMentorView();
+      return;
+    }
+    try {
+      // Every selected answer goes with Submit, so a selection whose background save failed is
+      // still recorded. The server skips answers it already has; a retried submit is safe.
+      const answers = {};
+      mcqs.forEach(q => { if (picked(q)) answers[q.qid] = RAG_STATE.quizAnswers[q.qid]; });
+      const res = await callServerWithRetry("submitStudentMcqBatch", vivaPayload({ answers }));
+      if (!here()) return;
+      RAG_STATE.mcqSubmitted = true;
+      if (RAG_STATE.descSubmitted) vivaStoreClear(); // both parts submitted
+      (res.results || []).forEach(r => {
+        const q = mcqs.find(m => m.qid === r.questionId);
+        if (!q) return;
+        q.resultHidden = false;
+        q.correct = r.correctIndex;
+        q.explanation = r.explanation || "";
+        q.bestScore = r.scoreAwarded;
+        q.lastSelected = r.selectedIndex;
+        q.attemptsCount = r.attemptsCount;
+        q.isLocked = true;
+      });
+      if (window.toast) window.toast("MCQ quiz submitted. Marks: " + res.mcqScore + " / " + mcqs.length, false);
+      RAG_STATE.currentStep = "mcq_report";
+    } catch (err) {
+      if (here() && window.toast) window.toast("Could not submit: " + (err.message || err), true);
+    } finally {
+      if (here()) {
+        RAG_STATE.mcqSubmitting = false;
+        refreshMentorView();
+        try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+      }
+    }
+  };
+
+  
+
+
+
+
+
+
+  function isQuestionEcho(questionText, studentAnswer) {
+    if (!studentAnswer || typeof studentAnswer !== "string") return false;
+    const cleanQ = String(questionText || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    const cleanA = String(studentAnswer || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    if (!cleanA) return false;
+    if (cleanQ === cleanA) return true;
+    if (cleanA.length >= 20 && cleanQ.indexOf(cleanA) !== -1) return true;
+    if (cleanQ.length >= 20 && cleanA.indexOf(cleanQ) !== -1) {
+      const remaining = cleanA.replace(cleanQ, "").replace(/\s+/g, " ").trim();
+      if (remaining.length < 25) return true;
+    }
+    const stopWords = {
+      "the":1, "a":1, "an":1, "and":1, "or":1, "but":1, "in":1, "on":1, "at":1, "to":1, "for":1,
+      "of":1, "with":1, "by":1, "from":1, "up":1, "about":1, "into":1, "over":1, "after":1,
+      "is":1, "are":1, "was":1, "were":1, "be":1, "been":1, "being":1, "have":1, "has":1, "had":1,
+      "do":1, "does":1, "did":1, "can":1, "could":1, "will":1, "would":1, "shall":1, "should":1,
+      "may":1, "might":1, "must":1, "what":1, "how":1, "why":1, "which":1, "who":1, "whom":1, "where":1,
+      "when":1, "this":1, "that":1, "these":1, "those":1, "explain":1, "describe":1, "discuss":1,
+      "detail":1, "briefly":1, "state":1, "define":1, "mention":1, "give":1, "answer":1, "question":1,
+      "project":1, "system":1, "your":1, "you":1, "our":1, "we":1, "it":1, "its":1
+    };
+    const qWords = cleanQ.split(" ").filter(w => w.length > 2 && !stopWords[w]);
+    const aWords = cleanA.split(" ").filter(w => w.length > 2 && !stopWords[w]);
+    if (aWords.length === 0) return true;
+    const qWordSet = {};
+    for (let i = 0; i < qWords.length; i++) qWordSet[qWords[i]] = true;
+    let overlapCount = 0;
+    const novelWords = [];
+    for (let j = 0; j < aWords.length; j++) {
+      if (qWordSet[aWords[j]]) overlapCount++;
+      else novelWords.push(aWords[j]);
+    }
+    const overlapRatio = overlapCount / aWords.length;
+    if (overlapRatio >= 0.70 && novelWords.length < 3) return true;
+    if (overlapRatio >= 0.85 && novelWords.length < 5) return true;
+    return false;
+  }
+
+  // ---------- Descriptive quiz handlers: save on navigation, submit on the last question ----------
+  // Store the current descriptive answer on the device and queue it for the server (graded later,
+  // in the background; the student only learns correctness after submitting).
+  // Returns false only when the answer must be fixed first (it just repeats the question).
+  function startDescEvaluation(idx) {
+    const dq = (RAG_STATE.assessment.descriptives || [])[idx];
+    if (!dq || RAG_STATE.descSubmitted) return true;
+    if (descSavedThisRound(dq) && vivaItem("desc", dq).state !== "failed") return true; // read-only: never sent twice
+
+    const domInput = document.getElementById("desc-inp-active");
+    const raw = domInput && typeof domInput.value === "string" ? domInput.value : (RAG_STATE.descriptiveAnswers[dq.id] || "");
+    RAG_STATE.descriptiveAnswers[dq.id] = raw;
+    const text = String(raw || "").trim();
+    const rec = vivaStoreRead();
+    const it = rec.desc[dq.id] || {};
+    if (it.state === "failed" && dq.savedAnswer && text === dq.savedAnswer) { // back to the answer the server has
+      Object.assign(it, { text, state: "confirmed" });
+      delete it.error;
+      vivaStoreWrite(rec);
+    }
+    if (!text || (it.text === text && it.state === "confirmed") || (dq.savedAnswer && text === dq.savedAnswer)) return true;
+
+    if (isQuestionEcho(dq.prompt || "", text)) {
+      if (window.toast) window.toast("Please explain the answer in your own words rather than repeating the question.", true);
+      return false;
+    }
+
+    rec.desc[dq.id] = Object.assign(it, { text });
+    if (RAG_STATE.descPhase === "review") (RAG_STATE.descRoundSaved = RAG_STATE.descRoundSaved || {})[dq.id] = true;
+    enqueueVivaSave("desc", dq.id);
+    return true;
+  }
+
+  // Next keeps the answer on the device, queues it and moves on at once: it never waits for the server.
+  async function descAdvance() {
+    const queue = currentDescQueue();
+    const pos = RAG_STATE.descQueuePos || 0;
+    const idx = queue[pos];
+    if (pos >= queue.length - 1 || RAG_STATE.descSubmitting) return;
+    const dq = (RAG_STATE.assessment.descriptives || [])[idx];
+    const dom = document.getElementById("desc-inp-active");
+    const text = String((dom && typeof dom.value === "string") ? dom.value : (RAG_STATE.descriptiveAnswers[dq && dq.id] || "")).trim();
+    if (!text && !(dq && dq.attemptsCount) && !(await pgConfirm("You have not written an answer for Question " + (idx + 1) + ". Skip it? You can come back to it with the question numbers at the top.", "Skip"))) return;
+    if (RAG_STATE.descSubmitting || (RAG_STATE.descQueuePos || 0) !== pos) return; // something moved on while asking
+    if (!startDescEvaluation(idx)) return;
+    RAG_STATE.descQueuePos = pos + 1;
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+  }
+
+  // Ask the server for the review (correctness only). While answers are still being graded, or
+  // the server is too busy to answer (any error but a refusal), ask again every 10 s for as long
+  // as it takes, showing how many are done. Returns null if the student left the test `here`
+  // guards (the review must not be asked for another test).
+  async function loadDescReview(here) {
+    const started = Date.now();
+    for (;;) {
+      let res, busy = false;
+      try { res = await callServer("reviewStudentDescriptive", vivaPayload({})); }
+      catch (err) { if (isVivaRefusal(err)) throw err; busy = true; }
+      if (!here()) return null;
+      if (!busy && (!res || !res.pending)) return res;
+      if (!busy) {
+        const qs = res.questions || [];
+        RAG_STATE.descChecking = { done: qs.filter(q => q.status !== "evaluating").length, total: qs.length, slow: Date.now() - started > 180000 };
+      }
+      refreshMentorView();
+      await new Promise(r => setTimeout(r, 10000));
+      if (!here()) return null;
+    }
+  }
+
+  function applyDescReview(res) {
+    const descs = RAG_STATE.assessment.descriptives || [];
+    (res.questions || []).forEach(r => {
+      const dq = descs.find(d => d.id === r.questionId);
+      if (!dq) return;
+      dq.reviewStatus = r.status;
+      if (r.lastAnswer) dq.lastAnswer = r.lastAnswer;
+      dq.canReattempt = Boolean(r.canReattempt);
+      dq.latestHint = r.hint || "";
+      dq.attemptsCount = r.attemptsCount;
+      dq.attemptsLeft = r.attemptsLeft;
+    });
+    RAG_STATE.descPhase = "review";
+    RAG_STATE.reattemptPick = {};
+    RAG_STATE.currentStep = "descriptive_review";
+  }
+
+  window.toggleReattemptPick = function (i, checked) {
+    RAG_STATE.reattemptPick = RAG_STATE.reattemptPick || {};
+    RAG_STATE.reattemptPick[i] = Boolean(checked);
+    refreshMentorView();
+  };
+
+  window.startDescReattempt = function () {
+    const descs = RAG_STATE.assessment.descriptives || [];
+    const pick = RAG_STATE.reattemptPick || {};
+    const queue = descs.map((d, i) => (d.canReattempt && pick[i] !== false ? i : -1)).filter(i => i >= 0);
+    if (!queue.length) return;
+    // Start each reattempt from the student's own last answer to that question, or from text typed
+    // on this device and not saved (a reload, or a refused save). savedAnswer only ever holds the
+    // server's text: unsaved text in it would count as saved and never be sent.
+    queue.forEach(i => {
+      const dq = descs[i];
+      dq.savedAnswer = dq.lastAnswer || dq.savedAnswer || "";
+      RAG_STATE.descriptiveAnswers[dq.id] = vivaItem("desc", dq).draft || dq.savedAnswer || RAG_STATE.descriptiveAnswers[dq.id] || "";
+    });
+    RAG_STATE.descQueue = queue;
+    RAG_STATE.descQueuePos = 0;
+    RAG_STATE.descRoundSaved = {};
+    RAG_STATE.currentStep = "descriptive";
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+  };
+
+  // Final submit: sent once (button disabled; the server is also idempotent and grades nothing).
+  window.finalizeDescriptiveSubmission = async function () {
+    if (RAG_STATE.descFinalizing || RAG_STATE.descSubmitted || RAG_STATE.descChecking) return; // blocked while answers are checked
+    if (!(await pgConfirm("Submit the descriptive quiz and view your results?\n\nAfter this you cannot change any answer.", "Submit"))) return;
+    if (RAG_STATE.descFinalizing || RAG_STATE.descSubmitted) return;
+    const here = vivaTestGuard();
+    RAG_STATE.descFinalizing = true;
+    refreshMentorView();
+    const descs = RAG_STATE.assessment.descriptives || [];
+    try {
+      if (!(await waitForVivaSaves()) || !here()) return; // cancelled (keep reviewing) or left the test
+      const res = await callServerWithRetry("finalizeStudentDescriptive", vivaPayload({}));
+      if (!here()) return;
+      RAG_STATE.descSubmitted = true;
+      RAG_STATE.descPhase = "submitted";
+      if (RAG_STATE.mcqSubmitted) vivaStoreClear(); // both parts submitted
+      (res.results || []).forEach(r => {
+        const dq = descs.find(d => d.id === r.questionId);
+        if (!dq) return;
+        dq.bestScore = r.scoreAwarded;
+        dq.attemptsCount = r.attemptsCount;
+        dq.lastAnswer = r.answer;
+        dq.latestHint = r.hint || "";
+        dq.expectedAnswer = r.expectedAnswer || "";
+        dq.reviewStatus = r.status;
+        dq.needsReview = Boolean(r.needsReview);
+        dq.resultHidden = false;
+        dq.isLocked = true;
+      });
+      if (window.toast) window.toast("Descriptive quiz submitted. Marks: " + res.descScore + " / " + descs.length, false);
+      RAG_STATE.currentStep = "descriptive_report";
+    } catch (err) {
+      if (here() && window.toast) window.toast("Could not submit: " + (err.message || err), true);
+    } finally {
+      if (here()) {
+        RAG_STATE.descFinalizing = false;
+        refreshMentorView();
+        try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+      }
+    }
+  };
+
+  window.descNext = function () { return descAdvance(); };
+  window.descPrev = function () {};
+  // Move to any question of this round. Leaving a question saves what was typed (like Next);
+  // an empty one stays open for later, a saved one is shown read-only.
+  window.jumpToDesc = function (i) {
+    if (RAG_STATE.descSubmitting || RAG_STATE.descSubmitted) return;
+    const descs = RAG_STATE.assessment.descriptives || [];
+    const queue = currentDescQueue();
+    const pos = Math.min(RAG_STATE.descQueuePos || 0, queue.length - 1);
+    const to = queue.indexOf(i);
+    if (to < 0 || to === pos) return;
+    const cur = descs[queue[pos]];
+    if (cur && !descSavedThisRound(cur) && !startDescEvaluation(queue[pos])) return;
+    RAG_STATE.descQueuePos = to;
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+  };
+
+  // Submit at the end of a round: save the last answer, wait for grading, then show the review.
+  window.submitDescriptiveQuiz = async function () {
+    if (RAG_STATE.descSubmitted || RAG_STATE.descSubmitting) return;
+    const here = vivaTestGuard();
+    const descs = RAG_STATE.assessment.descriptives || [];
+    const queue = currentDescQueue();
+    const idx = queue[Math.min(RAG_STATE.descQueuePos || 0, queue.length - 1)];
+    if (!startDescEvaluation(idx)) return;
+
+    if (RAG_STATE.descPhase !== "review") {
+      const missing = descs.map((d, i) => ((d.attemptsCount || 0) > 0 || vivaItem("desc", d).state === "pending" ? null : "Q" + (i + 1))).filter(Boolean);
+      if (missing.length && !(await pgConfirm("Not answered: " + missing.join(", ") + ".\n\nSubmit your answers for checking? You can answer these after submitting.", "Submit"))) return;
+      if (RAG_STATE.descSubmitting || RAG_STATE.descSubmitted) return;
+    }
+
+    RAG_STATE.descSubmitting = true;
+    refreshMentorView();
+    try {
+      if (!(await waitForVivaSaves()) || !here()) return; // cancelled (keep answering) or left the test
+      const lastDq = descs[idx];
+      if (lastDq && vivaItem("desc", lastDq).state === "failed") return; // the reason is shown on the question; Submit retries
+      const res = await loadDescReview(here);
+      if (res) applyDescReview(res);
+    } catch (err) {
+      if (here() && window.toast) window.toast("Could not submit: " + (err.message || err), true);
+    } finally {
+      if (here()) {
+        RAG_STATE.descSubmitting = false;
+        RAG_STATE.descChecking = null;
+        refreshMentorView();
+        try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+      }
+    }
+  };
+
+
+  window.finalizeMcqReport = function () {
+    RAG_STATE.currentStep = "mcq_report";
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch(e) {}
+  };
+
+  window.setMentorStage = function (stageNum) {
+    leaveVivaTest();
+    RAG_STATE.mentorStage = Number(stageNum !== undefined ? stageNum : 0);
+    RAG_STATE.sessionActive = false;
+    RAG_STATE.currentAllocation = null;
+    RAG_STATE.assessmentQuestions = [];
+    RAG_STATE.descriptiveAnswers = {};
+    RAG_STATE.descriptiveScores = {};
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch(e) {}
+  };
+
+  window.backToPortfolio = function () {
+    if (window.APP && window.APP.mentorSplitOpen && typeof window.closeMentorSplit === "function") {
+      window.closeMentorSplit();
+    }
+    if (window.APP) {
+      window.APP.page = "portfolio";
+      if (typeof window.renderApp === "function") window.renderApp();
+    }
+  };
+
+  // History Modal handlers
+  window.openMentorHistoryModal = async function () {
+    RAG_STATE.transcriptCache = {}; // fresh transcripts each time the history is opened
+    RAG_STATE.transcriptError = null;
+    RAG_STATE.historyModalOpen = true;
+    RAG_STATE.historyLoading = true;
+    RAG_STATE.selectedHistoryDetail = null;
+    refreshMentorView();
+    try {
+      const proj = getProj();
+      const tid = (proj && proj.team && proj.team.team_id) || "03";
+      const userUsn = (window.APP && window.APP.session && (window.APP.session.usn || window.APP.session.identifier || window.APP.session.email)) || "";
+      const res = await callServer("getMentorHistory", { teamId: tid, studentUsn: userUsn });
+      RAG_STATE.testHistory = Array.isArray(res) ? res : (res && res.sessions ? res.sessions : (res && res.attempts ? res.attempts : []));
+    } catch (e) {
+      console.warn("getMentorHistory error:", e);
+    } finally {
+      RAG_STATE.historyLoading = false;
+      refreshMentorView();
+    }
+  };
+
+  window.closeMentorHistoryModal = function () {
+    RAG_STATE.historyModalOpen = false;
+    RAG_STATE.selectedHistoryDetail = null;
+    refreshMentorView();
+  };
+
+  window.viewSessionDetail = async function (sId) {
+    RAG_STATE.transcriptCache = RAG_STATE.transcriptCache || {};
+    if (RAG_STATE.transcriptLoadingId) return; // one request at a time; ignore repeated clicks
+    if (RAG_STATE.transcriptCache[sId]) {
+      RAG_STATE.selectedHistoryDetail = RAG_STATE.transcriptCache[sId];
+      refreshMentorView();
+      return;
+    }
+    RAG_STATE.transcriptLoadingId = sId;
+    RAG_STATE.transcriptError = null;
+    refreshMentorView();
+    try {
+      const detail = await callServer("getSessionDetail", { sessionId: sId });
+      if (!detail || detail.success === false) throw new Error((detail && detail.message) || "Transcript not found.");
+      RAG_STATE.transcriptCache[sId] = detail;
+      RAG_STATE.selectedHistoryDetail = detail;
+    } catch (e) {
+      RAG_STATE.transcriptError = { id: sId, message: (e && e.message) || String(e) };
+      if (window.toast) window.toast("Could not load the transcript: " + RAG_STATE.transcriptError.message, true);
+    } finally {
+      RAG_STATE.transcriptLoadingId = null;
+      refreshMentorView();
+    }
+  };
+
+  window.closeSessionDetail = function () {
+    RAG_STATE.selectedHistoryDetail = null;
+    refreshMentorView();
+  };
+
+  // ==================== IN-QUIZ GEMINI API KEY MODAL (NO OFFLINE BANK) ====================
+
+  window.openQuizApiKeyPromptModal = function (personaId, mode) {
+    let modal = document.getElementById("quiz-api-key-modal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "quiz-api-key-modal";
+      modal.className = "modal-backdrop";
+      modal.style.cssText = "display:flex;position:fixed;inset:0;background:rgba(15,23,42,0.7);z-index:999999;align-items:center;justify-content:center;backdrop-filter:blur(4px);padding:16px;box-sizing:border-box;";
+      document.body.appendChild(modal);
+    } else {
+      modal.style.display = "flex";
+    }
+
+    const personaName = (typeof PERSONAS !== "undefined" && PERSONAS[personaId] && PERSONAS[personaId].name) || "Technical Persona";
+    const modeLabel = mode === "descriptive" ? "Oral Viva Defense" : "Multiple Choice (MCQ)";
+
+    modal.innerHTML = `
+      <div class="modal-card" style="background:var(--surface,#ffffff);border:1.5px solid var(--line,#cbd5e1);border-radius:18px;max-width:520px;width:100%;padding:28px 24px;box-shadow:0 24px 48px rgba(0,0,0,0.3);position:relative;box-sizing:border-box;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:40px;height:40px;border-radius:10px;background:#eff6ff;color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;border:1px solid #bfdbfe;">
+              ✨
+            </div>
+            <div>
+              <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--ink,#0f172a);">
+                Gemini API Key Required
+              </h3>
+              <p style="margin:2px 0 0;font-size:12px;color:var(--muted,#64748b);font-weight:600;">
+                ${window.esc(personaName)} · ${modeLabel}
+              </p>
+            </div>
+          </div>
+          <button type="button" onclick="closeQuizApiKeyPromptModal()" style="border:none;background:transparent;cursor:pointer;color:var(--muted,#64748b);font-size:20px;line-height:1;padding:4px;">✕</button>
+        </div>
+
+        <p style="font-size:13px;color:#475569;line-height:1.55;margin:0 0 16px;">
+          To guarantee 100% dynamic, project-grounded questions with <b>no static offline question bank</b>, please provide your personal Google Gemini API key to begin.
+          You can create one for free at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" onclick="openAiStudioKeys()" style="color:#2563eb;font-weight:700">Google AI Studio ↗</a>.
+        </p>
+
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:16px;">
+          <label style="display:block;font-size:12.5px;font-weight:700;color:var(--ink,#0f172a);margin-bottom:6px;">
+            Google Gemini API Key
+          </label>
+          <div style="position:relative;display:flex;align-items:center;">
+            <input type="password" id="quiz-gemini-key-input" placeholder="e.g. AIzaSy..." autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px 80px 10px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;font-family:monospace;background:#ffffff;color:#0f172a;">
+            <button type="button" id="quiz-key-toggle-btn" onclick="toggleQuizKeyVisibility()" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:4px 8px;border:1px solid #cbd5e1;background:#f1f5f9;border-radius:5px;font-size:11px;font-weight:700;color:#475569;cursor:pointer;">
+              👁️ Show
+            </button>
+          </div>
+          <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;">
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" onclick="openAiStudioKeys()" style="font-size:12px;color:#2563eb;font-weight:700;text-decoration:underline;">
+              Get a free API key from Google AI Studio ↗
+            </a>
+          </div>
+        </div>
+
+        <div id="quiz-key-modal-status" style="margin-bottom:14px;"></div>
+
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button type="button" class="btn secondary" onclick="closeQuizApiKeyPromptModal()" style="padding:8px 16px;font-size:13px;font-weight:700;border-radius:8px;border:1.5px solid #cbd5e1;background:#fff;color:#334155;cursor:pointer;">
+            Cancel
+          </button>
+          <button type="button" class="btn primary" id="quiz-key-validate-btn" onclick="submitQuizApiKeyAndStart('${personaId}', '${mode}')" style="padding:8px 20px;font-size:13px;font-weight:700;border-radius:8px;background:#2563eb;color:#fff;border:none;cursor:pointer;box-shadow:0 2px 8px rgba(37,99,235,0.3);">
+            Validate &amp; Start Quiz →
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  // The AI Studio links open through script: in Brave the link inside Google's page frame was misread and
+  // opened the frame's own address + the text after the link ("Page not found"). The app's click handler
+  // cancels the link itself (an <a> with onclick) and this opens the real address in a new tab.
+  var AI_STUDIO_KEYS_URL_ = "https://aistudio.google.com/app/apikey";
+  window.openAiStudioKeys = function () {
+    let w = null;
+    try { w = window.open(AI_STUDIO_KEYS_URL_, "_blank"); if (w) w.opener = null; } catch (e) {}
+    if (!w && window.toast) window.toast("Open " + AI_STUDIO_KEYS_URL_ + " in a new tab to create your free key.", true);
+  };
+
+  window.closeQuizApiKeyPromptModal = function () {
+    const modal = document.getElementById("quiz-api-key-modal");
+    if (modal) modal.style.display = "none";
+  };
+
+  window.toggleQuizKeyVisibility = function () {
+    const inp = document.getElementById("quiz-gemini-key-input");
+    const btn = document.getElementById("quiz-key-toggle-btn");
+    if (!inp) return;
+    if (inp.type === "password") {
+      inp.type = "text";
+      if (btn) btn.textContent = "🙈 Hide";
+    } else {
+      inp.type = "password";
+      if (btn) btn.textContent = "👁️ Show";
+    }
+  };
+
+  window.submitQuizApiKeyAndStart = async function (personaId, mode) {
+    const inp = document.getElementById("quiz-gemini-key-input");
+    const statusEl = document.getElementById("quiz-key-modal-status");
+    const btn = document.getElementById("quiz-key-validate-btn");
+    const raw = String(inp ? inp.value : "").trim();
+
+    if (!raw || raw.length < 25 || !/^[a-zA-Z0-9_\-\.]+$/.test(raw)) {
+      if (statusEl) {
+        statusEl.innerHTML = `<div style="padding:8px 12px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:600">⚠️ Please enter a valid Gemini API key (starts with AIzaSy... or AQ...).</div>`;
+      }
+      return;
+    }
+
+    if (btn) { btn.disabled = true; btn.textContent = "Validating Key... ⏳"; }
+    if (statusEl) {
+      statusEl.innerHTML = `<div style="padding:8px 12px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12.5px;font-weight:600">Validating key with Google Gemini API... ⏳</div>`;
+    }
+
+    try {
+      const check = await checkGeminiKeyStatus(raw);
+      if (check.status === "invalid") throw new Error("This API key was rejected by Google (" + check.message + "). Please check the key and try again.");
+
+      // Valid key (or Gemini busy: the key is accepted). Saved in the ApiKeys sheet under this student,
+      // so later tests on any device find it; a failed save shows the error and asks again.
+      const sess = (window.APP && window.APP.session) || {};
+      const proj = getProj();
+      const tid = (proj && proj.team && proj.team.team_id) || (sess.teamId || sess.team_id) || "03";
+      try {
+        await window.callServer("saveTeamApiKey", { teamId: tid, key: raw });
+      } catch (saveErr) {
+        throw new Error("The key could not be saved on the server (" + ((saveErr && saveErr.message) || saveErr) + "). Please try again.");
+      }
+      if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true;
+      RAG_STATE.geminiKey = raw;
+
+      if (statusEl) {
+        statusEl.innerHTML = check.status === "busy"
+          ? `<div style="padding:8px 12px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-size:12.5px;font-weight:700">✅ Key accepted. Gemini is busy right now (${window.esc(check.message)}), but your key is saved. Starting the quiz...</div>`
+          : `<div style="padding:8px 12px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-size:12.5px;font-weight:700">✅ Key verified! Launching live Gemini quiz...</div>`;
+      }
+
+      setTimeout(() => {
+        closeQuizApiKeyPromptModal();
+        startAssessmentQuiz(personaId, mode);
+      }, 500);
+
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = "Validate & Start Quiz →"; }
+      if (statusEl) {
+        statusEl.innerHTML = `<div style="padding:8px 12px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:600">❌ ${window.esc(err.message || String(err))}</div>`;
+      }
+    }
+  };
+
+  window.startAssessmentQuiz = async function (personaId, mode) {
+    leaveVivaTest();
+    RAG_STATE.proctorAway = false;
+    RAG_STATE.proctorRulesOpen = isProctoredRole();
+    if (isProctoredRole()) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
+    if (personaId === "cs_foundations" || personaId === "foundations" || personaId === "algorithms") {
+      personaId = "core_cs";
+    }
+
+    let projCheck = getProj();
+    const stgNum = Number(RAG_STATE.mentorStage || 0);
+    // The project list carries no stage contents: load the team's portfolio before checking.
+    if (projCheck && !projCheck._portfolioSyncedAt && typeof window.refreshCurrentPortfolio_ === "function") {
+      try { await window.refreshCurrentPortfolio_(); } catch (e) {}
+      projCheck = getProj();
+    }
+    if (!checkStageHasDeliverables(projCheck, stgNum)) {
+      if (window.toast) {
+        window.toast("Stage " + stgNum + " deliverables not found. Assessment is locked until deliverables are submitted.", true);
+      } else {
+        alert("Stage " + stgNum + " deliverables not found. Please complete Stage deliverables in Team Portfolio first.");
+      }
+      return;
+    }
+
+    // A key this student saved earlier is in the ApiKeys sheet (the server reports it); otherwise ask for one.
+    const hasKey = (typeof window.hasUserGeminiApiKey === "function" && window.hasUserGeminiApiKey()) || Boolean(RAG_STATE.geminiKey);
+    if (!hasKey) {
+      openQuizApiKeyPromptModal(personaId, mode);
+      return;
+    }
+
+    RAG_STATE.activePersona = personaId;
+    RAG_STATE.sessionActive = true;
+    RAG_STATE.assessmentLoading = true;
+    RAG_STATE.loadingMode = mode;
+    RAG_STATE.currentStep = mode === "descriptive" ? "descriptive" : "mcq";
+    RAG_STATE.currentMcqIndex = 0;
+    RAG_STATE.currentDescIndex = 0;
+    RAG_STATE.assessment = { mcqs: [], descriptives: [] };
+    RAG_STATE.quizAnswers = {};
+    RAG_STATE.mcqSubmitting = false;
+    RAG_STATE.mcqEvaluating = false;
+    RAG_STATE.descSubmitting = false;
+    RAG_STATE.mcqSubmitted = false;
+    RAG_STATE.descSubmitted = false;
+    RAG_STATE.descriptiveAnswers = {};
+    RAG_STATE.descriptiveScores = {};
+    RAG_STATE.descriptiveEvaluating = {};
+    RAG_STATE.descriptiveEvalFailed = null;
+
+    const proj = getProj();
+    const tid = (proj && proj.team && proj.team.team_id) || "03";
+    const userUsn = (window.APP && window.APP.session && (window.APP.session.usn || window.APP.session.identifier || window.APP.session.email)) || "STUDENT_01";
+    const userName = (window.APP && window.APP.session && window.APP.session.name) || userUsn;
+
+    _startMentorLoaderProgress();
+    refreshMentorView();
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch(e) {}
+
+    try {
+      const res = await callServer("getStudentPersonaAssessment", {
+        teamId: tid,
+        stage: RAG_STATE.mentorStage,
+        personaId: personaId,
+        studentUsn: userUsn,
+        studentName: userName,
+        optKey: RAG_STATE.geminiKey || "",
+        isSandbox: Boolean(window.APP && window.APP.isSandbox)
+      });
+
+      if (res && res.success && res.mcqs && res.descriptives) {
+        RAG_STATE.currentAllocation = res;
+        RAG_STATE.tabSwitches = Number(res.tabSwitches || 0);
+        RAG_STATE.tabSwitchLimit = Number(res.tabSwitchLimit || 3);
+        RAG_STATE.proctorRemarks = res.proctorRemarks || "";
+        RAG_STATE.proctorEnded = false; // an ended part is already submitted; the other part stays open
+        RAG_STATE.mcqSubmitted = Boolean(res.mcqSubmitted);
+        RAG_STATE.descSubmitted = Boolean(res.descSubmitted);
+        RAG_STATE.maxAttemptsPerQuestion = res.maxAttemptsPerQuestion || 3;
+        const num = v => (v === null || v === undefined || v === "" ? null : Number(v));
+
+        RAG_STATE.assessment.mcqs = res.mcqs.map(m => ({
+          qid: m.questionId,
+          prompt: cleanQuestionText(m.questionText || "Question text unavailable."),
+          options: m.options || [],
+          difficulty: m.difficulty || "medium",
+          objective: m.assessmentObjective || "",
+          sourceRef: m.sourceRef || "",
+          attemptsCount: m.attemptsCount || 0,
+          maxAttempts: m.maxAttempts || 3,
+          attemptsLeft: m.attemptsLeft,
+          bestScore: Number(m.bestScore || 0),
+          resultHidden: Boolean(m.resultHidden),
+          lastSelected: num(m.lastSelected),
+          lastIsCorrect: m.lastIsCorrect,
+          isLocked: Boolean(m.isLocked),
+          hint: m.hint || "",
+          correct: num(m.correctIndex),
+          explanation: m.explanation || ""
+        }));
+        RAG_STATE.assessment.mcqs.forEach(q => {
+          if (q.lastSelected !== null) RAG_STATE.quizAnswers[q.qid] = q.lastSelected;
+        });
+
+        RAG_STATE.assessment.descriptives = res.descriptives.map(d => ({
+          id: d.questionId,
+          prompt: cleanQuestionText(d.questionText || "Descriptive prompt unavailable."),
+          difficulty: d.difficulty || "medium",
+          objective: d.assessmentObjective || "",
+          sourceRef: d.sourceRef || "",
+          attemptsCount: d.attemptsCount || 0,
+          maxAttempts: d.maxAttempts || 3,
+          attemptsLeft: d.attemptsLeft,
+          bestScore: Number(d.bestScore || 0),
+          lastScore: num(d.lastScore),
+          lastAnswer: d.lastAnswer || "",
+          latestHint: d.latestHint || "",
+          isLocked: Boolean(d.isLocked),
+          expectedAnswer: d.expectedAnswer || "",
+          reviewStatus: d.reviewStatus || "",
+          canReattempt: Boolean(d.canReattempt),
+          resultHidden: Boolean(d.resultHidden)
+        }));
+        RAG_STATE.descPhase = res.descPhase || (res.descSubmitted ? "submitted" : "answering");
+        RAG_STATE.descQueue = null;
+        RAG_STATE.reattemptPick = {};
+        // While answering, never pre-fill other questions' answers; resume at the first unanswered one.
+        if (RAG_STATE.descPhase === "answering") {
+          // An answer still pending on the device is sent again below, so it is not "open".
+          const firstOpen = RAG_STATE.assessment.descriptives.findIndex(d => !d.attemptsCount && vivaItem("desc", d).state !== "pending");
+          RAG_STATE.descQueuePos = firstOpen >= 0 ? firstOpen : Math.max(0, RAG_STATE.assessment.descriptives.length - 1);
+        } else {
+          RAG_STATE.descQueuePos = 0;
+        }
+
+        // A submitted quiz opens straight on its results
+        if (mode !== "descriptive" && RAG_STATE.mcqSubmitted) RAG_STATE.currentStep = "mcq_report";
+        if (mode === "descriptive" && RAG_STATE.descSubmitted) RAG_STATE.currentStep = "descriptive_report";
+        else if (mode === "descriptive" && RAG_STATE.descPhase === "review") RAG_STATE.currentStep = "descriptive_review";
+        try { restoreVivaFromDevice(); } catch (e) { console.warn("viva restore failed:", e); } // never blocks opening the test
+        try {
+          const leftKey = vivaStoreKey() + "_left";
+          if (localStorage.getItem(leftKey)) {
+            localStorage.removeItem(leftKey);
+            if (isTestInProgress()) reportTabSwitch("left the test page (reload or closed)");
+          }
+        } catch (e) {}
+        if (RAG_STATE.noFullscreen && isTestInProgress()) {
+          try { Promise.resolve(callServer("reportVivaNoFullscreen", vivaPayload())).catch(() => {}); } catch (e) {}
+        }
+        if (RAG_STATE.currentStep === "descriptive_review" && RAG_STATE.assessment.descriptives.some(d => d.reviewStatus === "evaluating")) waitForDescGrading();
+      }
+    } catch (err) {
+      console.error("Failed to load student assessment:", err);
+      RAG_STATE.sessionActive = false;
+      const msg = err && err.message ? err.message : String(err);
+      if (msg.indexOf("Assessment generation blocked") !== -1) {
+        alert("⚠️ Stage Deliverables Required:\n\n" + msg.replace(/^Error:\s*/, ""));
+      } else if (window.toast) {
+        window.toast("Error loading examination: " + msg, true);
+      }
+    } finally {
+      proctorHoldUntil = 0;
+      _stopMentorLoaderProgress();
+      RAG_STATE.assessmentLoading = false;
+      refreshMentorView();
+    }
+  };
+
+  // Draggable splitter handler
+  function initMentorSplitter() {
+    const handle = document.getElementById("mentor-split-handle");
+    const splitRoot = document.getElementById("workspace-split-root");
+    if (!handle || !splitRoot || handle.dataset.bound) return;
+    handle.dataset.bound = "true";
+    let dragging = false;
+    handle.addEventListener("mousedown", function () { dragging = true; });
+    document.addEventListener("mousemove", function (e) {
+      if (!dragging) return;
+      const rect = splitRoot.getBoundingClientRect();
+      const leftPct = Math.min(72, Math.max(35, ((e.clientX - rect.left) / rect.width) * 100));
+      splitRoot.style.gridTemplateColumns = leftPct + "% 6px 1fr";
+    });
+    document.addEventListener("mouseup", function () { dragging = false; });
+  }
+
+  
+  // Faculty Examination Matrix & Question Banks Modal
+  window.openFacultyMatrixModal = async function () {
+    const proj = getProj();
+    const tid = (proj && proj.team && proj.team.team_id) || "03";
+    RAG_STATE.facultyMatrixOpen = true;
+    RAG_STATE.facultyMatrixLoading = true;
+    RAG_STATE.facultyMatrixData = null;
+    RAG_STATE.facultyActiveTab = "students";
+    refreshMentorView();
+
+    try {
+      const res = await callServer("getFacultyTeamAllocations", {
+        teamId: tid,
+        stage: RAG_STATE.mentorStage
+      });
+      RAG_STATE.facultyMatrixData = res;
+    } catch (e) {
+      console.warn("getFacultyTeamAllocations error:", e);
+      if (window.toast) window.toast("Error loading faculty allocations: " + e.message, true);
+    } finally {
+      RAG_STATE.facultyMatrixLoading = false;
+      refreshMentorView();
+    }
+  };
+
+  window.closeFacultyMatrixModal = function () {
+    RAG_STATE.facultyMatrixOpen = false;
+    refreshMentorView();
+  };
+
+  window.setFacultyTab = async function (tab) {
+    RAG_STATE.facultyActiveTab = tab;
+    if (tab === "banks" && !RAG_STATE.facultyBankData) {
+      const proj = getProj();
+      const tid = (proj && proj.team && proj.team.team_id) || "03";
+      RAG_STATE.facultyBankLoading = true;
+      refreshMentorView();
+      try {
+        const bRes = await callServer("getFacultyQuestionBanks", {
+          teamId: tid,
+          stage: RAG_STATE.mentorStage,
+          personaId: "systems"
+        });
+        RAG_STATE.facultyBankData = bRes;
+      } catch (err) {
+        console.warn("getFacultyQuestionBanks error:", err);
+      } finally {
+        RAG_STATE.facultyBankLoading = false;
+      }
+    }
+    refreshMentorView();
+  };
+
+  function renderFacultyMatrixModal() {
+    if (!RAG_STATE.facultyMatrixOpen) return "";
+
+    const data = RAG_STATE.facultyMatrixData;
+    const students = (data && data.students) || [];
+    const activeTab = RAG_STATE.facultyActiveTab || "students";
+
+    return `
+      <div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(15,23,42,0.65);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px">
+        <div style="background:#ffffff;border-radius:18px;max-width:1050px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 40px rgba(0,0,0,0.2);overflow:hidden">
+          <!-- Modal Header -->
+          <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;background:#0c1938;color:#ffffff">
+            <div>
+              <h2 style="margin:0;font-size:1.25rem;font-weight:800;letter-spacing:-0.01em">
+                🎓 Faculty Assessment Matrix & Audit Trail
+              </h2>
+              <div style="font-size:.82rem;color:#94a3b8;margin-top:4px">
+                Stage ${RAG_STATE.mentorStage} Examination · 4-Student Disjoint Sets · Automatic Scoring Audit
+              </div>
+            </div>
+            <button type="button" style="background:transparent;border:none;color:#ffffff;font-size:1.6rem;cursor:pointer;padding:0 8px" onclick="closeFacultyMatrixModal()">✕</button>
+          </div>
+
+          <!-- Tabs -->
+          <div style="display:flex;border-bottom:1px solid #e2e8f0;background:#f8fafc;padding:0 24px">
+            <button type="button" style="padding:12px 18px;font-size:.88rem;font-weight:800;border:none;background:transparent;cursor:pointer;border-bottom:2.5px solid ${activeTab === 'students' ? '#2563eb' : 'transparent'};color:${activeTab === 'students' ? '#2563eb' : '#64748b'}" onclick="setFacultyTab('students')">
+              👥 4-Student Allocation & Scoring Matrix
+            </button>
+            <button type="button" style="padding:12px 18px;font-size:.88rem;font-weight:800;border:none;background:transparent;cursor:pointer;border-bottom:2.5px solid ${activeTab === 'banks' ? '#2563eb' : 'transparent'};color:${activeTab === 'banks' ? '#2563eb' : '#64748b'}" onclick="setFacultyTab('banks')">
+              📚 40-Question Shared Bank & Rubrics
+            </button>
+          </div>
+
+          <!-- Content Body -->
+          <div style="padding:24px;overflow-y:auto;flex:1">
+            ${RAG_STATE.facultyMatrixLoading ? `
+              <div style="text-align:center;padding:40px;color:#64748b;font-weight:600">
+                Loading Examination Matrix from Master Spreadsheet... ⏳
+              </div>
+            ` : (activeTab === "students" ? `
+              <div style="overflow-x:auto">
+                <table style="width:100%;border-collapse:collapse;font-size:.86rem;text-align:left">
+                  <thead>
+                    <tr style="background:#f1f5f9;border-bottom:2px solid #cbd5e1;color:#1e293b">
+                      <th style="padding:10px 12px;font-weight:800">Student USN & Name</th>
+                      <th style="padding:10px 12px;font-weight:800">Systems (/10)</th>
+                      <th style="padding:10px 12px;font-weight:800">Foundational CS (/10)</th>
+                      <th style="padding:10px 12px;font-weight:800">Theme (/10)</th>
+                      <th style="padding:10px 12px;font-weight:800">Stage Total (/30)</th>
+                      <th style="padding:10px 12px;font-weight:800">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${students.length === 0 ? `
+                      <tr><td colspan="6" style="padding:24px;text-align:center;color:#64748b">No student allocations recorded yet for this stage. Have students start their assessments.</td></tr>
+                    ` : students.map(st => {
+                      const sys = st.personas.systems || { totalScore: 0, mcqScore: 0, descScore: 0 };
+                      const core = st.personas.core_cs || { totalScore: 0, mcqScore: 0, descScore: 0 };
+                      const thm = st.personas.theme || { totalScore: 0, mcqScore: 0, descScore: 0 };
+                      return `
+                        <tr style="border-bottom:1px solid #e2e8f0">
+                          <td style="padding:12px">
+                            <strong style="color:#0f172a">${window.esc(st.studentName)}</strong><br>
+                            <span style="font-size:.76rem;color:#64748b">${window.esc(st.studentUsn)}</span>
+                          </td>
+                          <td style="padding:12px">
+                            <strong style="color:#2563eb">${sys.totalScore}/10</strong><br>
+                            <span style="font-size:.74rem;color:#64748b">M:${sys.mcqScore} | D:${sys.descScore}</span>
+                          </td>
+                          <td style="padding:12px">
+                            <strong style="color:#2563eb">${core.totalScore}/10</strong><br>
+                            <span style="font-size:.74rem;color:#64748b">M:${core.mcqScore} | D:${core.descScore}</span>
+                          </td>
+                          <td style="padding:12px">
+                            <strong style="color:#2563eb">${thm.totalScore}/10</strong><br>
+                            <span style="font-size:.74rem;color:#64748b">M:${thm.mcqScore} | D:${thm.descScore}</span>
+                          </td>
+                          <td style="padding:12px">
+                            <span class="tag blue" style="font-size:.88rem;font-weight:800">${st.stageTotal} / 30</span>
+                          </td>
+                          <td style="padding:12px">
+                            <button type="button" class="btn secondary" style="padding:4px 10px;font-size:.78rem;font-weight:700" onclick="alert('Student: ' + '${st.studentName}' + ' (Stage Total: ' + '${st.stageTotal}' + '/30). Allocations and attempts verified disjoint.')">Inspect</button>
+                          </td>
+                        </tr>
+                      `;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+            ` : `
+              <div>
+                <h4 style="margin:0 0 12px;font-size:.95rem;font-weight:800">40-Question Bank (Systems Thinking Sample)</h4>
+                ${RAG_STATE.facultyBankLoading ? "<p>Loading bank...</p>" : `
+                  <div style="font-size:.82rem;color:#64748b">
+                    ${((RAG_STATE.facultyBankData && RAG_STATE.facultyBankData.mcqs) || []).slice(0, 5).map((m, i) => `
+                      <div style="padding:10px;border-bottom:1px solid #f1f5f9;margin-bottom:8px">
+                        <strong>Q${i+1} [${m.difficulty.toUpperCase()}]:</strong> ${window.esc(m.questionText)}<br>
+                        <span style="color:#166534"><b>Answer:</b> ${window.esc(m.explanation)}</span>
+                      </div>
+                    `).join("")}
+                  </div>
+                `}
+              </div>
+            `)}
+          </div>
+
+          <!-- Modal Footer -->
+          <div style="padding:16px 24px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:flex-end">
+            <button type="button" class="btn primary" style="padding:8px 20px;font-weight:700" onclick="closeFacultyMatrixModal()">Close</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+
+  function refreshMentorView() {
+    if (window.APP && window.APP.mentorSplitOpen) {
+      const pane = document.getElementById("mentor-split-pane");
+      if (pane) pane.innerHTML = renderMentorInnerHtml();
+    } else if (window.APP && window.APP.page === "mentor" && typeof window.renderApp === "function") {
+      window.renderApp();
+    } else if (window.APP && window.APP.page) {
+      // Another page is open (Team Portfolio during a quiz): the quiz is drawn again when the student returns.
+      return;
+    } else {
+      const v = document.getElementById("main-view");
+      if (v) v.innerHTML = renderMentorInnerHtml();
+    }
+  }
+
+  window.renderMentorStudioPage = renderMentorInnerHtml;
+
+  // Initialize and load team pool
+  try {
+    loadTeamApiKeys();
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initMentorSplitter);
+    } else {
+      initMentorSplitter();
+    }
+    const v = document.getElementById("main-view");
+    if (v && window.APP && window.APP.page === "mentor") {
+      v.innerHTML = renderMentorInnerHtml();
+    }
+  } catch(e) { console.warn("rag_mentor init:", e); }
+
+})();
+
+</script>

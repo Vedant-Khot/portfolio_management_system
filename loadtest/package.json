@@ -1,0 +1,13 @@
+{
+  "name": "viva-loadtest",
+  "private": true,
+  "description": "Load test of the viva quiz on the sandbox deployment (see README.md)",
+  "scripts": {
+    "test10": "node run.js --students 10",
+    "test30": "node run.js --students 30",
+    "test60": "node run.js --students 60"
+  },
+  "devDependencies": {
+    "playwright": "1.49.1"
+  }
+}

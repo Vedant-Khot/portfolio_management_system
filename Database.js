@@ -1055,54 +1055,148 @@ function postDiscussionMessage_(payload, userEmail, userName, userRole) {
 }
 
 /**
- * Save an API key to the team's shared fallback pool
+ * Gemini keys live in the ApiKeys tab of the master database (owner's decision, Dec 2026: anyone who can
+ * open the spreadsheet sees them). One row per key and owner: key, teamId, ownerId (student USN, blank for
+ * team/server keys), addedBy, addedAt. teamId SERVER holds the server-wide key.
  */
-function saveTeamApiKey_(teamId, key, memberName) {
+var API_KEYS_SHEET_ = "ApiKeys";
+var SERVER_KEY_TEAM_ = "SERVER";
+
+/** Valid rows of the ApiKeys tab, newest first. */
+function apiKeyRows_() {
+  return getSheetRows_(API_KEYS_SHEET_).map(function (r) {
+    return { key: String(r.key || "").trim(), teamId: String(r.teamId || "").trim().toUpperCase(), ownerId: String(r.ownerId || "").trim().toUpperCase() };
+  }).filter(function (r) { return isValidGeminiKey_(r.key); }).reverse();
+}
+
+/** The distinct keys of rows matching `test`, newest first. */
+function apiKeysWhere_(test) {
+  var out = [];
+  apiKeyRows_().forEach(function (r) { if (test(r) && out.indexOf(r.key) === -1) out.push(r.key); });
+  return out;
+}
+
+/** The server-wide key (teamId SERVER), or "". */
+function serverGeminiKey_() {
+  return apiKeysWhere_(function (r) { return r.teamId === SERVER_KEY_TEAM_; })[0] || "";
+}
+
+/** The newest key this student entered, or "". */
+function studentGeminiKey_(usn) {
+  var id = String(usn || "").trim().toUpperCase();
+  return id ? (apiKeysWhere_(function (r) { return r.ownerId === id; })[0] || "") : "";
+}
+
+/** Every team's keys (not the server key), in sheet order by team: [{ teamId, key }]. */
+function allTeamGeminiKeys_() {
+  var seen = {}, out = [];
+  apiKeyRows_().slice().reverse().forEach(function (r) {
+    if (r.teamId === SERVER_KEY_TEAM_ || seen[r.teamId + "|" + r.key]) return;
+    seen[r.teamId + "|" + r.key] = 1;
+    out.push({ teamId: r.teamId, key: r.key });
+  });
+  return out.sort(function (a, b) { return a.teamId < b.teamId ? -1 : a.teamId > b.teamId ? 1 : 0; });
+}
+
+/**
+ * Save an API key to the team's pool (ApiKeys tab). ownerId: the student who entered it, so their
+ * next test finds it without asking again.
+ */
+function saveTeamApiKey_(teamId, key, memberName, ownerId) {
   var cleanTeam = String(teamId || "03").trim().toUpperCase();
   var cleanKey = String(key || "").trim();
-  if (!cleanKey || cleanKey.length < 25 || !/^[a-zA-Z0-9_\-\.]+$/.test(cleanKey)) {
+  if (!isValidGeminiKey_(cleanKey)) {
     throw new Error("Validation Error: Invalid Gemini API key format.");
   }
-  var props = PropertiesService.getScriptProperties();
-  var propKey = "TEAM_KEYS_" + cleanTeam;
-  var existingJson = props.getProperty(propKey);
-  var keyList = [];
-  if (existingJson) {
-    try { keyList = JSON.parse(existingJson); } catch (e) { keyList = []; }
-  }
-  if (!Array.isArray(keyList)) keyList = [];
-
-  // Deduplicate and push
-  if (keyList.indexOf(cleanKey) === -1) {
-    keyList.unshift(cleanKey);
-    if (keyList.length > 5) keyList = keyList.slice(0, 5);
-    props.setProperty(propKey, JSON.stringify(keyList));
-  }
-
+  var owner = String(ownerId || "").trim().toUpperCase();
+  withLock_(function () {
+    var exists = apiKeyRows_().some(function (r) { return r.key === cleanKey && r.teamId === cleanTeam && r.ownerId === owner; });
+    if (!exists) {
+      appendRow_(API_KEYS_SHEET_, { key: cleanKey, teamId: cleanTeam, ownerId: owner, addedBy: String(memberName || ""), addedAt: new Date().toISOString() });
+    }
+  });
+  var total = getTeamApiKeys_(cleanTeam).keys.length;
   return {
     success: true,
     teamId: cleanTeam,
-    totalKeys: keyList.length,
+    totalKeys: total,
     message: "API key registered in Team " + cleanTeam + " fallback pool."
   };
 }
 
 /**
- * Retrieve the active team API key pool
+ * Retrieve the team's API key pool (newest first)
  */
 function getTeamApiKeys_(teamId) {
   var cleanTeam = String(teamId || "03").trim().toUpperCase();
-  var props = PropertiesService.getScriptProperties();
-  var propKey = "TEAM_KEYS_" + cleanTeam;
-  var existingJson = props.getProperty(propKey);
-  var keyList = [];
-  if (existingJson) {
-    try { keyList = JSON.parse(existingJson); } catch (e) { keyList = []; }
-  }
-  if (!Array.isArray(keyList)) keyList = [];
   return {
     success: true,
     teamId: cleanTeam,
-    keys: keyList
+    keys: apiKeysWhere_(function (r) { return r.teamId === cleanTeam; })
   };
+}
+
+/** Script Properties that held keys before the ApiKeys tab: { name: [keys] } (unreadable JSON -> null). */
+function oldGeminiKeyProperties_() {
+  var all = PropertiesService.getScriptProperties().getProperties(), out = {};
+  Object.keys(all).forEach(function (name) {
+    if (name === "GEMINI_API_KEY") out[name] = [String(all[name] || "").trim()];
+    else if (name.indexOf("TEAM_KEYS_") === 0) {
+      try { out[name] = JSON.parse(all[name]) || []; } catch (e) { out[name] = null; }
+    }
+  });
+  return out;
+}
+
+/**
+ * Owner, from the Apps Script editor, once: copy GEMINI_API_KEY and every TEAM_KEYS_* pool from Script
+ * Properties into the ApiKeys tab. Safe to run again (copies are skipped). The properties are kept, because
+ * sandbox and production share them and an older deployment still reads them: once every deployment runs
+ * the ApiKeys code, run removeOldGeminiKeyProperties.
+ */
+function migrateGeminiKeysToSheet() {
+  assertOwnerContext_();
+  ensureExaminationTables_(true);
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var copied = 0, names = [];
+  function copy(teamId, key) {
+    key = String(key || "").trim();
+    if (!isValidGeminiKey_(key)) return;
+    var before = apiKeyRows_().length;
+    saveTeamApiKey_(teamId, key, "Migrated from Script Properties", "");
+    invalidateTable_(API_KEYS_SHEET_);
+    if (apiKeyRows_().length > before) copied++;
+  }
+  if (all.GEMINI_API_KEY) { copy(SERVER_KEY_TEAM_, all.GEMINI_API_KEY); names.push("GEMINI_API_KEY"); }
+  Object.keys(all).sort().forEach(function (name) {
+    if (name.indexOf("TEAM_KEYS_") !== 0) return;
+    var list = [];
+    try { list = JSON.parse(all[name]) || []; } catch (e) { Logger.log(name + " is not valid JSON; left in place."); return; }
+    // Oldest first, so the newest key ends up newest in the sheet too.
+    list.slice().reverse().forEach(function (k) { copy(name.slice(10), k); });
+    names.push(name);
+  });
+  invalidateTable_(API_KEYS_SHEET_);
+  var summary = { copied: copied, properties: names.length, keysInSheet: apiKeyRows_().length };
+  Logger.log(JSON.stringify(summary));
+  return summary;
+}
+
+/**
+ * Owner, after production and sandbox both run the ApiKeys code: delete GEMINI_API_KEY and TEAM_KEYS_*.
+ * Refuses (deletes nothing) while any of their keys is missing from the ApiKeys tab.
+ */
+function removeOldGeminiKeyProperties() {
+  assertOwnerContext_();
+  var old = oldGeminiKeyProperties_();
+  var inSheet = {};
+  apiKeyRows_().forEach(function (r) { inSheet[r.key] = 1; });
+  var missing = Object.keys(old).filter(function (name) {
+    return old[name] === null || old[name].some(function (k) { return isValidGeminiKey_(k) && !inSheet[String(k).trim()]; });
+  });
+  if (missing.length) throw new Error("Not deleted: run migrateGeminiKeysToSheet first (not yet in the ApiKeys tab: " + missing.join(", ") + ").");
+  var props = PropertiesService.getScriptProperties();
+  Object.keys(old).forEach(function (n) { props.deleteProperty(n); });
+  Logger.log("Deleted " + Object.keys(old).length + " key properties.");
+  return { deleted: Object.keys(old).length };
 }

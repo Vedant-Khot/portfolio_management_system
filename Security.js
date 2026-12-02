@@ -415,6 +415,7 @@ function scopeStudentPayload_(caller, payload) {
   payload.teamId = String(caller.teamId);
   payload.studentUsn = String(caller.usn).toUpperCase();
   payload.studentName = caller.name || caller.usn;
+  payload.optKey = studentGeminiKey_(caller.usn); // the key this student entered, from the ApiKeys sheet
   return payload;
 }
 

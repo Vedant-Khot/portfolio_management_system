@@ -218,6 +218,8 @@ function apiDispatcher(request) {
     // 2. Default-deny role policy (see ACTION_POLICY_ in Security.js)
     authorizeAction_(caller, action, payload);
     if (typeof payload !== "object" || payload === null) payload = { value: payload };
+    // Gemini keys come only from the ApiKeys sheet, never from the browser (scopeStudentPayload_ adds the student's own).
+    delete payload.optKey;
 
     // 3. Dispatch to appropriate domain module
     var data = null;
@@ -246,6 +248,7 @@ function apiDispatcher(request) {
           masterSheetUrl: (isHodCaller && masterBootstrap) ? masterBootstrap.getUrl() : "",
           masterSheetId: (isHodCaller && masterBootstrap) ? masterBootstrap.getId() : "",
           isSandbox: isSandboxReq,
+          hasGeminiKey: Boolean(caller && caller.usn && studentGeminiKey_(caller.usn)),
           featureFlags: {
             aiMentorEnabled: aiMentorEn,
             registerProjectEnabled: regProjEn,
@@ -457,7 +460,7 @@ function apiDispatcher(request) {
 
       case "saveTeamApiKey":
         var keyTeam = scopeTeamPayload_(caller, payload);
-        data = saveTeamApiKey_(keyTeam, payload.key, caller.name || "Student");
+        data = saveTeamApiKey_(keyTeam, payload.key, caller.name || "Student", caller.usn || "");
         break;
 
       case "getTeamApiKeys":
