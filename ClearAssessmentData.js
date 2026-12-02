@@ -126,3 +126,66 @@ function clearQuestionBanksOnly() {
   assertOwnerContext_();
   return withLock_(function () { return clearQuestionBanksOnly_(); });
 }
+
+/**
+ * Remove every test attempt of one division in one stage: its allocations, their answers and any faculty
+ * overrides of those answers. Question banks stay. Each touched table is copied first
+ * ("<table>_backup_<timestamp>"); if a copy fails, nothing is removed.
+ */
+function clearDivisionStageAttempts_(division, stage) {
+  var prefix = String(division || "").trim().toUpperCase() + "-";
+  var stg = Number(stage);
+  if (prefix.length < 2 || isNaN(stg)) throw new Error("Division and stage are required.");
+  var ss = getMasterSpreadsheet_();
+  var allocIds = {}, attemptIds = {};
+  var plan = [
+    ["StudentAllocations", function (r) {
+      var hit = String(r.teamId || "").trim().toUpperCase().indexOf(prefix) === 0 && hasCellValue_(r.stage) && Number(r.stage) === stg;
+      if (hit) allocIds[String(r.allocationId)] = 1;
+      return hit;
+    }],
+    ["StudentQuestionAttempts", function (r) {
+      var hit = Boolean(allocIds[String(r.allocationId)]);
+      if (hit) attemptIds[String(r.attemptId)] = 1;
+      return hit;
+    }],
+    ["FacultyScoreOverrides", function (r) { return Boolean(attemptIds[String(r.attemptId)]); }]
+  ];
+  var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmm");
+  var work = [];
+  plan.forEach(function (p) {
+    var sheet = ss.getSheetByName(p[0]);
+    if (!sheet || sheet.getLastRow() <= 1) return;
+    var values = sheet.getDataRange().getValues(), head = values[0], keep = [head], removed = 0;
+    values.slice(1).forEach(function (row) {
+      var obj = {};
+      head.forEach(function (h, i) { obj[h] = row[i]; });
+      if (p[1](obj)) removed++; else keep.push(row);
+    });
+    if (removed) work.push({ sheet: sheet, keep: keep, removed: removed, width: head.length });
+  });
+  var backups = work.map(function (w) {
+    try {
+      var copy = w.sheet.copyTo(ss);
+      copy.setName(w.sheet.getName() + "_backup_" + stamp);
+      return copy.getName();
+    } catch (e) {
+      throw new Error("Backup of " + w.sheet.getName() + " failed, so nothing was removed: " + e.message);
+    }
+  });
+  var report = work.map(function (w) {
+    w.sheet.deleteRows(2, w.sheet.getLastRow() - 1);
+    if (w.keep.length > 1) w.sheet.getRange(2, 1, w.keep.length - 1, w.width).setValues(w.keep.slice(1));
+    return { table: w.sheet.getName(), rowsRemoved: w.removed };
+  });
+  try { clearTableMemo_(); } catch (me) {}
+  var summary = { success: true, division: prefix.slice(0, -1), stage: stg, backups: backups, report: report };
+  Logger.log("clearDivisionStageAttempts: " + JSON.stringify(summary));
+  return summary;
+}
+
+/** Editor (Run menu): remove all Division B attempts of stage 0. */
+function clearDivisionBStage0() {
+  assertOwnerContext_();
+  return withLock_(function () { return clearDivisionStageAttempts_("B", 0); });
+}
