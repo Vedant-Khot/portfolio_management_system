@@ -1416,10 +1416,17 @@
 
   function proctorAwayScreen() {
     const n = Number(RAG_STATE.tabSwitches || 0) + (proctorReporting ? 1 : 0);
-    return `<div style="max-width:620px;margin:40px auto;padding:28px;border-radius:14px;background:#fef2f2;border:1.5px solid #fca5a5;text-align:center;color:#991b1b">
-      <div style="font-size:1.15rem;font-weight:800">${RAG_STATE.proctorAwayCounted === false ? "Full screen was closed" : `⚠ Warning ${n} of ${Number(RAG_STATE.tabSwitchLimit || 3)}: you left the test window`}</div>
-      <p style="margin:10px 0 18px;color:#7f1d1d">${RAG_STATE.proctorAwayCounted === false ? "This is not a warning. Return to full screen to continue." : "Reason: " + window.esc(RAG_STATE.proctorAwayReason || "") + ". Your answers are saved. Return to continue."}</p>
-      ${RAG_STATE.fsByTest ? `<button type="button" class="btn primary" style="padding:10px 22px;font-weight:700;border-radius:999px" onclick="resumeVivaFullscreen()">Return to full screen</button>` : ""}
+    const limit = Number(RAG_STATE.tabSwitchLimit || 3);
+    const counted = RAG_STATE.proctorAwayCounted !== false;
+    // A popup over the whole page (in-page: a browser alert would close full screen again).
+    return `<div style="position:fixed;inset:0;background:rgba(127,29,29,0.85);z-index:99998;display:flex;align-items:center;justify-content:center;padding:16px">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="pg-away-title" style="max-width:480px;width:100%;background:#fff;border-radius:16px;border:3px solid #dc2626;padding:26px;text-align:center;color:#991b1b;box-shadow:0 20px 50px rgba(0,0,0,.4)">
+        <div style="font-size:2.6rem;line-height:1">⛔</div>
+        <div id="pg-away-title" style="font-size:1.2rem;font-weight:800;margin-top:8px">${counted ? `Warning ${n} of ${limit}: you left the test window` : "Full screen was closed"}</div>
+        <p style="margin:10px 0 6px;color:#7f1d1d">${counted ? "Reason: " + window.esc(RAG_STATE.proctorAwayReason || "") + ". Your answers are saved." : "This is not a warning. Return to full screen to continue."}</p>
+        ${counted ? `<p style="margin:0 0 18px;font-weight:800">${n >= limit ? "The test is being ended." : `${limit - n} more and the test ends automatically.`}</p>` : `<div style="height:12px"></div>`}
+        ${RAG_STATE.fsByTest ? `<button type="button" class="btn primary" style="padding:10px 22px;font-weight:700;border-radius:999px;background:#dc2626" onclick="resumeVivaFullscreen()">Return to full screen</button>` : ""}
+      </div>
     </div>`;
   }
 
