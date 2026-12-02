@@ -2274,7 +2274,7 @@ function regradeUnfinishedDescAnswers_(allocationId, optKey, teamId) {
   var stuck = getAllocationAttempts_(allocationId).filter(function (a) {
     return isPendingDescAttempt_(a) && attemptAgeMs_(a) >= DESC_REGRADE_AFTER_MS_;
   });
-  if (!stuck.length) return 0; // nothing stuck: no lock
+  if (!stuck.length || isGradingPaused_()) return 0; // nothing stuck (no lock), or grading paused by the owner
   // Same grading as the background run (gradeDescBatch_ claims, grades all of them in one parallel request,
   // stores); the student's own key comes first.
   var r = gradeDescBatch_(stuck, teamId, 0, Date.now() + 40000, optKey);
@@ -3592,10 +3592,31 @@ function ensureGraderTrigger_() {
   cache.put("pg_grader_trigger", "1", 600);
 }
 
+/** Owner switch (Script Property GRADER_PAUSED): no AI grading at all; answers stay "being checked" until resumed. */
+function isGradingPaused_() {
+  return PropertiesService.getScriptProperties().getProperty("GRADER_PAUSED") === "true";
+}
+
+/** Owner, from the editor: pause all descriptive grading (sandbox and production share it). */
+function pauseVivaGrading() {
+  assertOwnerContext_();
+  PropertiesService.getScriptProperties().setProperty("GRADER_PAUSED", "true");
+  Logger.log("Grading paused. Waiting answers stay queued; run resumeVivaGrading to grade them.");
+}
+
+/** Owner, from the editor: resume grading; the next grader run (within about a minute) works through the queue. */
+function resumeVivaGrading() {
+  assertOwnerContext_();
+  PropertiesService.getScriptProperties().deleteProperty("GRADER_PAUSED");
+  try { ensureGraderTrigger_(); } catch (e) { Logger.log("ensureGraderTrigger_: " + e.message); }
+  Logger.log("Grading resumed.");
+}
+
 /** Trigger handler: grades pending descriptive answers; removes its trigger after 10 idle minutes. */
 function runVivaGrader(e) {
   // A time-driven trigger may see a blank active user on personal accounts, so its event also passes.
   if (!(e && e.triggerUid)) assertOwnerContext_();
+  if (isGradingPaused_()) return; // trigger kept: grading continues as soon as it is resumed
   var cache = CacheService.getScriptCache();
   var busy = withLock_(function () {
     if (cache.get("pg_grader_running")) return true;

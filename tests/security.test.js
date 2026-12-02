@@ -31,7 +31,7 @@ test("only intended entry points are callable through google.script.run", () => 
     "authorizeMailApp", "authorizeProjectGatePermissions",
     "clearAllStudentAssessmentData", "clearQuestionBanksOnly", "migrateRosterToSheets",
     "standardizeFacultyEmails", "resetStudentPasswordsToDefault", "runVivaGrader", "prepareAllQuestionBanks", "archiveOldQuestionBanks",
-    "checkAllGeminiKeys", "migrateGeminiKeysToSheet", "removeOldGeminiKeyProperties"
+    "checkAllGeminiKeys", "migrateGeminiKeysToSheet", "removeOldGeminiKeyProperties", "pauseVivaGrading", "resumeVivaGrading"
   ]);
   const exposed = [];
   const files = SERVER_FILES;

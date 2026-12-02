@@ -767,3 +767,22 @@ test("old key properties are deleted only once every key is in the ApiKeys sheet
   assert.equal(props.getProperty("TEAM_KEYS_A-03"), null);
   assert.equal(g.ctx.serverGeminiKey_(), KEY_A, "keys still served from the sheet");
 });
+
+test("owner pause: no grading by the background run or the review screen; resume grades the queue", () => {
+  const g = setup(() => 200);
+  g.ctx.Session.getActiveUser = () => ({ getEmail: () => "o@x" }); g.ctx.Session.getEffectiveUser = () => ({ getEmail: () => "o@x" });
+  g.ctx.pauseVivaGrading();
+  const a = g.call("getStudentPersonaAssessment", {}).data;
+  const qid = a.descriptives[0].questionId;
+  g.call("submitStudentDescriptive", { questionId: qid, studentAnswer: ANSWER });
+  g.ctx.runVivaGrader({ triggerUid: "t" });
+  const att = () => { g.ctx.clearTableMemo_(); return g.ctx.summarizeQuestionAttempts_(g.ctx.getAllocationAttempts_(a.allocationId), qid, "descriptive").last; };
+  assert.equal(g.seen.length, 0, "no Gemini call while paused");
+  const old = new Date(Date.now() - 10 * 60 * 1000).toISOString(); // old enough for the review screen to grade it itself
+  g.ctx.updateRow_("StudentQuestionAttempts", "attemptId", att().attemptId, { submittedAt: old });
+  assert.equal(g.call("reviewStudentDescriptive", {}).data.pending, true, "review waits while paused");
+  assert.equal(g.seen.length, 0);
+  g.ctx.resumeVivaGrading();
+  g.ctx.runVivaGrader({ triggerUid: "t" });
+  assert.equal(att().grader, "ai", "graded after resume");
+});
