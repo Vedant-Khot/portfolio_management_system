@@ -831,3 +831,12 @@ test("key check before a test: a key Google rejects is reported, marked not work
   listCode = 200;
   assert.equal(g.call("checkMyGeminiKey", {}).data.ok, true);
 });
+
+test("a per-day quota is not retried for minutes; a busy model still is", () => {
+  const g = setup(() => 200);
+  const fresh = { submittedAt: new Date().toISOString() };
+  const ev = err => ({ grader: "rule", aiError: err });
+  assert.ok(g.ctx.keepTryingAi_(ev("3.6-flash 429 per-day limit 20"), fresh), "per-day only: fall back now");
+  assert.equal(g.ctx.keepTryingAi_(ev("3.5-flash 503; 3.6-flash 429 per-day limit 20"), fresh), null, "503 too: keep trying");
+  assert.equal(g.ctx.keepTryingAi_(ev("429 per-minute limit 10, retry 23s"), fresh), null);
+});

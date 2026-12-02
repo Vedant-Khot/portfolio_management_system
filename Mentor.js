@@ -2270,9 +2270,11 @@ var DESC_REGRADE_AFTER_MS_ = 45 * 1000; // the background run had its chance; th
 // Gemini outages (HTTP 503 "overloaded", 429) usually last a few minutes (30 Nov: 11:08-11:20 UTC).
 // Within this window an answer the AI could not grade stays "being checked" and the next grader run
 // (every minute) tries again; only after it is the keyword fallback used and flagged for faculty.
-var MT_AI_RETRY_WINDOW_MS_ = 6 * 60 * 1000;
+var MT_AI_RETRY_WINDOW_MS_ = 3 * 60 * 1000;
 function keepTryingAi_(ev, attempt) {
-  var busy = Boolean(ev) && ev.grader === "rule" && /\b(429|5\d\d)\b|time budget|timed? ?out|empty AI response|network|address unavailable/i.test(String(ev.aiError || ""));
+  // A per-day quota does not come back within minutes: waiting on it only delays the student.
+  var err = String((ev && ev.aiError) || "").replace(/429 per-day[^,;|]*/gi, "");
+  var busy = Boolean(ev) && ev.grader === "rule" && /\b(429|5\d\d)\b|time budget|timed? ?out|empty AI response|network|address unavailable/i.test(err);
   return busy && attemptAgeMs_(attempt) < MT_AI_RETRY_WINDOW_MS_ ? null : ev; // a missing key is not temporary
 }
 

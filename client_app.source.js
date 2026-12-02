@@ -4537,42 +4537,19 @@ window.toggleTheme = function () {
     }
 
     try {
-      const cascadeModels = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash"];
-      let lastErr = null;
-      let ok = false;
-
-      for (let m = 0; m < cascadeModels.length; m++) {
-        const mName = cascadeModels[m];
-        const testUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + mName + ":generateContent?key=" + encodeURIComponent(raw);
+      // Same check as the server's checkStudentGeminiKey_: "list models" uses no generation quota and
+      // does not depend on model names. Only 400/401/403 reject the key; busy (429/5xx) or no answer keeps it.
+      let resp = null;
+      try {
+        resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=" + encodeURIComponent(raw));
+      } catch (e) {}
+      if (resp && (resp.status === 400 || resp.status === 401 || resp.status === 403)) {
+        let errMsg = "HTTP " + resp.status;
         try {
-          const resp = await fetch(testUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: "Hello" }] }],
-              generationConfig: { maxOutputTokens: 5 }
-            })
-          });
-
-          const isHighDemandOrQuota = (resp.status === 429 || resp.status === 503);
-          if (resp.ok || isHighDemandOrQuota) {
-            ok = true;
-            break;
-          } else {
-            let errMsg = "HTTP " + resp.status;
-            try {
-              const errData = await resp.json();
-              if (errData && errData.error && errData.error.message) errMsg = errData.error.message;
-            } catch (e) {}
-            lastErr = new Error(errMsg);
-          }
-        } catch (e) {
-          lastErr = e;
-        }
-      }
-
-      if (!ok) {
-        throw (lastErr || new Error("Google Gemini connection rejected."));
+          const errData = await resp.json();
+          if (errData && errData.error && errData.error.message) errMsg = errData.error.message;
+        } catch (e) {}
+        throw new Error(errMsg);
       }
 
       const sess = (APP && APP.session) || {};
