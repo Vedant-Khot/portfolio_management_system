@@ -117,7 +117,7 @@ var COHORT_STUDENTS_COMPACT = [
   ["01FE24BCI008", "Vageesh Mathad", "B-11", 1, 4],
   ["01FE24BCI012", "Mehak sayed Yusuf", "B-11", 0, 4],
   ["01FE24BCI021", "Joel Biju", "B-11", 0, 4],
-  ["01FE22BCI007", "Ishani", "B-11", 0, 4], // new admission, added 30 Nov
+  ["01FE22BCI009", "Ishani", "B-11", 0, 4], // new admission, added 30 Nov (USN fixed from 007)
   ["01FE24BCI011", "Adarsh MR", "B-12", 1, 4],
   ["01FE24BCI097", "Krish Janagekar", "B-12", 0, 4],
   ["01FE25BCI704", "Vivek Raikar", "B-12", 0, 4],

@@ -123,12 +123,12 @@ test("login diagnostics: reasons are logged and the HOD check pinpoints the caus
   assert.match(call(ctx, "adminDiagnoseLogin", { identifier: STUDENT }, student).error, /^403/);
 });
 
-test("new admission Ishani (01FE22BCI007) logs in as a member of team B-11", () => {
+test("new admission Ishani (01FE22BCI009) logs in as a member of team B-11", () => {
   const { ctx } = createGas();
-  const r = ctx.authenticateUser_("01fe22bci007", "12345");
+  const r = ctx.authenticateUser_("01fe22bci009", "12345");
   assert.equal(r.success, true, r.message);
   assert.equal(r.session.role, "Student");
   assert.equal(r.session.teamId, "B-11");
   const team = ctx.getCohortProjects_().find(p => p.team.team_id === "B-11");
-  assert.ok(team.members.some(m => m.usn === "01FE22BCI007" && m.name === "Ishani"));
+  assert.ok(team.members.some(m => m.usn === "01FE22BCI009" && m.name === "Ishani"));
 });
