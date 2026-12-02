@@ -864,6 +864,15 @@ To put the latest on production (includes everything since v238):
 - **Owner tools:** `migrateGeminiKeysToSheet` copies `GEMINI_API_KEY` + `TEAM_KEYS_*` into the tab and keeps the properties (sandbox and production share them; an older deployment still reads them); a second run does nothing. `removeOldGeminiKeyProperties` deletes them afterwards and refuses while any of their keys is missing from the tab. The test harness runs the migration for keys given as Script Properties.
 - **Effect:** migrated keys have no owner, so each student enters their key once more.
 
+### v285-v288 (2026-12-02): ApiKeys rollout, grading pause, key check before every test; v288 on Sandbox + Production
+
+- v285 sandbox: ApiKeys sheet. Owner ran `migrateGeminiKeysToSheet`; later deleted all server/team keys, so only students' own keys are used.
+- v286 sandbox: owner switch `pauseVivaGrading` / `resumeVivaGrading` (Script Property `GRADER_PAUSED`).
+- Slow grading diagnosed from the attempt rows: 3.5/3.8-flash 503, 3.6-flash `429 per-day limit 20` (free tier); answers waited 7-9 min (6-min retry window + 7-min claims). Gemini capacity is the cause; billing on a key or many student keys is the fix.
+- `checkAllGeminiKeys` hung on a 3.6-flash request and lost everything at 6 min; now writes per key and records "no answer" (`b069c00`). Its timeout error printed a full key: that key must be replaced.
+- v287 (teammate) = GitHub before `b069c00`. v288 (`45d5a05`): before every test the server checks the student's key with Google (`checkMyGeminiKey`, list-models call); a rejected key (400/401/403) opens the key box with the reason and is marked `invalidAt` / `invalidReason` in ApiKeys and never used again; 429/5xx keep it.
+- Workflow agreed: pull from GitHub → code → push GitHub → reconcile again → clasp push / deploy.
+
 ### 6. Still open
 
 - [ ] **ApiKeys rollout:** deploy to the sandbox → run `migrateGeminiKeysToSheet` (grading has no keys until then) → try a test → production → `removeOldGeminiKeyProperties`; then rotate the keys (visible to everyone with the spreadsheet); a sandbox sheet copy (`SANDBOX_MASTER_SHEET_ID`) needs its own `ApiKeys` tab.
