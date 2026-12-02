@@ -29,7 +29,7 @@ test("only intended entry points are callable through google.script.run", () => 
   const allowed = new Set([
     "doGet", "include", "loadPageHtml", "loadClientAppBundle", "apiDispatcher",
     "authorizeMailApp", "authorizeProjectGatePermissions",
-    "clearAllStudentAssessmentData", "clearDivisionBStage0", "clearDivisionBStages1And2", "clearQuestionBanksOnly", "migrateRosterToSheets",
+    "clearAllStudentAssessmentData", "clearDivisionBStage0", "clearDivisionBStages1And2", "regradeKeywordAnswersB", "regradeKeywordAnswersAll", "clearQuestionBanksOnly", "migrateRosterToSheets",
     "standardizeFacultyEmails", "resetStudentPasswordsToDefault", "runVivaGrader", "prepareAllQuestionBanks", "archiveOldQuestionBanks",
     "checkAllGeminiKeys", "migrateGeminiKeysToSheet", "removeOldGeminiKeyProperties", "pauseVivaGrading", "resumeVivaGrading"
   ]);
@@ -49,6 +49,7 @@ test("owner-only maintenance functions reject web visitors", () => {
   assert.throws(() => ctx.clearAllStudentAssessmentData(), /403/);
   assert.throws(() => ctx.clearDivisionBStage0(), /403/);
   assert.throws(() => ctx.clearDivisionBStages1And2(), /403/);
+  assert.throws(() => ctx.regradeKeywordAnswersB(), /403/);
   assert.throws(() => ctx.authorizeMailApp(), /403/);
 });
 

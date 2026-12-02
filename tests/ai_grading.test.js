@@ -851,3 +851,23 @@ test("while Gemini is busy, the waiting student is told why and the answer stays
   assert.equal(r.pending, true);
   assert.match(r.aiError, /503/);
 });
+
+test("bulk re-grade: keyword-graded answers get the AI mark when the AI answers; otherwise they stay as they are", () => {
+  let aiUp = false;
+  const g = setup(() => (aiUp ? 200 : 503), { teamKeys: [KEY_B] });
+  g.ctx.MT_AI_RETRY_WINDOW_MS_ = 0;
+  const { attempt } = answerFirst(g);
+  assert.equal(attempt.grader, "rule");
+  g.ctx.clearTableMemo_();
+  const down = g.ctx.regradeKeywordAnswers_(60000, "");
+  assert.deepEqual([down.regraded, down.remaining], [0, 1], "AI still down: the keyword mark stays");
+  aiUp = true;
+  g.ctx.clearTableMemo_();
+  assert.deepEqual([g.ctx.regradeKeywordAnswers_(60000, "B-").regraded], [0], "another division is not touched");
+  const up = g.ctx.regradeKeywordAnswers_(60000, "");
+  assert.deepEqual([up.regraded, up.remaining], [1, 0]);
+  g.ctx.clearTableMemo_();
+  const row = g.ctx.getSheetRows_("StudentQuestionAttempts").find(r => r.attemptId === attempt.attemptId);
+  assert.equal(row.grader, "ai");
+  assert.doesNotMatch(String(row.progressiveHint), /Needs faculty review/);
+});

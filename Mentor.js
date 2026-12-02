@@ -2587,6 +2587,12 @@ function regradeDescriptiveAttempt_(caller, payload) {
   if (ev.grader !== "ai") {
     return { success: false, regraded: false, message: "The AI is still unavailable, so the answer was not re-graded. Please try again later or set the mark manually." };
   }
+  storeAiRegrade_(attemptId, alloc.allocationId, ev);
+  return { success: true, regraded: true, scoreAwarded: ev.scoreAwarded, message: "Re-graded by AI: " + ev.scoreAwarded + " / 1 mark." };
+}
+
+/** The AI grade replaces a keyword grade (clears the review flag) and the test total is recomputed. */
+function storeAiRegrade_(attemptId, allocationId, ev) {
   withLock_(function () {
     updateRow_(MT.SHEETS.attempts, "attemptId", attemptId, {
       isCorrect: ev.scoreAwarded === 1,
@@ -2595,9 +2601,57 @@ function regradeDescriptiveAttempt_(caller, payload) {
       progressiveHint: ev.progressiveHint,
       grader: "ai"
     });
-    recomputeAllocationScores_(alloc.allocationId);
+    recomputeAllocationScores_(allocationId);
   });
-  return { success: true, regraded: true, scoreAwarded: ev.scoreAwarded, message: "Re-graded by AI: " + ev.scoreAwarded + " / 1 mark." };
+}
+
+/**
+ * Every keyword-graded answer still flagged for faculty review is graded again by the AI (keys rotate:
+ * the team's, then other teams'). The AI mark replaces the keyword mark; when the AI does not answer,
+ * the keyword mark stays for the next run. Answers under 3 words are skipped (the AI would give 0 too).
+ * Stops before budgetMs, and after 8 AI failures in a row (keys out of quota: run again later).
+ */
+var REGRADE_MAX_FAILS_IN_ROW_ = 8;
+function regradeKeywordAnswers_(budgetMs, divisionPrefix) {
+  var deadline = Date.now() + (budgetMs || 4.5 * 60 * 1000);
+  var prefix = String(divisionPrefix || "").toUpperCase();
+  var teamOf = {};
+  getSheetRows_(MT.SHEETS.allocations).forEach(function (al) { teamOf[String(al.allocationId)] = String(al.teamId || ""); });
+  var todo = getSheetRows_(MT.SHEETS.attempts).filter(function (a) {
+    var team = teamOf[String(a.allocationId)];
+    return a.type === "descriptive" && String(a.grader || "") === "rule" && attemptNeedsReview_(a) && !isPendingDescAttempt_(a) &&
+      team !== undefined && team.toUpperCase().indexOf(prefix) === 0 &&
+      (String(a.responseAnswer || "").match(/[A-Za-z]{2,}/g) || []).length >= 3;
+  });
+  var out = { regraded: 0, aiFailed: 0, remaining: 0, stoppedEarly: "", lastError: "" };
+  var failsInRow = 0;
+  for (var i = 0; i < todo.length; i++) {
+    if (Date.now() > deadline - 30000) { out.stoppedEarly = "time limit: run again"; break; }
+    if (failsInRow >= REGRADE_MAX_FAILS_IN_ROW_) { out.stoppedEarly = "AI not answering (keys busy or out of quota): run again later"; break; }
+    var a = todo[i], q = getBankQuestion_(a.questionId);
+    if (!q) continue;
+    var ev = evaluateDescriptiveAnswer_(q, String(a.responseAnswer || ""), "", teamOf[String(a.allocationId)]);
+    if (ev.grader === "ai") { storeAiRegrade_(a.attemptId, a.allocationId, ev); out.regraded++; failsInRow = 0; }
+    else { out.aiFailed++; failsInRow++; out.lastError = String(ev.aiError || ""); }
+  }
+  out.remaining = todo.length - out.regraded;
+  return out;
+}
+
+/** Owner, from the editor: AI re-grade of Division B's keyword-graded answers. Run again until remaining is 0. */
+function regradeKeywordAnswersB() {
+  assertOwnerContext_();
+  var r = regradeKeywordAnswers_(null, "B-");
+  Logger.log("regradeKeywordAnswers (B): " + JSON.stringify(r));
+  return r;
+}
+
+/** Owner, from the editor: the same for every division. */
+function regradeKeywordAnswersAll() {
+  assertOwnerContext_();
+  var r = regradeKeywordAnswers_(null, "");
+  Logger.log("regradeKeywordAnswers (all): " + JSON.stringify(r));
+  return r;
 }
 
 function evaluateDescriptiveAnswer_(question, studentAnswer, optKey, teamId) {
