@@ -129,7 +129,9 @@
     selectedHistoryDetail: null,
     serverSession: null,
     sessionId: null,
-    descriptiveEvalFailed: null
+    descriptiveEvalFailed: null,
+    completedQuizzes: {},
+    completionLoadedFor: ""
   };
 
   // Expose RAG_STATE globally so that inline handlers and window-level actions can access it
@@ -445,7 +447,56 @@
     }, 0);
   }
 
+  function normalizePersonaKey(id) {
+    const pid = String(id || "systems").trim().toLowerCase();
+    return (pid === "cs_foundations" || pid === "foundations" || pid === "algorithms") ? "core_cs" : pid;
+  }
+
+  function markQuizCompleted(stageNum, personaId, mode, done) {
+    RAG_STATE.completedQuizzes = RAG_STATE.completedQuizzes || {};
+    const k = Number(stageNum || 0) + "|" + normalizePersonaKey(personaId);
+    const entry = RAG_STATE.completedQuizzes[k] || (RAG_STATE.completedQuizzes[k] = { mcq: false, desc: false });
+    entry[mode === "descriptive" ? "desc" : "mcq"] = Boolean(done);
+  }
+
+  function isQuizCompleted(stageNum, personaId, mode) {
+    const k = Number(stageNum || 0) + "|" + normalizePersonaKey(personaId);
+    const entry = RAG_STATE.completedQuizzes && RAG_STATE.completedQuizzes[k];
+    return Boolean(entry && entry[mode === "descriptive" ? "desc" : "mcq"]);
+  }
+
+  function syncCompletedQuizzesFromHistory(sessions) {
+    (Array.isArray(sessions) ? sessions : []).forEach(s => {
+      if (!s || s.stage === undefined || !s.personaId) return;
+      if (s.mcqSubmitted) markQuizCompleted(s.stage, s.personaId, "mcq", true);
+      if (s.descSubmitted) markQuizCompleted(s.stage, s.personaId, "descriptive", true);
+    });
+  }
+
+  function loadCompletedQuizzes(proj) {
+    const role = window.APP && window.APP.session && window.APP.session.role;
+    if ((role !== "Student" && role !== "Team Lead") || typeof window.callServer !== "function") return;
+    const tid = String((proj && proj.team && proj.team.team_id) || (proj && proj.project_id) || "").trim();
+    const userUsn = String((window.APP && window.APP.session && (window.APP.session.usn || window.APP.session.identifier || window.APP.session.email)) || "").trim();
+    if (!tid || !userUsn) return;
+    const key = tid + "|" + userUsn.toUpperCase();
+    if (RAG_STATE.completionLoadedFor === key || RAG_STATE.completionLoadingFor === key) return;
+    RAG_STATE.completionLoadingFor = key;
+    setTimeout(() => {
+      callServer("getMentorHistory", { teamId: tid, studentUsn: userUsn })
+        .then(res => {
+          const list = Array.isArray(res) ? res : (res && res.sessions ? res.sessions : (res && res.attempts ? res.attempts : []));
+          syncCompletedQuizzesFromHistory(list);
+          RAG_STATE.completionLoadedFor = key;
+          if (!RAG_STATE.sessionActive) refreshMentorView();
+        })
+        .catch(err => console.warn("[AI Mentor] completion status:", err && err.message))
+        .finally(() => { if (RAG_STATE.completionLoadingFor === key) RAG_STATE.completionLoadingFor = ""; });
+    }, 0);
+  }
+
   function renderPersonaSelectionScreen(proj) {
+    loadCompletedQuizzes(proj);
     scheduleQuestionBankWarmup(proj);
     const hasKey = Boolean(RAG_STATE.geminiKey || (RAG_STATE.teamKeyPool && RAG_STATE.teamKeyPool.length));
     const title = proj.project_title || "Mini RDBMS Engine with Query Processing & Transaction Support";
@@ -644,7 +695,17 @@
 
         <!-- 3 Active Personas Grid -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:20px;${!hasData ? 'opacity:0.75' : ''}">
-          ${MENTOR_PERSONAS.map(p => `
+          ${MENTOR_PERSONAS.map(p => {
+            const mcqDone = hasData && isQuizCompleted(stageNum, p.id, "mcq");
+            const descDone = hasData && isQuizCompleted(stageNum, p.id, "descriptive");
+            const mcqBg = mcqDone ? "#16a34a" : "#ffffff";
+            const mcqBorder = mcqDone ? "#16a34a" : "#2563eb";
+            const mcqColor = mcqDone ? "#ffffff" : "#2563eb";
+            const mcqHover = mcqDone ? "#15803d" : "#eff6ff";
+            const descBg = descDone ? "#16a34a" : "#2563eb";
+            const descBorder = descDone ? "#16a34a" : "#2563eb";
+            const descHover = descDone ? "#15803d" : "#1d4ed8";
+            return `
             <div style="padding:22px;border:1.5px solid var(--line,#cbd5e1);border-radius:14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:190px;transition:box-shadow .15s ease" onmouseover="this.style.boxShadow='0 4px 12px rgba(0,0,0,0.05)'" onmouseout="this.style.boxShadow='none'">
               <div>
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
@@ -656,10 +717,10 @@
               </div>
               <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid #f1f5f9">
                 ${hasData ? `
-                  <button type="button" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid #2563eb;background:#ffffff;color:#2563eb;font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='#ffffff'" onclick="startAssessmentQuiz('${p.id}', 'mcq')">
+                  <button type="button" data-quiz-done="${mcqDone ? '1' : '0'}" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid ${mcqBorder};background:${mcqBg};color:${mcqColor};font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='${mcqHover}'" onmouseout="this.style.background='${mcqBg}'" onclick="startAssessmentQuiz('${p.id}', 'mcq')">
                     MCQ (5 Qs · 5M)
                   </button>
-                  <button type="button" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid #2563eb;background:#2563eb;color:#ffffff;font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" onclick="startAssessmentQuiz('${p.id}', 'descriptive')">
+                  <button type="button" data-quiz-done="${descDone ? '1' : '0'}" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid ${descBorder};background:${descBg};color:#ffffff;font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='${descHover}'" onmouseout="this.style.background='${descBg}'" onclick="startAssessmentQuiz('${p.id}', 'descriptive')">
                     DESC QUIZ (5 Qs · 5M)
                   </button>
                 ` : `
@@ -669,7 +730,7 @@
                 `}
               </div>
             </div>
-          `).join("")}
+          `; }).join("")}
         </div>
       </div>
     `;
@@ -1421,6 +1482,7 @@
         const mode = (RAG_STATE.currentStep === "mcq") ? "mcq" : "descriptive";
         RAG_STATE.proctorRemarks = res.remarks || "";
         if (mode === "mcq") RAG_STATE.mcqSubmitted = true; else RAG_STATE.descSubmitted = true; // only this part ended
+        markQuizCompleted(RAG_STATE.mentorStage, RAG_STATE.activePersona, mode, true);
         await pgConfirm("Your " + (mode === "mcq" ? "MCQ" : "descriptive") + " quiz has been ended because you left the test window " + res.count + " times.\n\nYour saved answers were submitted." +
           (mode === "mcq" ? "\nThe descriptive quiz of this persona is still open." : ""), "OK", null);
         if (typeof window.startAssessmentQuiz === "function") {
@@ -1935,6 +1997,7 @@
       const res = await callServerWithRetry("submitStudentMcqBatch", vivaPayload({ answers }));
       if (!here()) return;
       RAG_STATE.mcqSubmitted = true;
+      markQuizCompleted(RAG_STATE.mentorStage, RAG_STATE.activePersona, "mcq", true);
       if (RAG_STATE.descSubmitted) vivaStoreClear(); // both parts submitted
       (res.results || []).forEach(r => {
         const q = mcqs.find(m => m.qid === r.questionId);
@@ -2136,6 +2199,7 @@
       if (!here()) return;
       RAG_STATE.descSubmitted = true;
       RAG_STATE.descPhase = "submitted";
+      markQuizCompleted(RAG_STATE.mentorStage, RAG_STATE.activePersona, "descriptive", true);
       if (RAG_STATE.mcqSubmitted) vivaStoreClear(); // both parts submitted
       (res.results || []).forEach(r => {
         const dq = descs.find(d => d.id === r.questionId);
@@ -2547,6 +2611,8 @@
         RAG_STATE.proctorEnded = false; // an ended part is already submitted; the other part stays open
         RAG_STATE.mcqSubmitted = Boolean(res.mcqSubmitted);
         RAG_STATE.descSubmitted = Boolean(res.descSubmitted);
+        markQuizCompleted(RAG_STATE.mentorStage, personaId, "mcq", RAG_STATE.mcqSubmitted);
+        markQuizCompleted(RAG_STATE.mentorStage, personaId, "descriptive", RAG_STATE.descSubmitted);
         RAG_STATE.maxAttemptsPerQuestion = res.maxAttemptsPerQuestion || 3;
         const num = v => (v === null || v === undefined || v === "" ? null : Number(v));
 

@@ -1042,3 +1042,45 @@ test("the device record is kept while answers are still queued (test ended by ta
   release();
   await win.vivaQueueIdle();
 });
+
+test("launchpad greens completed MCQ / descriptive buttons without changing their text to Completed", async () => {
+  const client = loadClient((action) => {
+    if (action === "getMentorHistory") {
+      return Promise.resolve([
+        { stage: 0, personaId: "systems", mcqSubmitted: true, descSubmitted: false },
+        { stage: 0, personaId: "core_cs", mcqSubmitted: false, descSubmitted: true }
+      ]);
+    }
+    return Promise.resolve({});
+  });
+  const { win, state, pane } = client;
+  win.getCurrentProject = () => ({
+    project_title: "Mini Kernel",
+    project_id: "PROJ-A03",
+    team: { team_id: "A-03" },
+    stages: [{ stage_number: 0, fields: { problem: "Valid problem statement with enough detail" } }]
+  });
+  state.mentorStage = 0;
+  state.sessionActive = false;
+  pane.innerHTML = win.renderMentorStudioPage();
+  await flush();
+
+  const html = pane.innerHTML;
+  assert.doesNotMatch(html, /Completed/i, "no 'Completed' label added to quiz buttons");
+  const sysMcq = html.match(/<button[^>]*onclick="startAssessmentQuiz\('systems', 'mcq'\)"[^>]*>[\s\S]*?<\/button>/)[0];
+  const sysDesc = html.match(/<button[^>]*onclick="startAssessmentQuiz\('systems', 'descriptive'\)"[^>]*>[\s\S]*?<\/button>/)[0];
+  const coreMcq = html.match(/<button[^>]*onclick="startAssessmentQuiz\('core_cs', 'mcq'\)"[^>]*>[\s\S]*?<\/button>/)[0];
+  const coreDesc = html.match(/<button[^>]*onclick="startAssessmentQuiz\('core_cs', 'descriptive'\)"[^>]*>[\s\S]*?<\/button>/)[0];
+
+  assert.match(sysMcq, /data-quiz-done="1"/);
+  assert.match(sysMcq, /background:#16a34a/);
+  assert.match(sysMcq, /MCQ \(5 Qs · 5M\)/);
+  assert.match(sysDesc, /data-quiz-done="0"/);
+  assert.match(sysDesc, /background:#2563eb/);
+
+  assert.match(coreMcq, /data-quiz-done="0"/);
+  assert.match(coreMcq, /background:#ffffff/);
+  assert.match(coreDesc, /data-quiz-done="1"/);
+  assert.match(coreDesc, /background:#16a34a/);
+  assert.match(coreDesc, /DESC QUIZ \(5 Qs · 5M\)/);
+});

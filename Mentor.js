@@ -3129,16 +3129,21 @@ function getMentorHistory_(caller, payload) {
     for (var i = 0; i < allocations.length; i++) {
       var a = allocations[i];
       if (resolveTeamId_(a.teamId) === tid && (!studentUsn || String(a.studentUsn).toUpperCase() === studentUsn)) {
-        var pName = (PERSONAS[a.persona] && PERSONAS[a.persona].name) || a.persona || "Systems Thinking";
+        var pid = normalizePersonaId_(a.persona);
+        var pName = (PERSONAS[pid] && PERSONAS[pid].name) || a.persona || "Systems Thinking";
         // Marks of a quiz that is not submitted yet stay hidden
-        var mcqShown = MT.MCQ_SHOW_FEEDBACK || hasCellValue_(a.mcqSubmittedAt);
-        var descShown = hasCellValue_(a.descSubmittedAt);
+        var mcqDone = hasCellValue_(a.mcqSubmittedAt);
+        var descDone = hasCellValue_(a.descSubmittedAt);
+        var mcqShown = MT.MCQ_SHOW_FEEDBACK || mcqDone;
+        var descShown = descDone;
         sessions.push({
           sessionId: a.allocationId,
           id: a.allocationId,
           persona: pName,
-          personaId: a.persona,
+          personaId: pid,
           stage: a.stage,
+          mcqSubmitted: mcqDone,
+          descSubmitted: descDone,
           type: "Three-Persona Assessment (MCQ: " + (mcqShown ? (a.mcqScore || 0) : "–") + "/5 | Viva: " + (descShown ? (a.descScore || 0) : "–") + "/5)",
           totalScore: (mcqShown ? Number(a.mcqScore || 0) : 0) + (descShown ? Number(a.descScore || 0) : 0),
           maxScore: 10,
