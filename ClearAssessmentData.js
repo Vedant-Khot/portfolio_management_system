@@ -151,7 +151,7 @@ function clearDivisionStageAttempts_(division, stage) {
     }],
     ["FacultyScoreOverrides", function (r) { return Boolean(attemptIds[String(r.attemptId)]); }]
   ];
-  var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmm");
+  var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
   var work = [];
   plan.forEach(function (p) {
     var sheet = ss.getSheetByName(p[0]);
