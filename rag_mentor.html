@@ -287,43 +287,25 @@
     try {
       const check = await checkGeminiKeyStatus(raw);
       if (check.status === "invalid") throw new Error("API key rejected by Google: " + check.message);
-      const cascadeRes = { success: true, busy: check.status === "busy" };
-
-      if (cascadeRes && cascadeRes.success) {
-        RAG_STATE.geminiKey = raw;
-        RAG_STATE.keyValidationStatus = "valid";
-        RAG_STATE.keyValidationMessage = cascadeRes.busy
-          ? "✅ API key saved. Gemini is busy right now (too many requests), so it could not be fully checked; it will be used automatically."
-          : "✅ Valid Gemini API Key! Active in your evaluation pool.";
-
-        const proj = getProj();
-        const tid = (proj && proj.team && proj.team.team_id) || "A-03";
-        if (typeof window.callServer === "function") {
-          window.callServer("saveTeamApiKey", { teamId: tid, key: raw }).then(() => { if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true; }).catch(() => {});
-        }
-        if (!RAG_STATE.teamKeyPool.includes(raw)) {
-          RAG_STATE.teamKeyPool.unshift(raw);
-        }
+      // Success is shown only once the key is in the ApiKeys sheet; a failed save is reported, not hidden.
+      const sess = (window.APP && window.APP.session) || {};
+      const proj = getProj();
+      const tid = (proj && proj.team && proj.team.team_id) || (sess.teamId || sess.team_id) || "03";
+      try {
+        await window.callServer("saveTeamApiKey", { teamId: tid, key: raw });
+      } catch (saveErr) {
+        throw new Error("The key could not be saved on the server (" + ((saveErr && saveErr.message) || saveErr) + "). Please try again.");
       }
+      if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true;
+      RAG_STATE.geminiKey = raw;
+      RAG_STATE.keyValidationStatus = "valid";
+      RAG_STATE.keyValidationMessage = check.status === "busy"
+        ? "✅ API key saved. Gemini is busy right now (too many requests), so it could not be fully checked; it will be used automatically."
+        : "✅ Valid Gemini API Key! Saved for your tests.";
+      if (!RAG_STATE.teamKeyPool.includes(raw)) RAG_STATE.teamKeyPool.unshift(raw);
     } catch (e) {
-      const isHighDemandOrQuota = /429|503|high demand|quota|rate limit|resource_exhausted/i.test(e.message);
-      if (isHighDemandOrQuota) {
-        RAG_STATE.geminiKey = raw;
-        RAG_STATE.keyValidationStatus = "valid";
-        RAG_STATE.keyValidationMessage = "✅ Valid Gemini API Key Accepted! (Notice: Model is experiencing peak traffic; automated 3.5 -> 3.6 fallback active).";
-
-        const proj = getProj();
-        const tid = (proj && proj.team && proj.team.team_id) || "A-03";
-        if (typeof window.callServer === "function") {
-          window.callServer("saveTeamApiKey", { teamId: tid, key: raw }).then(() => { if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true; }).catch(() => {});
-        }
-        if (!RAG_STATE.teamKeyPool.includes(raw)) {
-          RAG_STATE.teamKeyPool.unshift(raw);
-        }
-      } else {
-        RAG_STATE.keyValidationStatus = "invalid";
-        RAG_STATE.keyValidationMessage = "❌ Gemini API Error: " + e.message;
-      }
+      RAG_STATE.keyValidationStatus = "invalid";
+      RAG_STATE.keyValidationMessage = "❌ " + e.message;
     }
     refreshMentorView();
   }
