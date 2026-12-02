@@ -271,3 +271,34 @@ test("portfolio: a failed stage-data load retries once, then shows an error with
   win.renderApp();
   assert.doesNotMatch(app.text(), /Could not load/);
 });
+
+test("portfolio: sections say 'Loading data…' while the stage data is on its way, 'No … yet' only after it loaded", async () => {
+  const server = createGas().ctx;
+  const app = loadClientApp({ runTimers: true, respond: req => {
+    if (req.action !== "getTeamPortfolio") return undefined;
+    const port = JSON.parse(JSON.stringify(server.getTeamPortfolio_(req.payload.teamId)));
+    Object.keys(port.stages).forEach(n => { port.stages[n].fields = {}; }); // a team with nothing saved
+    return port;
+  } });
+  const { win } = app;
+  const list = JSON.parse(JSON.stringify(server.lightProjects_(server.getCohortProjects_())));
+  const proj = list.find(p => p.team.team_id === "A-09");
+  Object.assign(win.APP, { authenticated: true, role: "HOD", page: "portfolio", session: { role: "HOD", token: "t" }, overview: { projects: list }, hodProjectId: proj.project_id, selectedProjectId: proj.project_id });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+  const EMPTY = /No In-Scope items documented yet|No Out-of-Scope exclusions|No Feasibility &amp; Constraints documented yet|No use cases documented yet|No acceptance criteria documented yet|not yet documented|Pending test strategy/;
+
+  for (const stage of [0, 1, 4]) {
+    win.APP.activePortfolioStage = stage;
+    win.renderApp();
+    assert.match(app.html(), /Loading data…/, "stage " + stage + " shows the loading note");
+  }
+  assert.doesNotMatch(app.html(), EMPTY, "no 'no data' text while loading");
+  assert.doesNotMatch(app.html(), /UML USE CASE DIAGRAM/, "no sample diagram while loading");
+
+  await win.refreshCurrentPortfolio_(); await settle();
+  win.APP.activePortfolioStage = 0;
+  win.renderApp();
+  assert.doesNotMatch(app.html(), /Loading data…/);
+  assert.match(app.html(), /No Out-of-Scope exclusions documented yet/, "empty sections say so once loaded");
+  assert.match(app.html(), /No use cases documented yet/);
+});

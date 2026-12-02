@@ -1285,6 +1285,17 @@ window.toggleTheme = function () {
     await refreshCurrentPortfolio_();
   };
 
+  // While a team's stage data is still on its way, empty sections say "Loading data…" instead of
+  // "No … documented yet" (students read the empty text as lost work). "No …" shows only once loaded.
+  function portfolioLoading_(proj) {
+    return !!proj && !proj._portfolioSyncedAt && !proj._portfolioLoadError;
+  }
+  function sectionLoadingHtml_() {
+    return '<span class="pg-section-loading" role="status" style="display:inline-flex;align-items:center;gap:8px;color:var(--muted,#64748b);font-size:13px;font-weight:600"><span style="display:inline-block;width:14px;height:14px;border:2px solid var(--line,#e2e8f0);border-top-color:var(--brand,#2563eb);border-radius:50%;animation:pgSpin 0.8s linear infinite"></span>Loading data…</span>';
+  }
+  window.portfolioLoading_ = portfolioLoading_;
+  window.sectionLoadingHtml_ = sectionLoadingHtml_;
+
   function portfolioLoadBanner(proj) {
     if (proj._portfolioSyncedAt && !proj._portfolioLoadError) {
       const unsent = unsentSaveBanner_(proj, [0, 1, 2, 3, 4]);
@@ -1861,6 +1872,9 @@ window.toggleTheme = function () {
 
   function renderDiagramBox(rawSrc, caption, proj, diagramType) {
     const url = resolveDiagramUrl(rawSrc, proj);
+    if (!url && window.portfolioLoading_(proj)) {
+      return `<div class="diagram-frame" style="margin-top:14px;background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:28px;text-align:center">${window.sectionLoadingHtml_()}</div>`;
+    }
     if (url) {
       return `
         <div class="diagram-frame" style="margin-top:14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center">
@@ -3532,6 +3546,8 @@ window.toggleTheme = function () {
     const canEditPortfolio = (APP.role !== "HOD" && (APP.session ? APP.session.role !== "HOD" : true) && (APP.role === "Student" || APP.role === "Team Lead" || APP.role === "Faculty" || (APP.session && (APP.session.role === "Student" || APP.session.role === "Team Lead" || APP.session.role === "Faculty"))));
     const activeTab = Number(APP.activePortfolioStage || 0);
     const stickyBarHtml = '';
+    const pfLoading = window.portfolioLoading_(proj);
+    const none = (html) => pfLoading ? window.sectionLoadingHtml_() : html; // empty-section text, or "Loading data…"
 
     return `
       <div class="portfolio-container">
@@ -3590,13 +3606,13 @@ window.toggleTheme = function () {
               <!-- 1) Problem Statement (text) -->
               <article class="portfolio-subblock" id="sec-problem">
                 <h3>1. Problem Statement</h3>
-                <p class="portfolio-prose" style="white-space:pre-line;line-height:1.6">${esc(problemText || "No problem statement documented yet.")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line;line-height:1.6">${problemText ? esc(problemText) : none("No problem statement documented yet.")}</p>
               </article>
 
               <!-- 2) Project Objectives (text) -->
               <article class="portfolio-subblock" id="sec-objectives">
                 <h3>2. Project Objectives</h3>
-                ${objectivesList.length ? `<ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;line-height:1.5">${objectivesList.map(o => `<li>${esc(o)}</li>`).join("")}</ul>` : '<p class="muted">No objectives listed yet.</p>'}
+                ${objectivesList.length ? `<ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;line-height:1.5">${objectivesList.map(o => `<li>${esc(o)}</li>`).join("")}</ul>` : none('<p class="muted">No objectives listed yet.</p>')}
               </article>
 
               <!-- 3) Foundation Course Integration (table) -->
@@ -3616,7 +3632,7 @@ window.toggleTheme = function () {
                       <td>${esc(c.concepts || "")}</td>
                       <td><b>${esc(c.role || "Core")}</b></td>
                     </tr>`).join("")}</tbody>
-                  </table></div>` : `<p class="portfolio-prose">${esc(proj.technologies || "Not yet structured into courses table.")}</p>`}
+                  </table></div>` : `<p class="portfolio-prose">${none(esc(proj.technologies || "Not yet structured into courses table."))}</p>`}
               </article>
 
               <!-- 4. Conceptual Workflow (diagram image) -->
@@ -3638,7 +3654,7 @@ window.toggleTheme = function () {
                       <td style="text-align:center"><b>${esc(s.num || s.sl || idx + 1)}</b></td>
                       <td>${esc(s.item || "")}</td>
                     </tr>`).join("")}</tbody>
-                  </table></div>` : '<p class="muted">No In-Scope items documented yet.</p>'}
+                  </table></div>` : none('<p class="muted">No In-Scope items documented yet.</p>')}
                 ${(st0.scopeOutTable || st1.scopeOutTable || []).length ? `
                   <div class="tablewrap"><table class="test-suite-table">
                     <thead><tr>
@@ -3651,7 +3667,7 @@ window.toggleTheme = function () {
                       <td>${esc(s.item || "")}</td>
                       <td>${esc(s.reason || "")}</td>
                     </tr>`).join("")}</tbody>
-                  </table></div>` : '<p class="muted">No Out-of-Scope exclusions documented yet.</p>'}
+                  </table></div>` : none('<p class="muted">No Out-of-Scope exclusions documented yet.</p>')}
               </article>
 
               <!-- 6. Feasibility & Constraints (TABLE matching Screenshot 4) -->
@@ -3669,9 +3685,9 @@ window.toggleTheme = function () {
                     </tr>`).join("")}</tbody>
                   </table></div>` : (st0.feasibilityText ? `
                   <div class="portfolio-prose" style="white-space:pre-wrap;line-height:1.6">${esc(st0.feasibilityText)}</div>
-                ` : `
+                ` : none(`
                   <p class="muted">No Feasibility &amp; Constraints documented yet. Click Edit Stage 0 Data to add.</p>
-                `)}
+                `))}
               </article>
             </section>
 
@@ -3699,7 +3715,7 @@ window.toggleTheme = function () {
                       <td><b>${esc(fr.priority || "Mandatory")}</b></td>
                       <td>${esc(fr.sourceNeed || "")}</td>
                     </tr>`).join("")}</tbody>
-                  </table></div>` : `<p class="portfolio-prose">${esc(st1.functional || "Functional requirements not yet documented.")}</p>`}
+                  </table></div>` : `<p class="portfolio-prose">${st1.functional ? esc(st1.functional) : none("Functional requirements not yet documented.")}</p>`}
               </article>
 
               <!-- 2. Non - Functional Requirements (TABLE matching Screenshot 2) -->
@@ -3719,7 +3735,7 @@ window.toggleTheme = function () {
                       <td><b>${esc(n.cat || n.category || "")}</b></td>
                       <td>${esc(n.target || "")}</td>
                     </tr>`).join("")}</tbody>
-                  </table></div>` : `<p class="portfolio-prose">${esc(st1.nonfunctional || "Non-functional requirements not yet documented.")}</p>`}
+                  </table></div>` : `<p class="portfolio-prose">${st1.nonfunctional ? esc(st1.nonfunctional) : none("Non-functional requirements not yet documented.")}</p>`}
               </article>
 
               <!-- 3. Use Cases (TABLE matching Screenshot 1) -->
@@ -3753,7 +3769,7 @@ window.toggleTheme = function () {
                         <td>${esc(u.mainFlow)}</td>
                         <td>${esc(u.exceptionFlow)}</td>
                       </tr>`).join("")}</tbody>
-                    </table></div>` : '<p class="muted">No use cases documented yet.</p>'}
+                    </table></div>` : none('<p class="muted">No use cases documented yet.</p>')}
                 </div>
               </article>
 
@@ -3772,7 +3788,7 @@ window.toggleTheme = function () {
                       <td>${esc(a.criteria)}</td>
                       <td>${esc(a.method)}</td>
                     </tr>`).join("")}</tbody>
-                  </table></div>` : '<p class="muted">No acceptance criteria documented yet.</p>'}
+                  </table></div>` : none('<p class="muted">No acceptance criteria documented yet.</p>')}
               </article>
             </section>
 
@@ -3812,7 +3828,7 @@ window.toggleTheme = function () {
                 <h3>4. Security Design</h3>
                 ${renderDiagramBox(st2.securityDesignImage, st2.securityDesignCaption || "Fig 4. Security Architecture, RBAC & Trust Boundaries", proj, "security")}
                 ${(st2.securityDesignPoints || []).length ? `
-                  <ul style="margin:12px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px">${st2.securityDesignPoints.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : (st2.security ? `<p class="portfolio-prose" style="margin-top:10px">${esc(st2.security)}</p>` : '<p class="muted" style="margin-top:8px">Role-based access, parameter validation, and exception confinement controls documented in Design Journey.</p>')}
+                  <ul style="margin:12px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px">${st2.securityDesignPoints.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : (st2.security ? `<p class="portfolio-prose" style="margin-top:10px">${esc(st2.security)}</p>` : none('<p class="muted" style="margin-top:8px">Role-based access, parameter validation, and exception confinement controls documented in Design Journey.</p>'))}
               </article>
             </section>
 
@@ -3824,16 +3840,16 @@ window.toggleTheme = function () {
               </div>
               <article class="portfolio-subblock" id="sec-impl">
                 <h3>Technology Stack &amp; Implementation</h3>
-                <p class="portfolio-prose" style="white-space:pre-line">${esc(st3.implementation || proj.technologies || "Pending implementation details.")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line">${st3.implementation ? esc(st3.implementation) : none(esc(proj.technologies || "Pending implementation details."))}</p>
               </article>
               <article class="portfolio-subblock" id="sec-modules">
                 <h3>Implemented Modules &amp; Repository</h3>
-                <p class="portfolio-prose" style="white-space:pre-line">${esc(st3.modules || "Pending module breakdown.")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line">${st3.modules ? esc(st3.modules) : none("Pending module breakdown.")}</p>
                 ${(st3.repo || proj.github_url) ? `<p style="margin-top:8px"><a class="btn secondary" target="_blank" href="${esc(st3.repo || proj.github_url)}">GitHub / Source Repo ↗</a></p>` : ""}
               </article>
               <article class="portfolio-subblock">
                 <h3>Engineering Challenges Solved</h3>
-                <p class="portfolio-prose" style="white-space:pre-line">${esc(st3.challenges || "—")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line">${st3.challenges ? esc(st3.challenges) : none("—")}</p>
               </article>
             </section>
 
@@ -3845,15 +3861,15 @@ window.toggleTheme = function () {
               </div>
               <article class="portfolio-subblock" id="sec-testing">
                 <h3>Test Strategy &amp; Executed Suites</h3>
-                <p class="portfolio-prose" style="white-space:pre-line">${esc(st4.testing || "Pending test strategy.")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line">${st4.testing ? esc(st4.testing) : none("Pending test strategy.")}</p>
               </article>
               <article class="portfolio-subblock" id="sec-results">
                 <h3>Results &amp; Performance Metrics</h3>
-                <p class="portfolio-prose" style="white-space:pre-line">${esc(st4.test_results || st4.metrics || "Pending benchmark results.")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line">${(st4.test_results || st4.metrics) ? esc(st4.test_results || st4.metrics) : none("Pending benchmark results.")}</p>
               </article>
               <article class="portfolio-subblock">
                 <h3>Faculty Evaluation &amp; Reflection</h3>
-                <p class="portfolio-prose" style="white-space:pre-line">${esc(st4.evaluation || "Pending final validation reflection.")}</p>
+                <p class="portfolio-prose" style="white-space:pre-line">${st4.evaluation ? esc(st4.evaluation) : none("Pending final validation reflection.")}</p>
               </article>
             </section>
           </main>
