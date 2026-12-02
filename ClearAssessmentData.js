@@ -132,15 +132,15 @@ function clearQuestionBanksOnly() {
  * overrides of those answers. Question banks stay. Each touched table is copied first
  * ("<table>_backup_<timestamp>"); if a copy fails, nothing is removed.
  */
-function clearDivisionStageAttempts_(division, stage) {
+function clearDivisionStageAttempts_(division, stage) { // stage: a number or a list of numbers
   var prefix = String(division || "").trim().toUpperCase() + "-";
-  var stg = Number(stage);
-  if (prefix.length < 2 || isNaN(stg)) throw new Error("Division and stage are required.");
+  var stg = [].concat(stage).map(Number);
+  if (prefix.length < 2 || !stg.length || stg.some(isNaN)) throw new Error("Division and stage are required.");
   var ss = getMasterSpreadsheet_();
   var allocIds = {}, attemptIds = {};
   var plan = [
     ["StudentAllocations", function (r) {
-      var hit = String(r.teamId || "").trim().toUpperCase().indexOf(prefix) === 0 && hasCellValue_(r.stage) && Number(r.stage) === stg;
+      var hit = String(r.teamId || "").trim().toUpperCase().indexOf(prefix) === 0 && hasCellValue_(r.stage) && stg.indexOf(Number(r.stage)) !== -1;
       if (hit) allocIds[String(r.allocationId)] = 1;
       return hit;
     }],
@@ -179,7 +179,7 @@ function clearDivisionStageAttempts_(division, stage) {
     return { table: w.sheet.getName(), rowsRemoved: w.removed };
   });
   try { clearTableMemo_(); } catch (me) {}
-  var summary = { success: true, division: prefix.slice(0, -1), stage: stg, backups: backups, report: report };
+  var summary = { success: true, division: prefix.slice(0, -1), stage: stg.join(","), backups: backups, report: report };
   Logger.log("clearDivisionStageAttempts: " + JSON.stringify(summary));
   return summary;
 }
@@ -188,4 +188,10 @@ function clearDivisionStageAttempts_(division, stage) {
 function clearDivisionBStage0() {
   assertOwnerContext_();
   return withLock_(function () { return clearDivisionStageAttempts_("B", 0); });
+}
+
+/** Editor (Run menu): remove all Division B attempts of stages 1 and 2. */
+function clearDivisionBStages1And2() {
+  assertOwnerContext_();
+  return withLock_(function () { return clearDivisionStageAttempts_("B", [1, 2]); });
 }

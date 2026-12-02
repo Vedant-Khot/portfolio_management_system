@@ -16,3 +16,13 @@ test("clearDivisionStageAttempts_ removes only that division's stage rows, after
   assert.deepEqual(ids("FacultyScoreOverrides"), ["O3"]);
   assert.equal(r.backups.length, 3);
 });
+
+test("clearDivisionStageAttempts_ takes several stages at once", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const sh = ss.getSheetByName("StudentAllocations") || ss.insertSheet("StudentAllocations");
+  sh.clearContents();
+  [["allocationId", "teamId", "stage"], ["A0", "B-01", 0], ["A1", "B-01", 1], ["A2", "B-02", "2"], ["A3", "A-01", 1]].forEach(r => sh.appendRow(r));
+  g.ctx.clearDivisionStageAttempts_("B", [1, 2]);
+  assert.deepEqual(sh.getDataRange().getValues().slice(1).map(x => x[0]).filter(Boolean), ["A0", "A3"]);
+});
