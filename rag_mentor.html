@@ -1804,7 +1804,9 @@
     const n = vivaPendingCount(), c = RAG_STATE.descChecking;
     const box = inner => `<div style="padding:12px 16px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:.86rem;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">${inner}</div>`;
     if (vivaWaitCancel && n) return box(`<b>Saving ${n} answer${n === 1 ? "" : "s"} before submitting…</b><button type="button" class="btn secondary" style="padding:6px 14px;font-size:.82rem;font-weight:700" onclick="cancelVivaWait()">Cancel</button>`);
-    if (c) return box(`<span><b>Checking your answers… (${c.done} of ${c.total} done)</b>${c.slow ? " This is taking longer than usual: the AI checker is busy and keeps trying for a few minutes. Your answers are saved." : ""}</span>`);
+    if (c) return box(`<span><b>Checking your answers… (${c.done} of ${c.total} done)</b>${c.error
+      ? ` The AI checker did not answer yet (${window.esc(aiErrorText(c.error))}). We are still trying; your answers are saved.`
+      : (c.slow ? " This is taking longer than usual: the AI checker is busy and keeps trying for a few minutes. Your answers are saved." : "")}</span>`);
     return "";
   }
 
@@ -2125,6 +2127,14 @@
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
   }
 
+  // Gemini's short error ("3.5-flash 503; 3.6-flash 429 per-minute limit 10") in words, with the codes kept.
+  function aiErrorText(err) {
+    const e = String(err || "");
+    const why = /\b5\d\d\b/.test(e) ? "Gemini is overloaded" : /429/.test(e) ? "Gemini request limit reached" :
+      /time ?budget|timed? ?out/i.test(e) ? "Gemini took too long" : "Gemini error";
+    return why + ": " + e;
+  }
+
   // Ask the server for the review (correctness only). While answers are still being graded, or
   // the server is too busy to answer (any error but a refusal), ask again every 10 s for as long
   // as it takes, showing how many are done. Returns null if the student left the test `here`
@@ -2139,7 +2149,7 @@
       if (!busy && (!res || !res.pending)) return res;
       if (!busy) {
         const qs = res.questions || [];
-        RAG_STATE.descChecking = { done: qs.filter(q => q.status !== "evaluating").length, total: qs.length, slow: Date.now() - started > 180000 };
+        RAG_STATE.descChecking = { done: qs.filter(q => q.status !== "evaluating").length, total: qs.length, slow: Date.now() - started > 180000, error: res.aiError || "" };
       }
       refreshMentorView();
       await new Promise(r => setTimeout(r, 10000));

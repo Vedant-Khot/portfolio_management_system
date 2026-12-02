@@ -840,3 +840,14 @@ test("a per-day quota is not retried for minutes; a busy model still is", () => 
   assert.equal(g.ctx.keepTryingAi_(ev("3.5-flash 503; 3.6-flash 429 per-day limit 20"), fresh), null, "503 too: keep trying");
   assert.equal(g.ctx.keepTryingAi_(ev("429 per-minute limit 10, retry 23s"), fresh), null);
 });
+
+test("while Gemini is busy, the waiting student is told why and the answer stays queued", () => {
+  const g = setup(() => 503);
+  const a = g.call("getStudentPersonaAssessment", {}).data;
+  g.call("submitStudentDescriptive", { questionId: a.descriptives[0].questionId, studentAnswer: ANSWER });
+  g.ctx.gradePendingDescAnswers_();
+  g.ctx.clearTableMemo_();
+  const r = g.call("reviewStudentDescriptive", {}).data;
+  assert.equal(r.pending, true);
+  assert.match(r.aiError, /503/);
+});

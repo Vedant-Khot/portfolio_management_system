@@ -2405,11 +2405,24 @@ function gradeDescBatch_(batch, teamId, batchNo, deadline, optKey) {
     }
     var ev = null; // null: no time left for one-by-one AI grading; released for the next run
     if (ai) ev = scoreDescriptiveAnswer_(it.q, it.rubric, it.answer.trim(), ai, "");
-    else if (k === -1 || Date.now() < deadline) ev = keepTryingAi_(evaluateDescriptiveAnswer_(it.q, it.answer, optKey || "", teamId), it.a);
+    else if (k === -1 || Date.now() < deadline) {
+      var tried = evaluateDescriptiveAnswer_(it.q, it.answer, optKey || "", teamId);
+      ev = keepTryingAi_(tried, it.a);
+      if (!ev) noteAiRetryError_(it.a.allocationId, tried && tried.aiError);
+    }
     grades.push({ attemptId: it.a.attemptId, allocationId: it.a.allocationId, ev: ev });
   });
   var stored = storeDescGrades_(grades);
   return { graded: stored, left: grades.length - stored };
+}
+
+/** Why the AI could not grade this test's answers yet (shown to the waiting student), kept 15 min. */
+function noteAiRetryError_(allocationId, err) {
+  if (!err) return;
+  try { CacheService.getScriptCache().put("pg_aierr_" + allocationId, String(err).slice(0, 200), 900); } catch (e) {}
+}
+function lastAiRetryError_(allocationId) {
+  try { return CacheService.getScriptCache().get("pg_aierr_" + allocationId) || ""; } catch (e) { return ""; }
 }
 
 /** Response while the quiz is in progress: confirms the save only (no score, no feedback). */
@@ -2461,7 +2474,7 @@ function reviewStudentDescriptive_(caller, payload) {
     var attempts = getAllocationAttempts_(current.allocationId);
     var review = buildDescReview_(current, attempts);
     if (review.some(function (r) { return r.status === "evaluating"; })) {
-      return { success: true, pending: true, questions: review.map(function (r) { return { questionId: r.questionId, position: r.position, status: r.status === "evaluating" ? "evaluating" : "saved" }; }) };
+      return { success: true, pending: true, aiError: lastAiRetryError_(current.allocationId), questions: review.map(function (r) { return { questionId: r.questionId, position: r.position, status: r.status === "evaluating" ? "evaluating" : "saved" }; }) };
     }
     if (!hasCellValue_(current.descReviewedAt)) {
       if (!locked) return null;
