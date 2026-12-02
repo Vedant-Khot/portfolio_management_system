@@ -155,6 +155,9 @@ function withLock_(callback, timeoutMs) {
     return callback();
   } finally {
     LOCK_DEPTH_--;
+    // Apps Script holds sheet writes back; without a flush the next lock holder can read the old rows and
+    // write by row number into the wrong row (2 Dec: test rows duplicated and overwritten).
+    try { SpreadsheetApp.flush(); } catch (fe) {}
     // Writes made inside the lock may bypass the memo helpers: drop it.
     clearTableMemo_();
     try { lock.releaseLock(); } catch (e2) {}

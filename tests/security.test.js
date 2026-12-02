@@ -272,3 +272,12 @@ test("password change: OTP required, code never returned, wrong guesses limited"
   for (let i = 0; i < 5; i++) ctx.verifyOtpForAccount_(MEMBER_A03, "999999");
   assert.equal(ctx.verifyOtpForAccount_(MEMBER_A03, code).success, false, "code is burned after 5 wrong guesses");
 });
+
+test("withLock_ flushes sheet writes before releasing the lock (the next lock holder must see them)", () => {
+  const { ctx } = createGas();
+  const log = [];
+  ctx.SpreadsheetApp.flush = () => log.push("flush");
+  ctx.LockService.getScriptLock = () => ({ tryLock: () => true, releaseLock: () => log.push("release") });
+  ctx.withLock_(() => log.push("write"));
+  assert.deepEqual(log, ["write", "flush", "release"]);
+});
