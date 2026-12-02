@@ -1,5 +1,18 @@
 # Claude Sessions Log
 
+## Current status (updated 2026-12-02)
+
+| Item | State |
+|---|---|
+| Production | **v288** (`AKfycbwTnG4…EZ_o @288`) |
+| Testing Sandbox | **v288** (`AKfycbw73bD…5G63g @288`) |
+| Third deployment (teammate) | v284 (`AKfycbwr20f…NNQP`, "Feasibility table shows team's own text") |
+| Code | GitHub `Vedant-Khot/portfolio_management_system`, branch `feature/apikeys-sheet` (not yet merged into `main`) |
+| Tests | 237 / 241: `node --test tests/*.test.js` (4 known failures, see "6. Still open") |
+| Workflow | pull from GitHub → code → push to GitHub → reconcile again (fetch, rebase, tests) → `clasp push` / version / deploy |
+| Gemini keys | Only students' own keys, in the `ApiKeys` tab; checked with Google before every test |
+
+
 ## Session — 2026-11-24 · Security hardening + viva quiz rework
 
 **Branch:** `security-hardening` (created from `master`).
@@ -693,7 +706,13 @@ To put the latest on production (includes everything since v238):
 | v276 | Unsent stage saves shown and sent automatically; owner tool `restoreEmptiedStageFields` | Sandbox + Production (2026-12-01) |
 | v277 | Restore tool removed after its run (sheet = portfolio for all teams) | Sandbox + Production (2026-12-01) |
 | v278 | Descriptive grading borrows the server key and other teams' keys when the team's keys hit 429 | Sandbox + Production (2026-12-01) |
-| v279 | Proctoring: the grading wait counts, focus loss after ~1 s, warnings queued not lost; Gemini error reasons kept; owner `checkAllGeminiKeys` | Sandbox + **Production** (2026-12-01, current) |
+| v279 | Proctoring: the grading wait counts, focus loss after ~1 s, warnings queued not lost; Gemini error reasons kept; owner `checkAllGeminiKeys` | Sandbox + Production (2026-12-01) |
+| v280-v283 | Teammate deploys, not logged here; v283 had a HOD dashboard redesign that was never committed (merged into the source on 2 Dec) | Sandbox + Production |
+| v284 | Teammate: feasibility table shows the team's own text (A-02, A-04, A-05, A-09, A-12, A-16, B-06) | Production + third deployment (2026-12-02) |
+| v285 | ApiKeys sheet (keys from the sheet only, browser keys ignored), two-step key migration, v283 UI | Sandbox (2026-12-02) |
+| v286 | Owner pause switch `pauseVivaGrading` / `resumeVivaGrading` | Sandbox (2026-12-02) |
+| v287 | Teammate deploy of GitHub before `b069c00` (v286 + Nupur's "Loading data…") | Sandbox + Production (2026-12-02) |
+| v288 | `45d5a05`: key check with Google before every test; `checkAllGeminiKeys` writes per key | Sandbox + **Production** (2026-12-02, current) |
 
 ### v264 on Production (2026-11-30), 206 / 206 tests
 
@@ -855,7 +874,7 @@ To put the latest on production (includes everything since v238):
 - **Live v283 had UI not in git** (HOD dashboard redesign: toggle and KPI cards). It is merged into `client_app.source.js` (3-way, no conflicts). 3 dashboard tests that expect the old layout fail on live v283 too; not fixed yet.
 - Branch `feature/apikeys-sheet` = `github-main` + the ApiKeys work + the sources and tests GitHub lacked (`client_app.source.js`, `rag_mentor.html`, `seed_data.source.json`, `_gen_client_scripts.js`, `tests/`, `loadtest/`). `.claspignore` extended so `clasp push` uploads only the 17 server files.
 
-### Gemini keys moved to the ApiKeys sheet (2026-12-02): committed on `feature/apikeys-sheet`, not deployed, 234 / 237 tests (3 dashboard tests, see above)
+### Gemini keys moved to the ApiKeys sheet (2026-12-02): deployed in v285-v288 (see below)
 
 - **User's decision:** keys are kept in a new `ApiKeys` tab of the master database (`key, teamId, ownerId, addedBy, addedAt`; teamId `SERVER` = server key). The user accepted that anyone who can open the spreadsheet sees every key in full.
 - **Browser keys ignored:** the dispatcher deletes `payload.optKey`; `scopeStudentPayload_` sets it to the student's own key from the sheet (`studentGeminiKey_`). Nothing is read from or written to localStorage (`pg_gemini_key*`) any more.
@@ -875,8 +894,14 @@ To put the latest on production (includes everything since v238):
 
 ### 6. Still open
 
-- [ ] **ApiKeys rollout:** deploy to the sandbox → run `migrateGeminiKeysToSheet` (grading has no keys until then) → try a test → production → `removeOldGeminiKeyProperties`; then rotate the keys (visible to everyone with the spreadsheet); a sandbox sheet copy (`SANDBOX_MASTER_SHEET_ID`) needs its own `ApiKeys` tab.
-- [ ] **Update the 3 dashboard tests** to the live v283 redesign.
+- [x] **ApiKeys rollout:** migrated (owner ran `migrateGeminiKeysToSheet`), v288 on sandbox + production. The owner then deleted all server/team keys.
+- [ ] **Confirm the old key properties are gone** (`GEMINI_API_KEY`, `TEAM_KEYS_*` in Script Properties); if any remain, run `removeOldGeminiKeyProperties`.
+- [ ] **Replace the key that leaked** in the `checkAllGeminiKeys` timeout error (starts `AQ.Ab8RN6…`) if a student still uses it.
+- [ ] **Gemini capacity:** free keys allow ~20 requests/day per model, so grading waits and falls back to keyword marks. Fix: billing on one key (then add it as a `SERVER` row in ApiKeys) or many student keys. Optional code: score gibberish answers without an AI call; skip a key/model for the rest of a run after a per-day 429; shorter claims.
+- [ ] **Grading pause state:** check Script Property `GRADER_PAUSED`; if it is `true`, nothing is graded on either site until `resumeVivaGrading` is run.
+- [ ] **Merge `feature/apikeys-sheet` into `main`** on GitHub (pull request), so the team's default branch matches production.
+- [ ] **Failing tests (4):** 3 dashboard tests expect the layout before the v283 redesign; Nupur's `b058979` ("Loading data…") fails "after a save only that team's portfolio is reloaded". Update the tests or the code.
+- [ ] **Sandbox sheet copy:** if `SANDBOX_MASTER_SHEET_ID` is set, that copy needs its own `ApiKeys` tab.
 
 - [ ] **Load test (step 0):** owner sets up the sheet copy, the Script Property and `google-login.js`; then run 10 → 30 → 60.
 - [ ] **Mentor concurrency plan (A1-A3):** no 150 s wait (return "preparing" and poll), one status call instead of 3 warm-ups, an atomic "generating" marker. **Startup (B1-B2):** splash hides on first render; seed/bootstrap/overview after login, in parallel.
@@ -894,11 +919,13 @@ To put the latest on production (includes everything since v238):
 
 ### 7. Deployment checklist (when ready)
 
-1. `node --test tests/*.test.js` (230 tests on 1 Dec)
-2. `node _gen_client_scripts.js` → `npx clasp push --force` → `npx clasp version "<description>"` → deploy to the **sandbox** and test with each role.
-3. **Rotate the team Gemini keys.** They were publicly readable and are cached in users' browsers.
-4. Optionally set the `ADMIN_RESET_KEY` script property (16+ random characters).
-5. As HOD: **Admin → Sync Roster & Faculty to Sheets → Preview**, check the report, then **Apply**.
-6. **Fresh viva cycle:** run `clearAllStudentAssessmentData` from the Apps Script editor as the owner. This clears allocations, attempts and banks.
-7. Expect every user to be logged out once. Users who changed their password must now use it; `12345` no longer works for them. Forgotten passwords: **Admin → Reset a User's Password**.
-8. Commit on `security-hardening`, then deploy to production (command above in "Versions deployed this session").
+1. `git fetch origin` and rebase onto any new teammate commits (the team works on GitHub; never deploy code that is not there).
+2. `node _gen_client_scripts.js` → `node --test tests/*.test.js` (237 / 241 on 2 Dec, 4 known failures).
+3. Commit → `git push origin feature/apikeys-sheet` → fetch once more (reconcile) → `npx clasp push --force` → `npx clasp version "<description> (GitHub <sha>)"`.
+4. `npx clasp deployments` first: a teammate may have deployed a newer version; check it is contained in GitHub before replacing it. Deploy to the **sandbox**, test, then production:
+   `npx clasp deploy -i <deployment id> -V <version> -d "v<version>: …"` (ids in "Current status" at the top).
+5. Optionally set the `ADMIN_RESET_KEY` script property (16+ random characters).
+6. As HOD: **Admin → Sync Roster & Faculty to Sheets → Preview**, check the report, then **Apply**.
+7. **Fresh viva cycle:** run `clearAllStudentAssessmentData` from the Apps Script editor as the owner. This clears allocations, attempts and banks.
+8. Expect every user to be logged out once. Users who changed their password must now use it; `12345` no longer works for them. Forgotten passwords: **Admin → Reset a User's Password**.
+9. Gemini keys are no longer in Script Properties or browsers: students enter their own key, kept in the `ApiKeys` tab.
