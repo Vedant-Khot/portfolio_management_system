@@ -458,6 +458,10 @@ function apiDispatcher(request) {
         data = getSessionDetail_(caller, payload);
         break;
 
+      case "checkMyGeminiKey":
+        data = checkStudentGeminiKey_(caller.usn || "");
+        break;
+
       case "saveTeamApiKey":
         var keyTeam = scopeTeamPayload_(caller, payload);
         data = saveTeamApiKey_(keyTeam, payload.key, caller.name || "Student", caller.usn || "");

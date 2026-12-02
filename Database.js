@@ -1062,11 +1062,56 @@ function postDiscussionMessage_(payload, userEmail, userName, userRole) {
 var API_KEYS_SHEET_ = "ApiKeys";
 var SERVER_KEY_TEAM_ = "SERVER";
 
-/** Valid rows of the ApiKeys tab, newest first. */
+/** Usable rows of the ApiKeys tab, newest first (rows Google rejected, invalidAt set, are left out). */
 function apiKeyRows_() {
-  return getSheetRows_(API_KEYS_SHEET_).map(function (r) {
+  return getSheetRows_(API_KEYS_SHEET_).filter(function (r) { return !hasCellValue_(r.invalidAt); }).map(function (r) {
     return { key: String(r.key || "").trim(), teamId: String(r.teamId || "").trim().toUpperCase(), ownerId: String(r.ownerId || "").trim().toUpperCase() };
   }).filter(function (r) { return isValidGeminiKey_(r.key); }).reverse();
+}
+
+/** Every row holding this key gets invalidAt / invalidReason: it is no longer used anywhere. */
+function markGeminiKeyInvalid_(key, reason) {
+  withLock_(function () {
+    var table = readTableValues_(API_KEYS_SHEET_);
+    if (!table || table.values.length < 2) return;
+    if (table.values[0].indexOf("invalidAt") === -1) { // tab made before these columns existed
+      ensureExaminationTables_(true);
+      table = readTableValues_(API_KEYS_SHEET_);
+    }
+    var h = table.values[0], kc = h.indexOf("key"), ic = h.indexOf("invalidAt"), rc = h.indexOf("invalidReason");
+    var now = new Date().toISOString();
+    for (var i = 1; i < table.values.length; i++) {
+      if (String(table.values[i][kc]).trim() !== key || hasCellValue_(table.values[i][ic])) continue;
+      table.sheet.getRange(i + 1, ic + 1).setValue(now);
+      table.sheet.getRange(i + 1, rc + 1).setValue(String(reason || "").slice(0, 200));
+    }
+  });
+  invalidateTable_(API_KEYS_SHEET_);
+}
+
+/**
+ * Before a test: does this student's saved key still work? Google's "list models" call (no generation
+ * quota). Only a clear rejection (400 invalid key, 401, 403: deleted, expired or restricted) marks the key
+ * not working; 429 / 5xx / no answer mean Gemini is busy, and the key is kept.
+ * Returns { hasKey, ok, reason }.
+ */
+function checkStudentGeminiKey_(usn) {
+  var key = studentGeminiKey_(usn);
+  if (!key) return { success: true, hasKey: false, ok: false, reason: "" };
+  var res;
+  try {
+    res = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=" + encodeURIComponent(key), { muteHttpExceptions: true });
+  } catch (e) {
+    return { success: true, hasKey: true, ok: true, busy: true, reason: "" };
+  }
+  var code = res.getResponseCode(), text = res.getContentText() || "";
+  var rejected = code === 401 || code === 403 ||
+    (code === 400 && /API_KEY_INVALID|API key not valid|API key expired|INVALID_ARGUMENT.*key/i.test(text));
+  if (!rejected) return { success: true, hasKey: true, ok: true, busy: code !== 200, reason: "" };
+  var reason = geminiErrorSummary_(code, text);
+  markGeminiKeyInvalid_(key, reason);
+  Logger.log("Gemini key …" + key.slice(-4) + " of " + usn + " not working: " + reason);
+  return { success: true, hasKey: true, ok: false, reason: reason };
 }
 
 /** The distinct keys of rows matching `test`, newest first. */

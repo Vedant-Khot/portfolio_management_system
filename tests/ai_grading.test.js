@@ -803,3 +803,31 @@ test("owner key check: a key whose request hangs is recorded without its full ke
   assert.equal(rows.filter(x => x[5] === "OK").length, 3, "the other key's results are written");
   assert.ok(!JSON.stringify(rows).includes(KEY_C), "full keys are never written");
 });
+
+test("key check before a test: a key Google rejects is reported, marked not working and no longer used; a busy key is kept", () => {
+  const g = setup(() => 200, { teamKeys: [KEY_B] }); // student's own key is KEY_A
+  let listCode = 429;
+  const gem = g.ctx.UrlFetchApp;
+  g.ctx.UrlFetchApp = { fetchAll: gem.fetchAll.bind(gem), fetch(url, req) {
+    if (/\/models\?pageSize=1/.test(url)) return { getResponseCode: () => listCode, getContentText: () => listCode === 400 ? '{"error":{"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}' : "{}" };
+    return gem.fetch(url, req);
+  } };
+  let r = g.call("checkMyGeminiKey", {}).data;
+  assert.equal(r.ok, true, "busy (429) is not a broken key");
+  listCode = 400;
+  r = g.call("checkMyGeminiKey", {}).data;
+  assert.equal(r.hasKey, true);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /API key not valid/);
+  g.ctx.clearTableMemo_();
+  assert.equal(g.ctx.studentGeminiKey_("01FE24BCI028"), "", "dead key no longer the student's key");
+  assert.ok(!g.ctx.geminiKeyCandidates_("", "A-03", true).includes(KEY_A), "and not used for grading");
+  const row = g.ctx.getSheetRows_("ApiKeys").find(x => x.key === KEY_A);
+  assert.ok(row.invalidAt && /API key not valid/.test(row.invalidReason), "reported in the sheet");
+  assert.equal(g.call("checkMyGeminiKey", {}).data.hasKey, false, "next start asks for a new key");
+  // A new key entered in the key box is used again.
+  g.call("saveTeamApiKey", { key: "N".repeat(39) });
+  g.ctx.clearTableMemo_();
+  listCode = 200;
+  assert.equal(g.call("checkMyGeminiKey", {}).data.ok, true);
+});

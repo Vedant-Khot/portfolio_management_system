@@ -113,7 +113,7 @@ function resolveGeminiApiKey_(optKey, teamId) {
  * Ensure all examination tables exist in master spreadsheet
  */
 var EXAM_SCHEMA_CHECKED_ = false;
-var EXAM_SCHEMA_CACHE_KEY_ = "pg_exam_schema_v6";
+var EXAM_SCHEMA_CACHE_KEY_ = "pg_exam_schema_v7";
 
 function ensureExaminationTables_(force) {
   if (!force) {
@@ -149,7 +149,7 @@ function ensureExaminationTables_(force) {
       "overrideId", "attemptId", "studentUsn", "questionId", "originalScore",
       "newScore", "facultyEmail", "reason", "timestamp"
     ],
-    ApiKeys: ["key", "teamId", "ownerId", "addedBy", "addedAt"]
+    ApiKeys: ["key", "teamId", "ownerId", "addedBy", "addedAt", "invalidAt", "invalidReason"]
   };
 
   var tableNames = Object.keys(schemas);

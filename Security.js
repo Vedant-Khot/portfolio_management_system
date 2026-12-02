@@ -203,6 +203,7 @@ var ACTION_POLICY_ = {
   "askMentorChat": "auth",
   "getTeamApiKeys": "auth",
   "saveTeamApiKey": "auth",
+  "checkMyGeminiKey": "auth",
   "getAssessmentResults": "auth",
   "parseStageDocToFields": "auth",
   "postDiscussionMessage": "auth",
