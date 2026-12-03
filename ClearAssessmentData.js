@@ -195,3 +195,41 @@ function clearDivisionBStages1And2() {
   assertOwnerContext_();
   return withLock_(function () { return clearDivisionStageAttempts_("B", [1, 2]); });
 }
+
+/**
+ * Questions that tests still point at but QuestionBanks no longer holds (the bank was cleared or
+ * regenerated) are copied back from the QuestionBanks_backup_* tabs. Only questions some test uses
+ * are copied; nothing is deleted. Reports the ids found in no backup (those tests need a reset).
+ */
+function restoreAssignedQuestionsFromBackups_() {
+  var ss = getMasterSpreadsheet_();
+  var have = {}, need = {};
+  getSheetRows_("QuestionBanks").forEach(function (q) { have[String(q.questionId)] = 1; });
+  getSheetRows_("StudentAllocations").forEach(function (a) {
+    parseIdList_(a.assignedMcqIds).concat(parseIdList_(a.assignedDescIds)).forEach(function (id) {
+      if (!have[id]) need[id] = 1;
+    });
+  });
+  var found = [];
+  ss.getSheets().forEach(function (sh) {
+    if (sh.getName().indexOf("QuestionBanks_backup_") !== 0 || sh.getLastRow() < 2) return;
+    var values = sh.getDataRange().getValues(), head = values[0];
+    values.slice(1).forEach(function (row) {
+      var obj = {};
+      head.forEach(function (h, i) { obj[h] = row[i]; });
+      var id = String(obj.questionId || "");
+      if (need[id]) { found.push(obj); delete need[id]; }
+    });
+  });
+  if (found.length) appendRowsBatch_("QuestionBanks", found);
+  try { clearTableMemo_(); } catch (e) {}
+  var summary = { restored: found.length, notInAnyBackup: Object.keys(need) };
+  Logger.log("restoreAssignedQuestionsFromBackups: " + JSON.stringify(summary));
+  return summary;
+}
+
+/** Editor (Run menu): copy back the questions that tests point at from the backup tabs. */
+function restoreAssignedQuestionsFromBackups() {
+  assertOwnerContext_();
+  return withLock_(function () { return restoreAssignedQuestionsFromBackups_(); });
+}

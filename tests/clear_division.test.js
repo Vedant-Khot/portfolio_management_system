@@ -26,3 +26,18 @@ test("clearDivisionStageAttempts_ takes several stages at once", () => {
   g.ctx.clearDivisionStageAttempts_("B", [1, 2]);
   assert.deepEqual(sh.getDataRange().getValues().slice(1).map(x => x[0]).filter(Boolean), ["A0", "A3"]);
 });
+
+test("restoreAssignedQuestionsFromBackups_ copies back only the questions tests point at", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const put = (name, head, rows) => { const sh = ss.getSheetByName(name) || ss.insertSheet(name); sh.clearContents(); sh.appendRow(head); rows.forEach(r => sh.appendRow(r)); };
+  put("QuestionBanks", ["bankId", "questionId", "questionText"], [["B1", "Q1", "kept"]]);
+  put("QuestionBanks_backup_x", ["bankId", "questionId", "questionText"], [["B0", "Q2", "old"], ["B0", "Q3", "unused"], ["B1", "Q1", "dup"]]);
+  put("StudentAllocations", ["allocationId", "assignedMcqIds", "assignedDescIds"], [["A1", '["Q1","Q2"]', '["Q9"]']]);
+  g.ctx.clearTableMemo_();
+  const r = g.ctx.restoreAssignedQuestionsFromBackups_();
+  assert.equal(r.restored, 1);
+  assert.deepEqual(Array.from(r.notInAnyBackup), ["Q9"]);
+  g.ctx.clearTableMemo_();
+  assert.deepEqual(Array.from(g.ctx.getSheetRows_("QuestionBanks"), q => q.questionId), ["Q1", "Q2"]);
+});
