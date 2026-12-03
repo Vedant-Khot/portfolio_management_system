@@ -967,7 +967,7 @@
           <span class="tag blue" style="font-weight:800">Answered: ${answeredCount} / ${descs.length}</span>
           <span class="tag gray" style="font-weight:700">${isReattempt
             ? "Reattempting " + queue.length + " question(s) · results after you submit"
-            : "Click a question number to move · an answer is saved when you leave its question · you can reattempt after submitting"}</span>
+            : "Click a question number to look at another question (your text is kept) · Next saves an answer for checking · you can reattempt after submitting"}</span>
           ${vivaSaveStatus("desc", descs)}
         </div>
         ${refusedOthers.map(d => `<div style="padding:10px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:.84rem;margin-bottom:12px"><b>Question ${d._pos} was not saved:</b> ${window.esc(vivaItem("desc", d).error)}</div>`).join("")}
@@ -1846,10 +1846,11 @@
       });
       Object.assign(RAG_STATE, { descQueue: resend, descQueuePos: resend.length - 1, currentStep: "descriptive" });
     }
-    const answering = RAG_STATE.descPhase === "answering";
-    const cur = answering && a.descriptives[RAG_STATE.descQueuePos];
-    const draft = cur && !cur.attemptsCount && (rec.desc[cur.id] || {}).draft; // a half-written answer
-    if (typeof draft === "string") RAG_STATE.descriptiveAnswers[cur.id] = draft;
+    // Half-written answers (left with the question numbers, or cut off by a reload) come back on every question.
+    if (RAG_STATE.descPhase === "answering") a.descriptives.forEach(d => {
+      const draft = !d.attemptsCount && (rec.desc[d.id] || {}).draft;
+      if (typeof draft === "string") RAG_STATE.descriptiveAnswers[d.id] = draft;
+    });
     vivaStoreWrite(rec, key);
   }
 
@@ -2086,7 +2087,8 @@
     if (!dq || RAG_STATE.descSubmitted) return true;
     if (descSavedThisRound(dq) && vivaItem("desc", dq).state !== "failed") return true; // read-only: never sent twice
 
-    const domInput = document.getElementById("desc-inp-active");
+    // The text box on screen belongs to the current question only; any other question sends its stored text.
+    const domInput = idx === RAG_STATE.currentDescIndex ? document.getElementById("desc-inp-active") : null;
     const raw = domInput && typeof domInput.value === "string" ? domInput.value : (RAG_STATE.descriptiveAnswers[dq.id] || "");
     RAG_STATE.descriptiveAnswers[dq.id] = raw;
     const text = String(raw || "").trim();
@@ -2246,8 +2248,8 @@
 
   window.descNext = function () { return descAdvance(); };
   window.descPrev = function () {};
-  // Move to any question of this round. Leaving a question saves what was typed (like Next);
-  // an empty one stays open for later, a saved one is shown read-only.
+  // Move to any question of this round. Only moves: typed text stays editable on this device (kept as a
+  // draft) and is sent by Next or Submit; an answer sent with Next is shown read-only.
   window.jumpToDesc = function (i) {
     if (RAG_STATE.descSubmitting || RAG_STATE.descSubmitted) return;
     const descs = RAG_STATE.assessment.descriptives || [];
@@ -2256,7 +2258,8 @@
     const to = queue.indexOf(i);
     if (to < 0 || to === pos) return;
     const cur = descs[queue[pos]];
-    if (cur && !descSavedThisRound(cur) && !startDescEvaluation(queue[pos])) return;
+    const dom = document.getElementById("desc-inp-active");
+    if (cur && dom && !descSavedThisRound(cur)) RAG_STATE.descriptiveAnswers[cur.id] = dom.value; // kept, not sent
     RAG_STATE.descQueuePos = to;
     refreshMentorView();
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
@@ -2269,7 +2272,9 @@
     const descs = RAG_STATE.assessment.descriptives || [];
     const queue = currentDescQueue();
     const idx = queue[Math.min(RAG_STATE.descQueuePos || 0, queue.length - 1)];
-    if (!startDescEvaluation(idx)) return;
+    // Every answer of this round typed but not yet sent (moved away with the question numbers) is sent now.
+    // A refused answer is not sent again unchanged (its reason is shown on it); the current question as before.
+    for (const i of queue) { if (i !== idx && vivaItem("desc", descs[i]).state) continue; if (!startDescEvaluation(i)) { RAG_STATE.descQueuePos = queue.indexOf(i); refreshMentorView(); return; } }
 
     if (RAG_STATE.descPhase !== "review") {
       const missing = descs.map((d, i) => ((d.attemptsCount || 0) > 0 || vivaItem("desc", d).state === "pending" ? null : "Q" + (i + 1))).filter(Boolean);

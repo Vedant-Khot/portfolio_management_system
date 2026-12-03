@@ -138,7 +138,7 @@ test("descriptive answering: forward only, answers saved on Next, no feedback, n
 
   // Jump back to Q1: shown read-only, nothing is sent again
   const before = server.calls.length;
-  textarea.value = ""; // Q5 left empty: leaving it saves nothing
+  textarea.value = ""; // Q5 left empty: moving with a question number saves nothing
   win.jumpToDesc(0);
   await flush();
   assert.equal(state.descQueuePos, 0);
@@ -166,14 +166,28 @@ test("descriptive: a skipped question can be answered later by clicking its numb
   await flush();
   assert.equal(state.descQueuePos, 3);
   textarea.value = "Answer for question four in my own words";
-  win.jumpToDesc(0); // leaving Q4 saves it
+  win.jumpToDesc(0); // a question number only moves: Q4 is neither sent nor locked
   await win.vivaQueueIdle();
   await flush();
   assert.equal(state.descQueuePos, 0);
   assert.match(pane.innerHTML, /<textarea id="desc-inp-active"/, "the skipped Q1 is still open");
-  const saves = server.calls.filter(c => c.action === "submitStudentDescriptive").map(c => c.payload.questionId);
-  assert.deepEqual(saves, ["D4"]);
+  const saves = () => server.calls.filter(c => c.action === "submitStudentDescriptive").map(c => c.payload.questionId);
+  assert.deepEqual(saves(), [], "nothing sent by moving with the question numbers");
   assert.match(pane.innerHTML, /onclick="jumpToDesc\(1\)"/, "question numbers are clickable");
+
+  textarea.value = ""; // Q1's own (empty) box, as the browser draws it
+  win.jumpToDesc(3); // back on Q4: its text is still there and still editable
+  await flush();
+  assert.match(pane.innerHTML, /<textarea id="desc-inp-active"[^>]*>Answer for question four in my own words</);
+  assert.doesNotMatch(pane.innerHTML, /cannot be changed now/);
+  textarea.value = "Answer for question four, finished later";
+  win.jumpToDesc(4);
+  await flush();
+  textarea.value = "";
+  await win.submitDescriptiveQuiz(); // Submit sends the answer left with the question numbers
+  await flush();
+  assert.deepEqual(saves(), ["D4"]);
+  assert.equal(server.calls.find(c => c.action === "submitStudentDescriptive").payload.studentAnswer, "Answer for question four, finished later");
 });
 
 test("descriptive submit: waits for grading, then review shows correctness only with reattempt options", async () => {
