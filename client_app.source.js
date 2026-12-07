@@ -5001,10 +5001,13 @@ window.toggleTheme = function () {
     selectedResult: null
   };
 
-  window.refreshAssessmentResults = async function () {
-    ASSESSMENT_RESULTS_STATE.loading = true;
-    ASSESSMENT_RESULTS_STATE.loaded = false;
-    renderApp();
+  // silent: keep showing the current list while new data loads (5-minute auto-refresh).
+  window.refreshAssessmentResults = async function (silent) {
+    if (silent !== true) {
+      ASSESSMENT_RESULTS_STATE.loading = true;
+      ASSESSMENT_RESULTS_STATE.loaded = false;
+      renderApp();
+    }
 
     try {
       const sess = APP.session || {};
@@ -5054,10 +5057,25 @@ window.toggleTheme = function () {
     renderApp();
   };
 
+  // Filters the loaded list only; redraws once typing pauses, then puts the cursor back in the box.
+  let assessmentSearchTimer = null;
   window.handleAssessmentSearch = function (q) {
-    ASSESSMENT_RESULTS_STATE.searchQuery = String(q || "").trim().toLowerCase();
-    renderApp();
+    clearTimeout(assessmentSearchTimer);
+    assessmentSearchTimer = setTimeout(function () {
+      ASSESSMENT_RESULTS_STATE.searchQuery = String(q || "").trim().toLowerCase();
+      renderApp();
+      const box = document.getElementById("assessmentSearchBox");
+      if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+    }, 400);
   };
+
+  // While the results page is open (no test opened), fetch new results every 5 minutes.
+  setInterval(function () {
+    const st = ASSESSMENT_RESULTS_STATE;
+    if (st.loaded && !st.loading && !st.selectedResult && document.getElementById("assessmentSearchBox")) {
+      window.refreshAssessmentResults(true);
+    }
+  }, 5 * 60 * 1000);
 
   window.deleteVivaTest = async function (idx) {
     const r = (ASSESSMENT_RESULTS_STATE.filteredResults || [])[idx];
@@ -5498,7 +5516,7 @@ window.toggleTheme = function () {
           </div>
 
           <div style="min-width:260px">
-            <input type="text" placeholder="Search by student, USN, or team..." value="${esc(ASSESSMENT_RESULTS_STATE.searchQuery)}" oninput="handleAssessmentSearch(this.value)" style="width:100%;padding:7px 14px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:13px;outline:none" />
+            <input type="text" id="assessmentSearchBox" placeholder="Search by student, USN, or team..." value="${esc(ASSESSMENT_RESULTS_STATE.searchQuery)}" oninput="handleAssessmentSearch(this.value)" style="width:100%;padding:7px 14px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:13px;outline:none" />
           </div>
         </div>
 
