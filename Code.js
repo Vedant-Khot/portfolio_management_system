@@ -440,6 +440,16 @@ function apiDispatcher(request) {
         data = getAssessmentDebugDump_();
         break;
 
+      // Coding Test (CodingTest.js): separate from the stages; open per division (sandbox: always)
+      case "getCodingTestStatus": data = getCodingTestStatus_(caller); break;
+      case "getCodingTest": data = getCodingTest_(caller, payload); break;
+      case "saveCodingAnswers": data = saveCodingAnswers_(caller, payload); break;
+      case "submitCodingTest": data = submitCodingTest_(caller, payload); break;
+      case "reportCodingTabSwitch": data = reportCodingTabSwitch_(caller, payload); break;
+      case "getCodingTestResults": data = getCodingTestResults_(caller); break;
+      case "setCodingTestOpen": data = setCodingTestOpen_(caller, payload); break;
+      case "deleteCodingTest": data = deleteCodingTest_(caller, payload); break;
+
       case "regradeDescriptiveAttempt":
         data = regradeDescriptiveAttempt_(caller, payload);
         break;

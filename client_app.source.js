@@ -5033,6 +5033,86 @@ window.toggleTheme = function () {
     }
   };
 
+  // ---- Coding Test results (CodingTest.js): separate from the stage vivas ----
+  window.toggleCodingResults = function () {
+    const st = ASSESSMENT_RESULTS_STATE;
+    st.showCoding = !st.showCoding;
+    if (st.showCoding && !st.coding) window.loadCodingResults(); else renderApp();
+  };
+  window.loadCodingResults = async function () {
+    const st = ASSESSMENT_RESULTS_STATE;
+    st.codingLoading = true;
+    renderApp();
+    try { st.coding = await callServer("getCodingTestResults", {}); }
+    catch (e) { toast("Could not load Coding Test results: " + (e.message || e), true); }
+    finally { st.codingLoading = false; renderApp(); }
+  };
+  window.setCodingDivisionOpen = async function (div, open) {
+    const cur = ((ASSESSMENT_RESULTS_STATE.coding || {}).openDivisions || []).filter(d => d !== div);
+    if (open) cur.push(div);
+    try {
+      const res = await callServer("setCodingTestOpen", { divisions: cur });
+      ASSESSMENT_RESULTS_STATE.coding.openDivisions = res.openDivisions;
+      toast("Coding Test " + (open ? "opened" : "closed") + " for Division " + div + ".");
+    } catch (e) { toast(e.message || String(e), true); }
+    renderApp();
+  };
+  window.openCodingResult = function (id) {
+    ASSESSMENT_RESULTS_STATE.codingOpenId = ASSESSMENT_RESULTS_STATE.codingOpenId === id ? null : id;
+    renderApp();
+  };
+  window.deleteCodingResult = async function (id) {
+    const t = ((ASSESSMENT_RESULTS_STATE.coding || {}).tests || []).find(x => x.testId === id);
+    if (!t || !confirm("Delete the Coding Test of " + (t.studentName || t.studentUsn) + "?\n\nTheir code and marks are removed; they can take it again with new tasks.")) return;
+    try { await callServer("deleteCodingTest", { testId: id }); toast("Deleted."); await window.loadCodingResults(); }
+    catch (e) { toast(e.message || String(e), true); }
+  };
+  function renderCodingResultsPanel() {
+    const st = ASSESSMENT_RESULTS_STATE;
+    if (st.codingLoading || !st.coding) return `<div class="card" style="padding:20px;margin-bottom:20px">Loading Coding Test results…</div>`;
+    const q = st.searchQuery || "";
+    const tests = (st.coding.tests || []).filter(t => !q || [t.studentName, t.studentUsn, t.teamId].some(v => String(v || "").toLowerCase().includes(q)));
+    const open = st.coding.openDivisions || [];
+    const status = t => t.status === "graded" ? `<b>${t.score} / 10</b>` : t.status === "submitted" ? "Being graded" + (t.gradeError ? ` <span title="${esc(t.gradeError)}">⚠</span>` : "") : "In progress";
+    return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #ddd6fe;background:#fff;margin-bottom:24px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Coding Test (4 tasks from each team's GitHub code, graded by AI, not part of any stage)</h3>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          ${window.isHodRole_() ? ["A", "B"].map(d => {
+            const isOpen = open.includes(d);
+            return `<button type="button" class="btn secondary" onclick="setCodingDivisionOpen('${d}', ${!isOpen})" style="border-radius:999px;font-weight:700;font-size:12.5px;border:1.5px solid ${isOpen ? "#16a34a" : "#cbd5e1"};background:${isOpen ? "#f0fdf4" : "#fff"}">Division ${d}: ${isOpen ? "OPEN · close" : "closed · open"}</button>`;
+          }).join("") : ""}
+          <button type="button" class="btn secondary" onclick="loadCodingResults()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="background:#f5f3ff;text-align:left"><th style="padding:8px">Student</th><th style="padding:8px">Team</th><th style="padding:8px">Started (IST)</th><th style="padding:8px">Result</th><th style="padding:8px">Warnings</th><th style="padding:8px"></th></tr></thead>
+        <tbody>${tests.length ? tests.map(t => `
+          <tr style="border-top:1px solid #e2e8f0">
+            <td style="padding:8px"><b>${esc(t.studentName || "")}</b><br><span style="color:#64748b">${esc(t.studentUsn)}</span></td>
+            <td style="padding:8px">${esc(t.teamId)}</td>
+            <td style="padding:8px">${esc(istTime(t.startedAt))}</td>
+            <td style="padding:8px">${status(t)}</td>
+            <td style="padding:8px" title="${esc(t.proctorRemarks)}">${t.tabSwitches}${/ended automatically/.test(t.proctorRemarks) ? " (ended)" : ""}</td>
+            <td style="padding:8px;white-space:nowrap">
+              <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="openCodingResult('${t.testId}')">${st.codingOpenId === t.testId ? "Hide code" : "View code"}</button>
+              ${window.isHodRole_() ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px;color:#b91c1c" onclick="deleteCodingResult('${t.testId}')">Delete</button>` : ""}
+            </td>
+          </tr>
+          ${st.codingOpenId === t.testId ? `<tr><td colspan="6" style="padding:8px 8px 16px">${t.tasks.map((k, i) => `
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+              <div style="display:flex;justify-content:space-between;font-weight:800"><span>${i + 1}. ${esc(k.title)} · ${esc(k.language || "")} · ${esc(k.file || "")}</span><span>${k.score === null ? "" : k.score + " / 2.5"}</span></div>
+              <div style="white-space:pre-wrap;margin:6px 0;color:#334155">${esc(k.prompt)}</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                <div><div style="font-size:11px;font-weight:800;color:#64748b">STUDENT'S CODE</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.answer || "(no code)")}</pre></div>
+                <div><div style="font-size:11px;font-weight:800;color:#64748b">REFERENCE SOLUTION</div><pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.modelAnswer || "")}</pre></div>
+              </div>
+              ${k.feedback ? `<div style="margin-top:6px">💬 ${esc(k.feedback)}</div>` : ""}
+            </div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="6" style="padding:16px;text-align:center;color:#64748b">No Coding Tests yet.</td></tr>`}
+        </tbody></table></div>
+    </div>`;
+  }
+
   window.setAssessmentStageFilter = function (stg) {
     ASSESSMENT_RESULTS_STATE.filterStage = String(stg);
     renderApp();
@@ -5442,12 +5522,17 @@ window.toggleTheme = function () {
             <button type="button" class="btn secondary" onclick="downloadResultsPdfWithAnswers()" ${ASSESSMENT_RESULTS_STATE.pdfLoading ? "disabled" : ""} title="Each filtered student's questions, answers and marks (one student per page)" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #cbd5e1;background:#ffffff">
               <span>${ASSESSMENT_RESULTS_STATE.pdfLoading ? "Loading answers " + esc(ASSESSMENT_RESULTS_STATE.pdfLoading) + "…" : "⬇ PDF with answers"}</span>
             </button>` : ""}
+            <button type="button" class="btn secondary" onclick="toggleCodingResults()" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #7c3aed;background:${ASSESSMENT_RESULTS_STATE.showCoding ? "#7c3aed" : "#f5f3ff"};color:${ASSESSMENT_RESULTS_STATE.showCoding ? "#fff" : "#4c1d95"}">
+              <span>💻 Coding Test</span>
+            </button>
             <button type="button" class="btn primary" onclick="switchPage('mentor')" style="display:inline-flex;align-items:center;gap:6px;padding:9px 20px;border-radius:999px;font-weight:700;font-size:13px;background:#2563eb;color:#ffffff;box-shadow:0 4px 12px rgba(37,99,235,0.25)">
               <span>Enter AI Mentor Studio</span>
               <span>→</span>
             </button>
           </div>
         </div>
+
+        ${ASSESSMENT_RESULTS_STATE.showCoding ? renderCodingResultsPanel() : ""}
 
         <!-- Metric Stat Cards (4 Cards) -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:16px;margin-bottom:24px">

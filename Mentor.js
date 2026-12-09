@@ -3711,6 +3711,10 @@ function runVivaGrader(e) {
   try {
     var sbId = sandboxSheetId_();
     var r = gradePendingDescAnswers_(sbId ? 150000 : undefined);
+    try { // Coding Tests whose AI grading failed on submit, and timed-out ones nobody reopened
+      var ct = gradePendingCodingTests_(Date.now() + 60000);
+      r = { graded: (r.graded || 0) + ct.graded, remaining: (r.remaining || 0) + ct.remaining };
+    } catch (cte) { Logger.log("Coding test grading: " + cte.message); }
     if (sbId) { // load test running: grade the sandbox copy too
       useSpreadsheet_(SpreadsheetApp.openById(sbId));
       var r2 = gradePendingDescAnswers_(120000);

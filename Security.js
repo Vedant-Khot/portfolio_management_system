@@ -227,12 +227,20 @@ var ACTION_POLICY_ = {
   "getSessionDetail": STUDENT_ROLES_,
   "reportVivaTabSwitch": STUDENT_ROLES_,
   "reportVivaNoFullscreen": STUDENT_ROLES_,
+  "getCodingTestStatus": STUDENT_ROLES_,
+  "getCodingTest": STUDENT_ROLES_,
+  "saveCodingAnswers": STUDENT_ROLES_,
+  "submitCodingTest": STUDENT_ROLES_,
+  "reportCodingTabSwitch": STUDENT_ROLES_,
 
   // Faculty / HOD (team-scoped inside the dispatcher)
   "getFacultyQuestionBanks": STAFF_ROLES_,
   "getFacultyTeamAllocations": STAFF_ROLES_,
   "overrideFacultyDescriptiveScore": STAFF_ROLES_,
   "regradeDescriptiveAttempt": STAFF_ROLES_,
+  "getCodingTestResults": STAFF_ROLES_,
+  "setCodingTestOpen": ["HOD"],
+  "deleteCodingTest": ["HOD"],
   "getHodStageTracking": STAFF_ROLES_,
 
   // HOD administration
