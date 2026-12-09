@@ -29,7 +29,7 @@ test("only intended entry points are callable through google.script.run", () => 
   const allowed = new Set([
     "doGet", "include", "loadPageHtml", "loadClientAppBundle", "apiDispatcher",
     "authorizeMailApp", "authorizeProjectGatePermissions",
-    "clearAllStudentAssessmentData", "clearDivisionBStage0", "clearDivisionBStages1And2", "regradeKeywordAnswersB", "regradeKeywordAnswersAll", "restoreAssignedQuestionsFromBackups", "clearQuestionBanksOnly", "migrateRosterToSheets",
+    "clearAllStudentAssessmentData", "clearDivisionBStage0", "clearDivisionBStages1And2", "regradeKeywordAnswersB", "regradeKeywordAnswersAll", "checkTeamRepos", "restoreAssignedQuestionsFromBackups", "clearQuestionBanksOnly", "migrateRosterToSheets",
     "standardizeFacultyEmails", "resetStudentPasswordsToDefault", "runVivaGrader", "prepareAllQuestionBanks", "archiveOldQuestionBanks",
     "checkAllGeminiKeys", "migrateGeminiKeysToSheet", "removeOldGeminiKeyProperties", "pauseVivaGrading", "resumeVivaGrading"
   ]);
