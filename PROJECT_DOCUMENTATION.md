@@ -87,7 +87,7 @@ flowchart TD
 
 | Environment | Deployment ID | Current Version | Access URL |
 | :--- | :--- | :--- | :--- |
-| **Testing Sandbox** | `AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g` | `@238` | [Open Sandbox Web App](https://script.google.com/macros/s/AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g/exec) |
+| **Testing Sandbox** | `AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m` | `@238` | [Open Sandbox Web App](https://script.google.com/macros/s/AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m/exec) |
 | **Production** | `AKfycbwTnG4Inh61AoUojw_o6b8OHcoWxB66u1G62PZJed099wQbm4HyK4ZVoPMg09EcEZ_o` | `@238` | [Open Production Web App](https://script.google.com/macros/s/AKfycbwTnG4Inh61AoUojw_o6b8OHcoWxB66u1G62PZJed099wQbm4HyK4ZVoPMg09EcEZ_o/exec) |
 | **Development Head**| `AKfycbxY37RQ4RJq85_SR8iN7sMl5A8i4eP2eLFq1WGipNw` | `@HEAD` | Internal Development Stream |
 
@@ -106,7 +106,7 @@ npx clasp push --force
 npx clasp version "v236: Description of update"
 
 # 4. Deploy the created version to Sandbox and Production
-npx clasp deploy -i AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g -V 236 -d "v236: Testing Sandbox"
+npx clasp deploy -i AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m -V 236 -d "v236: Testing Sandbox"
 npx clasp deploy -i AKfycbwTnG4Inh61AoUojw_o6b8OHcoWxB66u1G62PZJed099wQbm4HyK4ZVoPMg09EcEZ_o -V 236 -d "v236: Production"
 ```
 

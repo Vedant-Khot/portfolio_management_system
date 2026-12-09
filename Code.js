@@ -100,7 +100,7 @@ function doGet(e) {
 
   // Serve the interactive Web App directly via native HtmlOutputFromFile
   // (Prevents document.write syntax corruption caused by raw string manipulation on large HTML files)
-  var SANDBOX_DEPLOYMENT_ID = "AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g";
+  var SANDBOX_DEPLOYMENT_ID = "AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m";
   var PROD_DEPLOYMENT_ID = "AKfycbwTnG4Inh61AoUojw_o6b8OHcoWxB66u1G62PZJed099wQbm4HyK4ZVoPMg09EcEZ_o";
 
   var currentUrl = "";
@@ -623,7 +623,7 @@ function apiDispatcher(request) {
   }
 }
 
-var SANDBOX_DEPLOYMENT_ID_ = "AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g";
+var SANDBOX_DEPLOYMENT_ID_ = "AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m";
 
 function isSandboxDeployment_() {
   try {

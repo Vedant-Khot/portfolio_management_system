@@ -432,7 +432,7 @@
       (window.location.search || "").includes("sandbox=1") ||
       (window.location.search || "").includes("mentor=open") ||
       (window.location.search || "").includes("test=1") ||
-      (window.location.href || "").includes("AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g")
+      (window.location.href || "").includes("AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m")
     )) ||
     (typeof document !== "undefined" && (document.title || "").includes("Sandbox"))
   );
@@ -2136,7 +2136,7 @@ window.toggleTheme = function () {
     setBusy(true, "Syncing live Google Sheets data...");
     try {
       const [boot, ov] = await Promise.all([
-        callServer("getAppBootstrap", { sandbox: Boolean(window.IS_SANDBOX_MODE || (window.location && (window.location.search.includes("sandbox=1") || window.location.search.includes("mentor=open") || window.location.search.includes("test=1") || window.location.href.includes("AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g")))) }).catch(err => {
+        callServer("getAppBootstrap", { sandbox: Boolean(window.IS_SANDBOX_MODE || (window.location && (window.location.search.includes("sandbox=1") || window.location.search.includes("mentor=open") || window.location.search.includes("test=1") || window.location.href.includes("AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m")))) }).catch(err => {
           console.warn("Bootstrap call notice:", err);
           return null;
         }),
@@ -2147,7 +2147,7 @@ window.toggleTheme = function () {
       ]);
       if (boot) {
         APP.bootstrap = boot;
-        const isSandboxDetected = Boolean(boot.isSandbox || window.IS_SANDBOX_MODE || (window.location && (window.location.search.includes("sandbox=1") || window.location.search.includes("mentor=open") || window.location.search.includes("test=1") || window.location.href.includes("AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g"))));
+        const isSandboxDetected = Boolean(boot.isSandbox || window.IS_SANDBOX_MODE || (window.location && (window.location.search.includes("sandbox=1") || window.location.search.includes("mentor=open") || window.location.search.includes("test=1") || window.location.href.includes("AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m"))));
         if (isSandboxDetected) APP.isSandbox = true;
         if (boot.featureFlags) {
           APP.featureFlags = {

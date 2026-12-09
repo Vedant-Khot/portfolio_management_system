@@ -6,7 +6,7 @@
  */
 const path = require("path");
 const { chromium } = require("playwright");
-const SANDBOX_URL = "https://script.google.com/macros/s/AKfycbw73bDlEYE2z5yYdll6MzvQEILoSG37mUhTx4opK4AOGvNbQageWJ_2_jI3Smo5G63g/exec";
+const SANDBOX_URL = "https://script.google.com/macros/s/AKfycbxLuuxueSFY2ZJBuxraMMKEbxm_t0KkTVIG9VJbiZ6mNySBKjAlLcK1FqHU__KtS49m/exec";
 
 (async () => {
   let browser;
