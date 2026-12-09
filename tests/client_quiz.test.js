@@ -1083,8 +1083,7 @@ test("launchpad greens completed MCQ / descriptive buttons without changing thei
   assert.doesNotMatch(html, /Completed/i, "no 'Completed' label added to quiz buttons");
   const sysMcq = html.match(/<button[^>]*onclick="startAssessmentQuiz\('systems', 'mcq'\)"[^>]*>[\s\S]*?<\/button>/)[0];
   const sysDesc = html.match(/<button[^>]*onclick="startAssessmentQuiz\('systems', 'descriptive'\)"[^>]*>[\s\S]*?<\/button>/)[0];
-  const coreMcq = html.match(/<button[^>]*onclick="startAssessmentQuiz\('core_cs', 'mcq'\)"[^>]*>[\s\S]*?<\/button>/)[0];
-  const coreDesc = html.match(/<button[^>]*onclick="startAssessmentQuiz\('core_cs', 'descriptive'\)"[^>]*>[\s\S]*?<\/button>/)[0];
+  assert.doesNotMatch(html, /startAssessmentQuiz\('core_cs'/, "only one test card per stage");
 
   assert.match(sysMcq, /data-quiz-done="1"/);
   assert.match(sysMcq, /background:#16a34a/);
@@ -1092,9 +1091,4 @@ test("launchpad greens completed MCQ / descriptive buttons without changing thei
   assert.match(sysDesc, /data-quiz-done="0"/);
   assert.match(sysDesc, /background:#2563eb/);
 
-  assert.match(coreMcq, /data-quiz-done="0"/);
-  assert.match(coreMcq, /background:#ffffff/);
-  assert.match(coreDesc, /data-quiz-done="1"/);
-  assert.match(coreDesc, /background:#16a34a/);
-  assert.match(coreDesc, /DESC QUIZ \(5 Qs · 5M\)/);
 });

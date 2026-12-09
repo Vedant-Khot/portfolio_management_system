@@ -37,52 +37,8 @@
     { stage: 4, label: "Stage 4 - Testing and Validations" }
   ];
 
-  const MENTOR_PERSONAS = [
-    {
-      id: "systems",
-      name: "Systems Thinking",
-      badge: "Architecture & Scale",
-      icon: "🏗️",
-      subtitle: "",
-      focus: "End-to-end dataflow, decoupled subsystem boundaries, concurrency, failure domains, and transaction rollback recovery.",
-      samplePrompts: [
-        "Explain how the workflow stages hand off data across subsystem boundaries.",
-        "What happens when a crash or malformed input occurs mid-pipeline?",
-        "Identify the primary architectural bottleneck under peak load.",
-        "Explain how the boundary separates in-scope deliverables from external services.",
-        "Trace how the conceptual workflow directly achieves the primary project objective."
-      ]
-    },
-    {
-      id: "core_cs",
-      name: "Foundational CS Knowledge",
-      badge: "Complexity & Invariants",
-      icon: "⚡",
-      subtitle: "",
-      focus: "Application of DSA, DAA, OS, DBMS, CN, Compiler Design, Big-O asymptotic bounds, loop invariants, and semantic verification.",
-      samplePrompts: [
-        "Which foundational CS course concepts directly drive your core architecture?",
-        "Analyze the Big-O time and space complexity of your critical execution path.",
-        "Explain why semantic validation is necessary after syntactic parse tree generation.",
-        "Formulate a loop invariant property that proves algorithmic correctness and termination.",
-        "How do OS or networking primitives guarantee reliable execution in this project?"
-      ]
-    },
-    {
-      id: "theme",
-      name: "Theme-Based Knowledge",
-      badge: "Domain Authority",
-      icon: "🎯",
-      subtitle: "",
-      focus: "Domain-specific storage engines, indexing choices, transaction mechanisms, domain alternatives and constraints.",
-      samplePrompts: [
-        "Explain how this project's architecture satisfies its core theme requirements.",
-        "When is B+ tree indexing preferable to hash indexing in a database engine?",
-        "How does the system resolve write skew or phantom reads in concurrent transactions?",
-        "Compare your chosen mechanism against standard industry architectures in this theme.",
-        "Identify the primary domain-specific trade-offs between throughput, latency, and consistency."
-      ]
-    }
+  const MENTOR_PERSONAS = [ // one test per stage (5 MCQ + 5 descriptive); id stays "systems" so earlier attempts carry over
+    { id: "systems", name: "Stage Viva", badge: "5 MCQ + 5 Descriptive · 10 marks", icon: "📝", subtitle: "", focus: "", samplePrompts: [] }
   ];
 
   const SDD_SECTIONS = [
@@ -701,7 +657,7 @@
           </div>
         ` : ""}
 
-        <!-- 3 Active Personas Grid -->
+        <!-- Stage test card -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:20px;${!hasData ? 'opacity:0.75' : ''}">
           ${MENTOR_PERSONAS.map(p => {
             const mcqDone = hasData && isQuizCompleted(stageNum, p.id, "mcq");
@@ -2765,9 +2721,7 @@
     RAG_STATE.proctorAway = false;
     RAG_STATE.proctorRulesOpen = isProctoredRole();
     if (isProctoredRole()) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
-    if (personaId === "cs_foundations" || personaId === "foundations" || personaId === "algorithms") {
-      personaId = "core_cs";
-    }
+    if (personaId !== "coding") personaId = "systems";
 
     let projCheck = getProj();
     const stgNum = Number(RAG_STATE.mentorStage || 0);

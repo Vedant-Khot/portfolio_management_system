@@ -5580,15 +5580,6 @@ window.toggleTheme = function () {
               </select>
             </div>` : ""}
 
-            <div style="display:flex;align-items:center;gap:6px">
-              <label style="font-size:12.5px;font-weight:700;color:#475569">Persona:</label>
-              <select onchange="setAssessmentPersonaFilter(this.value)" style="padding:6px 12px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:13px;font-weight:600;background:#ffffff;color:#0f172a;cursor:pointer">
-                <option value="all" ${ASSESSMENT_RESULTS_STATE.filterPersona === "all" ? "selected" : ""}>All Personas</option>
-                <option value="systems" ${ASSESSMENT_RESULTS_STATE.filterPersona === "systems" ? "selected" : ""}>Systems Thinking</option>
-                <option value="core_cs" ${ASSESSMENT_RESULTS_STATE.filterPersona === "core_cs" ? "selected" : ""}>Foundational CS Knowledge</option>
-                <option value="theme" ${ASSESSMENT_RESULTS_STATE.filterPersona === "theme" ? "selected" : ""}>Theme-Based Knowledge</option>
-              </select>
-            </div>
 
             <div style="display:flex;align-items:center;gap:6px">
               <label style="font-size:12.5px;font-weight:700;color:#475569">Status:</label>

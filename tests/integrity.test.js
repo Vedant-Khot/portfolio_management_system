@@ -590,7 +590,7 @@ test("AI Mentor loader shows the quiz, persona and progress while a quiz opens",
   await flush();
   const html = m.pane.innerHTML;
   assert.match(html, /Preparing your Descriptive quiz/);
-  assert.match(html, /Theme-Based Knowledge · Stage 1/);
+  assert.match(html, /Stage Viva · Stage 1/);
   assert.match(html, /mentor-loader-step-text/);
   assert.doesNotMatch(html, /LOADING\.\.\./);
   if (release) release({});

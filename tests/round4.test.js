@@ -16,7 +16,6 @@ const NAME = "CSE(AI) Mini Project Portfolio Management";
 test("persona: 'Theme-Based Knowledge' everywhere in the UI; the AI prompt keeps its original wording", () => {
   const { ctx } = createGas();
   assert.equal(ctx.PERSONAS.theme.name, "Theme-Based Knowledge");
-  assert.match(read("rag_mentor.html"), /name: "Theme-Based Knowledge"/);
   for (const f of ["rag_mentor.html", "client_app.source.js", "Mentor.js"]) {
     assert.doesNotMatch(read(f).replace(/promptName: 'Theme-Based Expertise'/, ""), /Theme-Based Expertise/, f);
   }

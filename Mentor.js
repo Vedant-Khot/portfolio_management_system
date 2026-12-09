@@ -22,7 +22,7 @@ var MT = {
   MCQ_SHOW_FEEDBACK: false,
   MARKS_PER_QUESTION: 1,
   PERSONA_MAX_MARKS: 10,  // 5 MCQ + 5 Desc
-  STAGE_MAX_MARKS: 30,    // 3 personas x 10 marks
+  STAGE_MAX_MARKS: 10,    // one test per stage: 5 MCQ + 5 Desc
   MAX_WORDS: 250,
   DIFFICULTY_MIX: { simple: 8, medium: 8, complex: 4 },
   STUDENT_MIX: { simple: 2, medium: 2, complex: 1 },
@@ -48,12 +48,12 @@ var MT_MAX_ANSWER_CHARS_ = 10000; // no word limit; cap only protects the sheet 
 var PERSONAS = {
   systems: {
     id: 'systems',
-    name: 'Systems Thinking',
-    badge: 'Architecture & Scale',
-    icon: '🏗️',
-    subtitle: 'Workflows, interactions, dependencies, boundaries, failure behavior',
-    focus: 'HOW THE COMPLETE SYSTEM WORKS: end-to-end behavior, component interactions, dependencies, failure consequences, and transaction rollback recovery.',
-    rubricFocus: 'Reward reasoning about component interactions, subsystem boundaries, and failure consequences.'
+    name: 'Stage Viva',
+    badge: 'Stage Test',
+    icon: '📝',
+    subtitle: 'System design and workflow, foundational CS (DSA, OS, DBMS, CN, algorithms, complexity), and domain-specific techniques and trade-offs',
+    focus: 'THE WHOLE STAGE: how the system works end to end, which foundational CS principles apply and why, and the domain-specific technical choices, alternatives and trade-offs. Mix these areas across the questions.',
+    rubricFocus: 'Reward correct reasoning about the system, justified use of CS fundamentals, and domain-specific accuracy and trade-offs.'
   },
   core_cs: {
     id: 'core_cs',
@@ -779,6 +779,9 @@ function archiveOldQuestionBanks(apply) {
     return report;
   });
 }
+
+// One test per stage now; old core_cs / theme allocations stay in the sheet but are not shown or counted.
+function isActiveTestAlloc_(a) { return normalizePersonaId_(a && a.persona) === "systems"; }
 
 var MT_PERSONA_IDS_ = ["systems", "core_cs", "theme"]; // PERSONAS also holds aliases of core_cs
 
@@ -3022,7 +3025,7 @@ function getFacultyTeamAllocations_(caller, payload) {
   var stg = Number(payload.stage || 0);
 
   var allAllocations = getSheetRows_(MT.SHEETS.allocations).filter(function(a) {
-    return resolveTeamId_(a.teamId) === tid && Number(a.stage) === stg;
+    return resolveTeamId_(a.teamId) === tid && Number(a.stage) === stg && isActiveTestAlloc_(a);
   });
 
   var allAttempts = getSheetRows_(MT.SHEETS.attempts);
@@ -3195,7 +3198,7 @@ function getMentorHistory_(caller, payload) {
     var allocations = getSheetRows_(MT.SHEETS.allocations);
     for (var i = 0; i < allocations.length; i++) {
       var a = allocations[i];
-      if (resolveTeamId_(a.teamId) === tid && (!studentUsn || String(a.studentUsn).toUpperCase() === studentUsn)) {
+      if (isActiveTestAlloc_(a) && resolveTeamId_(a.teamId) === tid && (!studentUsn || String(a.studentUsn).toUpperCase() === studentUsn)) {
         var pid = normalizePersonaId_(a.persona);
         var pName = (PERSONAS[pid] && PERSONAS[pid].name) || a.persona || "Systems Thinking";
         // Marks of a quiz that is not submitted yet stay hidden
@@ -3426,7 +3429,7 @@ function getAssessmentResults_(caller, payload) {
     }
   }
 
-  var allAllocations = getSheetRows_(MT.SHEETS.allocations) || [];
+  var allAllocations = (getSheetRows_(MT.SHEETS.allocations) || []).filter(isActiveTestAlloc_);
   var allAttempts = getSheetRows_(MT.SHEETS.attempts) || [];
 
   var teamSummariesMap = {};
