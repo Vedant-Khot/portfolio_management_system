@@ -76,17 +76,6 @@ var PERSONAS = {
   }
 };
 
-// Questions come from the team's GitHub repository (GitHub.js), read when this section's questions are first made.
-PERSONAS.code = {
-  id: 'code',
-  name: 'Code Understanding',
-  badge: 'Your GitHub Repository',
-  icon: '💻',
-  subtitle: 'Repository structure, key files and functions, database tables and queries, how the code implements the requirements',
-  focus: 'WHAT THE TEAM\'S OWN CODE DOES: where features live, what named files and functions do, which tables and queries store and read data, and how the code meets the stated requirements.',
-  rubricFocus: 'Reward answers that name the right files, functions, tables or queries from the repository and explain them correctly.'
-};
-
 // Aliases for backwards compatibility
 PERSONAS.algorithms = PERSONAS.core_cs;
 PERSONAS.foundations = PERSONAS.core_cs;
@@ -885,7 +874,6 @@ function getOrCreateProjectQuestionBank_(teamId, stage, personaId, optKey, force
 
   try {
     var stageInfo = getStageSpecificPortfolioPayload_(tid, stg);
-    if (pid === "code") stageInfo = withRepoContext_(tid, stageInfo);
     if (stageInfo && stageInfo.hasDeliverables === false) {
       throw new Error("Assessment generation blocked: Your team has not yet filled or updated deliverables for Stage " + stg + ". Please complete and save your Stage " + stg + " deliverables in the Design Journey before starting the viva defense.");
     }
@@ -912,18 +900,7 @@ function getOrCreateProjectQuestionBank_(teamId, stage, personaId, optKey, force
   }
 }
 
-/** Code Understanding: the repository summary goes first, the project overview after it. */
-function withRepoContext_(tid, stageInfo) {
-  var repo = readTeamRepo_(tid);
-  if (!repo.ok) {
-    throw new Error("Assessment generation blocked: Code Understanding needs your team's public GitHub repository (" + repo.error +
-      "). Ask your team lead to save the GitHub link in the Stage 3 Repository field, then try again.");
-  }
-  var text = repo.summary + "\n\n" + ((stageInfo && stageInfo.text) || "");
-  return Object.assign({}, stageInfo, { text: text, stagePayload: text, hasDeliverables: true, repo: repo.owner + "/" + repo.repo });
-}
-
-var MT_BANK_NOT_READY_ ="Your team's questions are still being prepared from your project documents. Please try again in a minute.";
+var MT_BANK_NOT_READY_ = "Your team's questions are still being prepared from your project documents. Please try again in a minute.";
 
 // Words from production/industry systems that 5th-semester students did not study. A generated question
 // using one is dropped unless the team's own deliverables use that word too.
@@ -1238,16 +1215,7 @@ function callGeminiGenerateBank_(teamId, stage, personaId, stageInfo, apiKey, co
     "- Target Stage: Stage " + stg + " (" + rubricMatrix.title + ")\n" +
     "- Perspective Focus: " + (persona.promptName || persona.name) + " (" + persona.subtitle + ")\n" +
     "- Stage Deliverables Content Written by Students:\n" +
-    payloadText.slice(0, personaId === "code" ? 40000 : 16000) + "\n\n" +
-    (personaId === "code"
-      ? "CODE UNDERSTANDING SECTION (OVERRIDES THE DOCUMENT-BASED RULES BELOW WHERE THEY DIFFER):\n" +
-        "- Every question is about the team's GitHub repository shown above (file tree and files), not about their documents.\n" +
-        "- Cover: repository structure (which folder or file handles a feature), what a named file, function or class does, " +
-        "database tables or models and the queries that read or write them, how the code implements a requirement of the project, " +
-        "and what a short piece of their code (quote at most 4 lines) does or returns.\n" +
-        "- Name the real file path (and function or table name) in every question. Ask only about code that is shown above; never invent files.\n" +
-        "- MCQ options should be real file, function or table names from the repository where that fits.\n\n"
-      : "") +
+    payloadText.slice(0, 16000) + "\n\n" +
     "AUDIENCE AND LEVEL (MOST IMPORTANT RULES):\n" +
     "- The students are in the 5th semester of B.E. CSE (AI), defending their own mini project. Ask what THEY built and wrote.\n" +
     "- Use only (a) words and ideas from their deliverables above and (b) concepts from courses they have studied: Data Structures, Algorithms (DAA), Operating Systems, DBMS, Computer Networks and their theme course.\n" +
