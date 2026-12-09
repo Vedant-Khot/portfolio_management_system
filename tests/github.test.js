@@ -85,3 +85,33 @@ test("checkTeamRepos is owner-only", () => {
   const { ctx } = createGas({ activeUser: "", effectiveUser: "owner@example.com" });
   assert.throws(() => ctx.checkTeamRepos(), /403/);
 });
+
+test("Code Understanding section: questions are made from the repository, which is read only for that section", () => {
+  const { ctx } = createGas();
+  let reads = 0, info = null;
+  ctx.readTeamRepo_ = () => { reads++; return { ok: true, owner: "acme", repo: "shop", summary: "=== FILE db/schema.sql ===\nCREATE TABLE orders" }; };
+  const gen = ctx.generateBankWithAi_;
+  ctx.generateBankWithAi_ = (tid, stg, pid, stageInfo, k, c) => { if (pid === "code") info = stageInfo; return gen(tid, stg, pid, stageInfo, k, c); };
+  assert.equal(reads, 0);
+  const bank = ctx.getOrCreateProjectQuestionBank_("A-03", 1, "code", "");
+  assert.equal(reads, 1);
+  assert.ok(bank.mcqs.length > 0);
+  assert.match(info.stagePayload, /^=== FILE db\/schema.sql/);
+  assert.equal(ctx.PERSONAS.code.name, "Code Understanding");
+});
+
+test("Code Understanding section explains a missing repository instead of making questions", () => {
+  const { ctx } = createGas();
+  ctx.readTeamRepo_ = () => ({ ok: false, error: "no repository link saved" });
+  assert.throws(() => ctx.getOrCreateProjectQuestionBank_("A-03", 1, "code", ""), /GitHub repository \(no repository link saved\)/);
+});
+
+test("the AI prompt for Code Understanding carries the code rules and more of the repository", () => {
+  const { ctx } = createGas();
+  let prompt = "";
+  ctx.callGeminiParallel_ = (payloads) => { prompt = JSON.stringify(payloads); throw new Error("stop"); };
+  const info = { text: "R".repeat(30000), stagePayload: "R".repeat(30000), hasDeliverables: true, title: "Shop" };
+  try { ctx.callGeminiGenerateBank_("A-03", 1, "code", info, "k".repeat(39), { simple: 1, medium: 1, complex: 1, total: 3 }, []); } catch (e) {}
+  assert.match(prompt, /CODE UNDERSTANDING SECTION/);
+  assert.match(prompt, /R{30000}/);
+});

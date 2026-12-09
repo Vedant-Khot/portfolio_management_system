@@ -5502,6 +5502,7 @@ window.toggleTheme = function () {
                 <option value="systems" ${ASSESSMENT_RESULTS_STATE.filterPersona === "systems" ? "selected" : ""}>Systems Thinking</option>
                 <option value="core_cs" ${ASSESSMENT_RESULTS_STATE.filterPersona === "core_cs" ? "selected" : ""}>Foundational CS Knowledge</option>
                 <option value="theme" ${ASSESSMENT_RESULTS_STATE.filterPersona === "theme" ? "selected" : ""}>Theme-Based Knowledge</option>
+                <option value="code" ${ASSESSMENT_RESULTS_STATE.filterPersona === "code" ? "selected" : ""}>Code Understanding</option>
               </select>
             </div>
 

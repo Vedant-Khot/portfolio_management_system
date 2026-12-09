@@ -82,6 +82,21 @@
         "Compare your chosen mechanism against standard industry architectures in this theme.",
         "Identify the primary domain-specific trade-offs between throughput, latency, and consistency."
       ]
+    },
+    {
+      id: "code",
+      name: "Code Understanding",
+      badge: "Your GitHub Repository",
+      icon: "💻",
+      subtitle: "",
+      focus: "Your team's GitHub code: repository structure, key files and functions, database tables and queries, and how the code implements the requirements.",
+      samplePrompts: [
+        "Which file in our repository handles user login, and how?",
+        "Explain what the main function of our app does step by step.",
+        "Which table stores our main data and which query reads it?",
+        "How does our code implement the most important requirement?",
+        "What happens in our code when the user gives invalid input?"
+      ]
     }
   ];
 
@@ -440,7 +455,8 @@
     RAG_STATE.warmedStages[key] = true;
     // One request at a time: the web app shares ~30 simultaneous executions across all users.
     setTimeout(() => {
-      MENTOR_PERSONAS.reduce((chain, p) => chain.then(() =>
+      // Code Understanding is left out: its repository is read only when a student opens that section.
+      MENTOR_PERSONAS.filter(p => p.id !== "code").reduce((chain, p) => chain.then(() =>
         callServer("prepareQuestionBank", { stage: stageNum, personaId: p.id, optKey: RAG_STATE.geminiKey || "" })
           .catch(err => console.warn("[AI Mentor] background bank preparation:", p.id, err && err.message))
       ), Promise.resolve());
@@ -2713,7 +2729,9 @@
       console.error("Failed to load student assessment:", err);
       RAG_STATE.sessionActive = false;
       const msg = err && err.message ? err.message : String(err);
-      if (msg.indexOf("Assessment generation blocked") !== -1) {
+      if (msg.indexOf("GitHub repository") !== -1) {
+        alert("⚠️ GitHub Repository Required:\n\n" + msg.replace(/^Error:\s*/, "").replace(/^Assessment generation blocked:\s*/, ""));
+      } else if (msg.indexOf("Assessment generation blocked") !== -1) {
         alert("⚠️ Stage Deliverables Required:\n\n" + msg.replace(/^Error:\s*/, ""));
       } else if (window.toast) {
         window.toast("Error loading examination: " + msg, true);
