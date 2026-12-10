@@ -9,9 +9,10 @@ const SET = {
   mcqs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ question: "What does f" + n + " do?", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: n % 4, explanation: "SECRET_EXPL" })),
   codeTasks: [
     { title: "Hash lookup", prompt: "Write a hash map for orders", language: "Python", starterCode: "def h():\n    pass", modelAnswer: "SECRET_code1", rubric: ["works"] },
-    { title: "Shortest path", prompt: "Dijkstra over routes", language: "Python", starterCode: "def sp():\n    pass", modelAnswer: "SECRET_code2", rubric: ["works"] }
-  ],
-  sqlTask: { prompt: "Count orders per user", starterCode: "-- orders(id, user_id)", modelAnswer: "SECRET_sql", rubric: ["group by"] }
+    { title: "Shortest path", prompt: "Dijkstra over routes", language: "Python", starterCode: "def sp():\n    pass", modelAnswer: "SECRET_code2", rubric: ["works"] },
+    { title: "Free slots", prompt: "Print free slots", language: "Python", starterCode: "def fs():\n    pass", modelAnswer: "SECRET_code3", rubric: ["works"],
+      examples: [{ input: "1 2", output: "3" }, { input: "2 2", output: "4" }] }
+  ]
 };
 
 function setup(opts) {
@@ -53,7 +54,7 @@ test("Stage 3 GitHub test: 10 MCQ + 3 coding choices (answer one), answers hidde
   const { ctx } = gas;
   const token = login(ctx, LEAD_A03);
   const t = ok(call(ctx, "getCodingTest", {}, token));
-  assert.deepEqual(Array.from(t.tasks, (x) => x.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "sql"]);
+  assert.deepEqual(Array.from(t.tasks, (x) => x.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "code"]);
   assert.deepEqual(Array.from(t.tasks, (x) => x.marks), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 10, 10, 10]);
   assert.deepEqual(Array.from(t.tasks.slice(10), (x) => x.choice), [true, true, true]);
   assert.equal(t.maxScore, 20);
@@ -61,7 +62,7 @@ test("Stage 3 GitHub test: 10 MCQ + 3 coding choices (answer one), answers hidde
   assert.doesNotMatch(JSON.stringify(t), /SECRET_|correctIndex/, "answers never reach the student");
   ok(call(ctx, "getCodingTest", {}, token));
   assert.equal(gas.made, 1, "reopening makes nothing new");
-  const answers = ["0", "1", "2", "0", "", "1", "2", "3", "0", "1", "", "my code 2", "SELECT ..."]; // 8 right, 1 wrong, 1 blank; 2 choices written
+  const answers = ["0", "1", "2", "0", "", "1", "2", "3", "0", "1", "", "my code 2", "my code 3"]; // 8 right, 1 wrong, 1 blank; 2 choices written
   const done = ok(call(ctx, "submitCodingTest", { answers }, token));
   assert.equal(done.status, "graded");
   assert.deepEqual(Array.from(done.grades, (g) => g.score), [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 3.5, 0], "only the first written choice is marked");
@@ -138,7 +139,7 @@ test("Stage 3 GitHub test results: HOD sees correct options and model answers; s
   const res = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
   assert.equal(res.tests[0].maxScore, 20);
   assert.equal(res.tests[0].tasks[1].correctIndex, 1);
-  assert.match(res.tests[0].tasks[12].modelAnswer, /SECRET_sql/);
+  assert.match(res.tests[0].tasks[12].modelAnswer, /SECRET_code3/);
 });
 
 test("Stage 3 GitHub test: a new test cannot start while the HOD has Stage 3 locked", () => {
@@ -150,4 +151,26 @@ test("Stage 3 GitHub test: a new test cannot start while the HOD has Stage 3 loc
 test("Stage 3 has no Stage Viva: the server refuses it", () => {
   const gas = setup();
   assert.match(call(gas.ctx, "getStudentPersonaAssessment", { stage: 3, persona: "systems" }, login(gas.ctx, LEAD_A03)).error, /Stage 3 has no Stage Viva/);
+});
+
+test("Stage 3 GitHub test: Run executes the student's code on the examples (onlinecompiler.io); results also go to the AI grader", () => {
+  const gas = setup({ scriptProperties: { ONLINECOMPILER_API_KEY: "ock_test" } });
+  const { ctx } = gas;
+  const sent = [];
+  ctx.UrlFetchApp.fetch = (url, opt) => {
+    sent.push({ url, opt });
+    const b = JSON.parse(opt.payload);
+    const out = b.input === "1 2" ? "3\n" : "5\n";
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ output: out, error: "", status: "success", exit_code: 0 }) };
+  };
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", {}, token));
+  const res = ok(call(ctx, "runCodingCode", { index: 12, code: "print(sum(map(int,input().split())))" }, token));
+  assert.deepEqual(Array.from(res.results, (r) => r.passed), [true, false]);
+  assert.equal(sent[0].url, "https://api.onlinecompiler.io/api/run-code-sync/");
+  assert.equal(sent[0].opt.headers.Authorization, "ock_test");
+  assert.equal(JSON.parse(sent[0].opt.payload).compiler, "python-3.14");
+  assert.match(call(ctx, "runCodingCode", { index: 0, code: "x" }, token).error, /Only code questions/);
+  ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["", "", "print(1)"]) }, token));
+  assert.match(gas.lastGradePrompt, /RESULT OF RUNNING IT ON THE EXAMPLES:\nExample 1: PASSED[\s\S]*Example 2: FAILED/);
 });

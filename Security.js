@@ -231,6 +231,7 @@ var ACTION_POLICY_ = {
   "getCodingTestStatus": STUDENT_ROLES_,
   "getCodingTest": STUDENT_ROLES_,
   "saveCodingAnswers": STUDENT_ROLES_,
+  "runCodingCode": STUDENT_ROLES_,
   "submitCodingTest": STUDENT_ROLES_,
   "reportCodingTabSwitch": STUDENT_ROLES_,
 

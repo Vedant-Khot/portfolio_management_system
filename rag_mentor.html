@@ -2555,7 +2555,7 @@
   };
 
   // ==================== STAGE 3 GITHUB TEST (second Stage 3 card; server: CodingTest.js + RepoQuestions.js) ====================
-  // The team's set from its GitHub code: 10 MCQ + pick 1 of 3 coding (2 code, 1 SQL), 20 marks. MCQs are marked on the
+  // The team's set from its GitHub code: 10 MCQ + pick 1 of 3 code questions (run on the examples), 20 marks. MCQs are marked on the
   // server; the AI grades the code and SQL by reading it (nothing is run). Same proctoring as the quizzes.
   function loadCodingStatus() {
     if (RAG_STATE.codingStatus || RAG_STATE.codingStatusLoading || !isProctoredRole()) return;
@@ -2780,6 +2780,23 @@
       RAG_STATE.codingCm = cm;
     });
   }
+  window.codingRun = async function () {
+    const c = RAG_STATE.coding, i = RAG_STATE.codingIndex || 0;
+    if (!c || RAG_STATE.codingRunning) return;
+    RAG_STATE.codingRunning = true;
+    RAG_STATE.codingRuns = RAG_STATE.codingRuns || {};
+    refreshMentorView();
+    try {
+      const res = await callServer("runCodingCode", { index: i, code: c.answers[i] || "" });
+      RAG_STATE.codingRuns[i] = { results: (res && res.results) || [] };
+    } catch (e) {
+      RAG_STATE.codingRuns[i] = { error: e.message || String(e), results: [] };
+    } finally {
+      RAG_STATE.codingRunning = false;
+      refreshMentorView();
+    }
+  };
+
   window.codingResetTemplate = async function () {
     const c = RAG_STATE.coding;
     if (!c || c.status !== "in_progress") return;
@@ -2825,7 +2842,14 @@
       <textarea id="coding-editor" data-lang="${window.esc(t.language || "")}" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
         style="width:100%;box-sizing:border-box;min-height:340px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:1.5;padding:12px;border-radius:10px;border:1.5px solid #94a3b8;background:#0f172a;color:#e2e8f0;tab-size:4"
         aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
-      <div style="font-size:.78rem;color:#64748b;margin:6px 0 12px">Your code is saved automatically. It is not run: the AI reads it, and any correct approach gets full marks.</div>`}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0">
+        <span style="font-size:.78rem;color:#64748b">Saved automatically. Run checks your code on the examples; any correct approach gets full marks.</span>
+        <button type="button" class="btn primary" style="padding:6px 16px;font-size:13px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run"}</button>
+      </div>
+      ${(RAG_STATE.codingRuns || {})[i] ? `<div aria-live="polite" style="border:1.5px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:.85rem">
+        ${RAG_STATE.codingRuns[i].error ? `<div style="color:#b91c1c">${window.esc(RAG_STATE.codingRuns[i].error)}</div>` : RAG_STATE.codingRuns[i].results.map((r, k) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓" : "✗"} Example ${k + 1}</b>
+          <pre style="margin:3px 0;white-space:pre-wrap;font-size:12px;background:#f8fafc;padding:6px 8px;border-radius:6px">Expected: ${window.esc(r.expected)}\nYour output: ${window.esc(r.output)}${r.error ? "\nError: " + window.esc(r.error) : ""}</pre></div>`).join("")}
+      </div>` : ""}`}
       </div>
       </div>
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">

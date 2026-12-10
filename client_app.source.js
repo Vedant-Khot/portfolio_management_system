@@ -5085,7 +5085,7 @@ window.toggleTheme = function () {
     const status = t => t.status === "graded" ? `<b>${t.score} / ${t.maxScore}</b>` : t.status === "submitted" ? "Being graded" + (t.gradeError ? ` <span title="${esc(t.gradeError)}">⚠</span>` : "") : "In progress";
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #ddd6fe;background:#fff;margin-bottom:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (10 MCQ + 1 of 3 coding questions from each team's repo, 20 marks)</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (10 MCQ + 1 of 3 code questions from each team's repo, 20 marks)</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="btn secondary" onclick="loadCodingResults()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
         </div>
@@ -5151,7 +5151,7 @@ window.toggleTheme = function () {
       `<span style="color:#b91c1c">${esc(t.error || "error")}</span>`;
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #bae6fd;background:#fff;margin-bottom:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h3 style="margin:0;font-size:16px;font-weight:800">🧠 Stage 3 GitHub test sets (10 MCQ + 3 coding choices per team, with answers)</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800">🧠 Stage 3 GitHub test sets (10 MCQ + 3 code choices per team, with answers)</h3>
         <div style="display:flex;gap:8px">
           ${hod ? `<button type="button" class="btn primary" onclick="queueRepoQuestions()" style="border-radius:999px;font-weight:700;font-size:12.5px">Generate for all teams</button>` : ""}
           <button type="button" class="btn secondary" onclick="loadRepoQuestions()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
@@ -5200,7 +5200,7 @@ window.toggleTheme = function () {
     const tabBtn = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" onclick="setGithubTab('${id}')" style="padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;border:1.5px solid ${tab === id ? "#2563eb" : "#cbd5e1"};background:${tab === id ? "#2563eb" : "#fff"};color:${tab === id ? "#fff" : "#0f172a"}">${label}</button>`;
     return `<div style="max-width:1200px;margin:0 auto;padding:24px 20px">
       <h1 style="margin:0 0 4px;font-size:1.5rem;font-weight:800">GitHub Repo Test</h1>
-      <p style="margin:0 0 16px;color:#475569">Stage 3: each team gets 10 MCQs and 3 coding questions (2 code, 1 SQL; students answer one) from its own GitHub code (20 marks).</p>
+      <p style="margin:0 0 16px;color:#475569">Stage 3: each team gets 10 MCQs and 3 code questions (students answer one, and can run it) from its own GitHub code (20 marks).</p>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
         <div role="tablist" style="display:flex;gap:8px">${tabBtn("sets", "🧠 Test Sets")}${tabBtn("results", "💻 Student Results")}</div>
         <input id="githubSearchBox" type="search" aria-label="Search by team, student or USN" placeholder="Search team, student or USN…" value="${esc(st.ghQuery || "")}" oninput="handleGithubSearch(this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;min-width:260px;font-size:13px">

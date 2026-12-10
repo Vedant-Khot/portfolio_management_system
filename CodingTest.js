@@ -1,6 +1,7 @@
 /**
  * Stage 3 GitHub test (AI Mentor Stage 3): the team's set from RepoQuestions.js, 10 MCQs (1 mark each, marked here)
- * + 3 coding choices (2 code + 1 SQL, "choice" tasks) of which the student answers ONE (10 marks), 20 marks. Proctored editor; the AI grades the
+ * + 3 code choices ("choice" tasks) of which the student answers ONE (10 marks), 20 marks. Students can run their code on the
+ * examples (onlinecompiler.io, key in Script Property ONLINECOMPILER_API_KEY); at grading the examples are run and the results go to the AI. Proctored editor; the AI grades the
  * code and SQL by reading it (nothing is run). Correct options and model answers never reach the student.
  */
 
@@ -134,6 +135,60 @@ function saveCodingAnswers_(caller, payload) {
   });
 }
 
+var CT_COMPILERS_ = { python: "python-3.14", javascript: "nodejs-24", js: "nodejs-24", typescript: "typescript-deno", java: "openjdk-25",
+  "c++": "g++-15", cpp: "g++-15", c: "gcc-15", "c#": "dotnet-csharp-10", go: "go-1.26", kotlin: "kotlin-2.4", php: "php-8.5" };
+
+function compilerFor_(language) {
+  var l = String(language || "").toLowerCase().trim();
+  if (CT_COMPILERS_[l]) return CT_COMPILERS_[l];
+  if (/python/.test(l)) return "python-3.14";
+  if (/java(?!script)/.test(l)) return "openjdk-25";
+  if (/javascript|node/.test(l)) return "nodejs-24";
+  return "";
+}
+
+/** Runs code once on onlinecompiler.io. Returns {ok, output, error, exitCode, time} (ok false: could not run). */
+function runCodeOnline_(language, code, input) {
+  var key = PropertiesService.getScriptProperties().getProperty("ONLINECOMPILER_API_KEY");
+  if (!key) return { ok: false, error: "Code running is not set up (no ONLINECOMPILER_API_KEY)." };
+  var compiler = compilerFor_(language);
+  if (!compiler) return { ok: false, error: "Running " + language + " is not supported." };
+  var res = UrlFetchApp.fetch("https://api.onlinecompiler.io/api/run-code-sync/", {
+    method: "post", contentType: "application/json", muteHttpExceptions: true, headers: { Authorization: key },
+    payload: JSON.stringify({ compiler: compiler, code: String(code || ""), input: String(input || ""), time_limit: 5 })
+  });
+  var http = res.getResponseCode(), body = parseJsonOr_(res.getContentText(), {});
+  if (http === 429) return { ok: false, error: "The code runner is busy. Try again in a few seconds." };
+  if (http !== 200) return { ok: false, error: "Code runner error " + http + ": " + String(body.error || body.detail || "").slice(0, 160) };
+  return { ok: true, output: String(body.output || "").slice(0, 4000), error: String(body.error || "").slice(0, 2000),
+    exitCode: Number(body.exit_code || 0), time: String(body.time || "") };
+}
+
+function sameOutput_(a, b) {
+  var norm = function (s) { return String(s || "").replace(/\r/g, "").split("\n").map(function (l) { return l.replace(/\s+$/, ""); }).join("\n").trim(); };
+  return norm(a) === norm(b);
+}
+
+/** Runs the code on each example of a task: [{input, expected, ran, output, error, passed}]. */
+function runTaskExamples_(task, code) {
+  return (task.examples || []).slice(0, 3).map(function (e) {
+    var r = runCodeOnline_(task.language, code, e.input);
+    return { input: e.input, expected: e.output, ran: r.ok, output: r.output || "", error: r.error || "",
+      passed: r.ok && r.exitCode === 0 && sameOutput_(r.output, e.output) };
+  });
+}
+
+/** Student: run their code for one task on its examples (test must be in progress). */
+function runCodingCode_(caller, payload) {
+  var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase());
+  if (!row || row.status !== "in_progress" || Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("The test is not running.");
+  var tasks = parseJsonOr_(row.tasksJson, []), t = tasks[Number(payload && payload.index)];
+  if (!t || t.type !== "code") throw new Error("Only code questions can be run.");
+  var code = String(payload && payload.code || "").slice(0, CT_MAX_CODE_CHARS_);
+  if (!code.trim()) throw new Error("Write some code first.");
+  return { success: true, results: runTaskExamples_(t, code) };
+}
+
 /** Student: final submit (then graded by the AI). */
 function submitCodingTest_(caller, payload) {
   var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase());
@@ -201,7 +256,11 @@ function gradeCodingRow_(testId, optKey) {
     aiIdx.forEach(function (i) { grades[i] = { score: 0, feedback: "No code was written." }; });
   } else {
     var aiGrades = null, keys = geminiKeyCandidates_(optKey, row.teamId, true);
-    var aiTasks = aiIdx.map(function (i) { return tasks[i]; }), aiAnswers = aiIdx.map(function (i) { return answers[i]; });
+    var aiTasks = aiIdx.map(function (i) {
+      var t = tasks[i];
+      if (t.type !== "code" || !compilerFor_(t.language) || String(answers[i] || "").trim() === String(t.starterCode || "").trim()) return t;
+      try { return Object.assign({}, t, { runs: runTaskExamples_(t, answers[i]) }); } catch (e) { return t; } // run results help the AI; never block grading
+    }), aiAnswers = aiIdx.map(function (i) { return answers[i]; });
     for (var k = 0; k < keys.length && k < 4 && !aiGrades; k++) {
       try { aiGrades = callGeminiGradeCoding_(aiTasks, aiAnswers, keys[k], k < Math.min(keys.length, 4) - 1); } catch (e) { error = String(e.message || e).slice(0, 200); }
     }
@@ -248,7 +307,10 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
       (t.starterCode ? "Code shown to the student:\n" + t.starterCode + "\n" : "") +
       "Reference solution:\n" + (t.modelAnswer || "") + "\n" +
       "What a correct answer must do:\n- " + (t.rubric || []).join("\n- ") + "\n" +
-      "STUDENT'S CODE:\n" + (String(answers[i] || "").trim() || "(nothing written)");
+      "STUDENT'S CODE:\n" + (String(answers[i] || "").trim() || "(nothing written)") +
+      (t.runs && t.runs.some(function (r) { return r.ran; }) ? "\nRESULT OF RUNNING IT ON THE EXAMPLES:\n" + t.runs.map(function (r, k) {
+        return "Example " + (k + 1) + ": " + (r.passed ? "PASSED" : "FAILED") + "; printed: " + String(r.output).slice(0, 300) + (r.error ? "; error: " + String(r.error).slice(0, 300) : "");
+      }).join("\n") : "");
   });
   var prompt = "You are grading a proctored coding test of 5th-semester B.E. CSE (AI) students. The tasks come from their own team's project.\n" +
     "The code is NOT run: judge by reading it. Grade each task out of the marks shown for it, in steps of 0.5:\n" +
@@ -256,7 +318,8 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
     "- about 60-80%: main logic right, an edge case or one rubric point missing.\n" +
     "- about 20-40%: partly right idea, but it would not work as asked.\n" +
     "- 0: empty, unrelated, only the given code copied back, or only comments.\n" +
-    "Any correct approach counts, not only the reference solution. For SQL, judge whether the query returns the asked rows from their tables.\n" +
+    "Any correct approach counts, not only the reference solution. When run results are given, use them: all examples passed and the logic is general = full marks; " +
+    "a compile or runtime error loses marks unless it is a tiny slip.\n" +
     "Feedback: one or two plain sentences to the student: what was right and what was missing.\n\n" + parts.join("\n\n");
   var payload = {
     contents: [{ role: "user", parts: [{ text: prompt }] }],

@@ -1,5 +1,5 @@
 /**
- * Stage 3 GitHub test sets (one per team): 10 MCQ + 3 coding choices (2 code + 1 SQL; the student answers ONE), made from the team's repo and checked
+ * Stage 3 GitHub test sets (one per team): 10 MCQ + 3 code choices (the student answers ONE; the code is run on onlinecompiler.io), made from the team's repo and checked
  * against their own Stage 1 requirements and Stage 2 design (which requirement is in which file; does the code match the design).
  * The HOD can queue teams (the background grader, runVivaGrader, makes RQ_BATCH_ per run in one parallel AI call);
  * a student opening the test first makes it on the spot. Only the set is stored (one row per team).
@@ -49,7 +49,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 2, RQ_CODE_MARKS_ = 10, RQ_SQL_MARKS_ = 10; // 10 MCQ x 1 + ONE chosen coding question x 10 = 20
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10; // 10 MCQ x 1 + ONE chosen code question x 10 = 20
 
 function rqStageDoc_(teamId, stage) {
   try { return String((getStageSpecificPortfolioPayload_(teamId, stage) || {}).text || "").slice(0, 6000); } catch (e) { return ""; }
@@ -80,12 +80,13 @@ function rqPrompt_(teamId, repo) {
     "(their conditions, loops, filtering, counting, searching, sorting, validation or data handling) and ask them to write that logic again as a small function, " +
     "e.g. 'write the function that finds free slots for a room', 'write the check that rejects a duplicate booking'. Keep it EASY (LeetCode-easy, 8-15 lines). " +
     "NEVER ask for code that a library or API does for them (e.g. generating a fingerprint/hash/token, encryption, parsing JSON, calling a model, UI or framework setup), " +
-    "and never ask to re-implement a well-known library algorithm. Different functions for the two. " +
-    "Written in the project's main language, solvable in about 10 minutes without running code. Write each like a LeetCode problem: " +
-    "'prompt' = the problem statement (what the function gets and must return, in their project's terms); 'examples' = 2 examples with input, output and a short explanation; " +
-    "'constraints' = 2-4 limits (sizes, value ranges, edge cases); 'starterCode' = a LeetCode-style template: the function (or class Solution method) signature with typed parameters, a docstring/comment, and an empty body.\n" +
-    "3. 1 SQL query task on THEIR tables (from the schema/models; if they have no SQL, use tables matching their models): a join, filter, group by or count. " +
-    "'prompt' states the question; 'examples' = 1 example of the expected result rows; starterCode = a comment listing the relevant tables and columns.\n" +
+    "and never ask to re-implement a well-known library algorithm. Different functions for the three. " +
+    "Write each in Python 3 if the project uses Python, otherwise JavaScript (Node.js) if it uses JS/TS, otherwise Java; set 'language' to Python, JavaScript or Java. " +
+    "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +
+    "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
+    "and 'output' is EXACTLY what the correct program prints, with a short explanation; 'constraints' = 2-4 limits; " +
+    "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
+    "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 10 minutes.\n" +
     "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.";
 }
 
@@ -103,9 +104,8 @@ function rqPayload_(teamId, repo) {
         mcqs: { type: "ARRAY", items: { type: "OBJECT", properties: { area: { type: "STRING" }, question: { type: "STRING" }, file: { type: "STRING" },
           options: { type: "ARRAY", items: { type: "STRING" } }, correctIndex: { type: "INTEGER" }, explanation: { type: "STRING" } },
           required: ["question", "options", "correctIndex"] } },
-        codeTasks: { type: "ARRAY", items: task },
-        sqlTask: task
-      }, required: ["mcqs", "codeTasks", "sqlTask"] }
+        codeTasks: { type: "ARRAY", items: task }
+      }, required: ["mcqs", "codeTasks"] }
     }
   };
 }
@@ -123,14 +123,13 @@ function rqNormalize_(raw) {
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
-      rules: 4, choice: true, // 4 = 10 MCQ + pick-1-of-3 coding; older sets are rebuilt
+      rules: 5, choice: true, // 5 = 10 MCQ + pick 1 of 3 runnable code tasks; older sets are rebuilt
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
   var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
-  var sql = task(raw.sqlTask, "sql", "SQL query", RQ_SQL_MARKS_);
-  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || !sql) return null;
-  return mcqs.concat(codes, [sql]);
+  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; })) return null;
+  return mcqs.concat(codes);
 }
 
 /** The team's Stage 3 test set: the saved one, or made now (a student opening the test before the HOD queued it). */
@@ -139,7 +138,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 4) return saved;
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 5) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +
