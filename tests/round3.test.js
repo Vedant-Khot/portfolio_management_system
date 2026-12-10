@@ -427,3 +427,21 @@ test("stage locks from the server reach the student's page (they were dropped on
   assert.equal(a.win.APP.featureFlags.stageLocks["4"], false);
   void p;
 });
+
+test("logout clears stored data and loaded pages but keeps a running viva's unsent answers; signing in again reloads data", async () => {
+  const a = app("HOD", HOD, "assessment-results", { runTimers: true, respond: (req) => req.action === "getDepartmentOverview" ? {} : req.action === "getAppBootstrap" ? { featureFlags: {} } : undefined,
+    storage: { pg_auth_session: "{}", pg_team_keys_A03: "[]", pg_viva_ALLOC1: '{"answers":1}', pg_viva_ALLOC1_left: "1" } });
+  a.win.APP.bootstrap = { masterSheetUrl: "https://docs.google.com/x" };
+  a.win.logoutUser();
+  assert.equal(a.store.pg_auth_session, undefined);
+  assert.equal(a.store.pg_team_keys_A03, undefined);
+  assert.equal(a.store.pg_viva_ALLOC1, '{"answers":1}', "unsent viva answers kept");
+  assert.equal(a.store.pg_viva_ALLOC1_left, "1", "proctoring mark kept");
+  assert.equal(a.win.ASSESSMENT_RESULTS_STATE.data, null);
+  assert.equal(a.win.ASSESSMENT_RESULTS_STATE.loaded, false);
+  assert.equal(a.win.APP.bootstrap, null);
+  const before = a.calls.filter((c) => c.action === "getAppBootstrap").length;
+  a.win.loginAsGuest();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(a.calls.filter((c) => c.action === "getAppBootstrap").length > before, "data reloaded after signing in");
+});

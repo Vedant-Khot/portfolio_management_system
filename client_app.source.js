@@ -2424,6 +2424,8 @@ window.toggleTheme = function () {
     }
     showAuthenticatedShell_(true);
     renderApp();
+    // Signed in after a logout in this tab: the cleared data is loaded again for this user.
+    if (!APP.bootstrap) setTimeout(() => { refreshAll(true).catch(() => {}); }, 0);
   }
 
   async function submitLoginForm() {
@@ -2477,7 +2479,32 @@ window.toggleTheme = function () {
     toast("Viewing portfolio showcase in read-only Guest mode.");
   };
 
+  // Logout clears what this browser kept for the last user: stored data and the pages' loaded data, so the next
+  // person on this computer starts clean. Kept: a running viva's unsent answers and its "left the test" mark
+  // (pg_viva_*), so logging out neither loses answers nor clears a proctoring warning.
+  function clearAppCache_() {
+    [window.localStorage, window.sessionStorage].forEach(store => {
+      try {
+        const keys = [];
+        for (let i = 0; i < store.length; i++) keys.push(store.key(i));
+        keys.forEach(k => { if (k && k.indexOf("pg_viva_") !== 0) store.removeItem(k); });
+      } catch (e) {}
+    });
+    try { if (window.caches && caches.keys) caches.keys().then(ks => ks.forEach(k => caches.delete(k))); } catch (e) {}
+    Object.keys(ASSESSMENT_RESULTS_STATE).forEach(k => { delete ASSESSMENT_RESULTS_STATE[k]; });
+    Object.assign(ASSESSMENT_RESULTS_STATE, { loading: false, loaded: false, data: null, filterStage: "all", filterDivision: "all",
+      filterPersona: "all", filterStatus: "all", searchQuery: "", selectedResult: null });
+    try { Object.assign(STAGE_TRACKING_STATE, { loading: false, loaded: false, data: null, filterTheme: "all", filterFaculty: "all", filterStatus: "all", searchQuery: "" }); } catch (e) {}
+    resetMentorForProjectChange_();
+    const rs = window.RAG_STATE;
+    if (rs) Object.assign(rs, { geminiKey: "", codingStatus: null, coding: null, activePersona: null });
+    APP.bootstrap = null;
+    APP.selectedProjectId = null;
+  }
+  window.clearAppCache_ = clearAppCache_;
+
   window.logoutUser = function () {
+    clearAppCache_();
     APP.hodProjectId = null;
     APP.authenticated = false;
     APP.session = null;
