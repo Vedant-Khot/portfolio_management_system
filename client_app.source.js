@@ -374,8 +374,8 @@
     "Guest": ["overview", "portfolio"],
     "Student": ["portfolio", "mentor", "assessment-results"],
     "Team Lead": ["portfolio", "mentor", "assessment-results"],
-    "Faculty": ["faculty-dashboard", "portfolio", "assessment-results", "mentor"],
-    "HOD": ["hod-dashboard", "stage-tracking", "portfolio", "assessment-results", "mentor"]
+    "Faculty": ["faculty-dashboard", "portfolio", "assessment-results", "github-test", "mentor"],
+    "HOD": ["hod-dashboard", "stage-tracking", "portfolio", "assessment-results", "github-test", "mentor"]
   };
 
   const NAV_META = {
@@ -391,6 +391,7 @@
     allocation: { label: "Guide Allocation", icon: "users" },
     mentor: { label: "AI Mentor Studio", icon: "sparkles" },
     "assessment-results": { label: "Assessment Results", icon: "clipboard" },
+    "github-test": { label: "GitHub Repo Test", icon: "folder" },
     register: { label: "Register Project", icon: "plus" },
     admin: { label: "Admin & Roster", icon: "shield" }
   };
@@ -2791,6 +2792,10 @@ window.toggleTheme = function () {
     if (page === "assessment-results") {
       ASSESSMENT_RESULTS_STATE.loaded = false;
     }
+    if (page === "github-test") { // fresh data on every visit
+      ASSESSMENT_RESULTS_STATE.coding = null;
+      ASSESSMENT_RESULTS_STATE.repoQ = null;
+    }
     if (page === "portfolio") {
       APP.portfolioNavOpen = true;
       setTimeout(refreshCurrentPortfolio_, 0);
@@ -4648,6 +4653,9 @@ window.toggleTheme = function () {
     else if (APP.page === "stage-tracking") {
       view.innerHTML = renderStageTrackingPage();
     }
+    else if (APP.page === "github-test") {
+      view.innerHTML = renderGithubTestPage();
+    }
     else if (APP.page === "mentor" && isHodRole_() && !APP.hodProjectId) {
       view.innerHTML = renderHodProjectChooser(true);
     }
@@ -5034,11 +5042,6 @@ window.toggleTheme = function () {
   };
 
   // ---- Coding Test results (CodingTest.js): separate from the stage vivas ----
-  window.toggleCodingResults = function () {
-    const st = ASSESSMENT_RESULTS_STATE;
-    st.showCoding = !st.showCoding;
-    if (st.showCoding && !st.coding) window.loadCodingResults(); else renderApp();
-  };
   window.loadCodingResults = async function () {
     const st = ASSESSMENT_RESULTS_STATE;
     st.codingLoading = true;
@@ -5067,7 +5070,7 @@ window.toggleTheme = function () {
   function renderCodingResultsPanel() {
     const st = ASSESSMENT_RESULTS_STATE;
     if (st.codingLoading || !st.coding) return `<div class="card" style="padding:20px;margin-bottom:20px">Loading Stage 3 GitHub test results…</div>`;
-    const q = st.searchQuery || "";
+    const q = (st.ghQuery || "").toLowerCase();
     const tests = (st.coding.tests || []).filter(t => !q || [t.studentName, t.studentUsn, t.teamId].some(v => String(v || "").toLowerCase().includes(q)));
     const status = t => t.status === "graded" ? `<b>${t.score} / ${t.maxScore}</b>` : t.status === "submitted" ? "Being graded" + (t.gradeError ? ` <span title="${esc(t.gradeError)}">⚠</span>` : "") : "In progress";
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #ddd6fe;background:#fff;margin-bottom:24px">
@@ -5106,11 +5109,6 @@ window.toggleTheme = function () {
   }
 
   // ---- Repo viva questions (RepoQuestions.js): generated in the background from each team's GitHub code ----
-  window.toggleRepoQuestions = function () {
-    const st = ASSESSMENT_RESULTS_STATE;
-    st.showRepoQ = !st.showRepoQ;
-    if (st.showRepoQ && !st.repoQ) window.loadRepoQuestions(); else renderApp();
-  };
   window.loadRepoQuestions = async function () {
     const st = ASSESSMENT_RESULTS_STATE;
     st.repoQLoading = true;
@@ -5134,7 +5132,7 @@ window.toggleTheme = function () {
   function renderRepoQuestionsPanel() {
     const st = ASSESSMENT_RESULTS_STATE;
     if (st.repoQLoading || !st.repoQ) return `<div class="card" style="padding:20px;margin-bottom:20px">Loading repo questions…</div>`;
-    const q = st.searchQuery || "";
+    const q = (st.ghQuery || "").toLowerCase();
     const teams = (st.repoQ.teams || []).filter(t => !q || String(t.teamId || "").toLowerCase().includes(q))
       .sort((a, b) => String(a.teamId).localeCompare(String(b.teamId)));
     const hod = window.isHodRole_();
@@ -5169,6 +5167,35 @@ window.toggleTheme = function () {
             </li>`).join("")}</ol></td></tr>` : ""}`).join("")
           : `<tr><td colspan="5" style="padding:16px;text-align:center;color:#64748b">No questions yet.${hod ? " Press “Generate for all teams”." : ""}</td></tr>`}
         </tbody></table></div>
+    </div>`;
+  }
+
+  // ---- GitHub Repo Test page (HOD / Faculty): the team test sets and the students' results ----
+  let ghSearchTimer = null;
+  window.setGithubTab = function (tab) { ASSESSMENT_RESULTS_STATE.ghTab = tab; renderApp(); };
+  window.handleGithubSearch = function (v) {
+    ASSESSMENT_RESULTS_STATE.ghQuery = String(v || "");
+    clearTimeout(ghSearchTimer);
+    ghSearchTimer = setTimeout(() => {
+      renderApp();
+      const box = document.getElementById("githubSearchBox");
+      if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+    }, 400);
+  };
+  function renderGithubTestPage() {
+    const st = ASSESSMENT_RESULTS_STATE;
+    const tab = st.ghTab || "sets";
+    if (tab === "sets" && !st.repoQ && !st.repoQLoading) setTimeout(window.loadRepoQuestions, 0);
+    if (tab === "results" && !st.coding && !st.codingLoading) setTimeout(window.loadCodingResults, 0);
+    const tabBtn = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" onclick="setGithubTab('${id}')" style="padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;border:1.5px solid ${tab === id ? "#2563eb" : "#cbd5e1"};background:${tab === id ? "#2563eb" : "#fff"};color:${tab === id ? "#fff" : "#0f172a"}">${label}</button>`;
+    return `<div style="max-width:1200px;margin:0 auto;padding:24px 20px">
+      <h1 style="margin:0 0 4px;font-size:1.5rem;font-weight:800">GitHub Repo Test</h1>
+      <p style="margin:0 0 16px;color:#475569">Stage 3: each team gets 7 MCQs, 2 code questions and 1 SQL query from its own GitHub code (20 marks).</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
+        <div role="tablist" style="display:flex;gap:8px">${tabBtn("sets", "🧠 Test Sets")}${tabBtn("results", "💻 Student Results")}</div>
+        <input id="githubSearchBox" type="search" aria-label="Search by team, student or USN" placeholder="Search team, student or USN…" value="${esc(st.ghQuery || "")}" oninput="handleGithubSearch(this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;min-width:260px;font-size:13px">
+      </div>
+      ${tab === "sets" ? renderRepoQuestionsPanel() : renderCodingResultsPanel()}
     </div>`;
   }
 
@@ -5581,12 +5608,6 @@ window.toggleTheme = function () {
             <button type="button" class="btn secondary" onclick="downloadResultsPdfWithAnswers()" ${ASSESSMENT_RESULTS_STATE.pdfLoading ? "disabled" : ""} title="Each filtered student's questions, answers and marks (one student per page)" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #cbd5e1;background:#ffffff">
               <span>${ASSESSMENT_RESULTS_STATE.pdfLoading ? "Loading answers " + esc(ASSESSMENT_RESULTS_STATE.pdfLoading) + "…" : "⬇ PDF with answers"}</span>
             </button>` : ""}
-            <button type="button" class="btn secondary" onclick="toggleCodingResults()" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #7c3aed;background:${ASSESSMENT_RESULTS_STATE.showCoding ? "#7c3aed" : "#f5f3ff"};color:${ASSESSMENT_RESULTS_STATE.showCoding ? "#fff" : "#4c1d95"}">
-              <span>💻 Stage 3 GitHub Test</span>
-            </button>
-            ${(window.isHodRole_() || APP.role === "Faculty") ? `<button type="button" class="btn secondary" onclick="toggleRepoQuestions()" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #0284c7;background:${ASSESSMENT_RESULTS_STATE.showRepoQ ? "#0284c7" : "#f0f9ff"};color:${ASSESSMENT_RESULTS_STATE.showRepoQ ? "#fff" : "#075985"}">
-              <span>🧠 GitHub Test Sets</span>
-            </button>` : ""}
             <button type="button" class="btn primary" onclick="switchPage('mentor')" style="display:inline-flex;align-items:center;gap:6px;padding:9px 20px;border-radius:999px;font-weight:700;font-size:13px;background:#2563eb;color:#ffffff;box-shadow:0 4px 12px rgba(37,99,235,0.25)">
               <span>Enter AI Mentor Studio</span>
               <span>→</span>
@@ -5594,8 +5615,6 @@ window.toggleTheme = function () {
           </div>
         </div>
 
-        ${ASSESSMENT_RESULTS_STATE.showCoding ? renderCodingResultsPanel() : ""}
-        ${ASSESSMENT_RESULTS_STATE.showRepoQ ? renderRepoQuestionsPanel() : ""}
 
         <!-- Metric Stat Cards (4 Cards) -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:16px;margin-bottom:24px">
