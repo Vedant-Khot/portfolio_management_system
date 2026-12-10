@@ -70,8 +70,8 @@ test("only the HOD can queue; staff can read", () => {
 test("code tasks ask for the team's own logic, never library work; older sets are rebuilt on next use", () => {
   const gas = setup(), { ctx } = gas;
   const p = ctx.rqPrompt_("A-01", { summary: "x" });
-  assert.match(p, /LOGIC THEY WROTE THEMSELVES/);
-  assert.match(p, /NEVER ask for code that a library or API does for them \(e\.g\. generating a fingerprint/);
+  assert.match(p, /ALGORITHMS AND DATA STRUCTURES their project uses[\s\S]*hash map[\s\S]*binary search[\s\S]*BST/);
+  assert.match(p, /NEVER ask for things a library does for them \(generating a fingerprint/);
   assert.doesNotMatch(p, /Dijkstra/);
   ctx.ensureRepoQuestionsTable_();
   ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(10)].map(() => ({ type: "mcq" })).concat([{ type: "code" }, { type: "code" }, { type: "code" }])) });

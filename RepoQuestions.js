@@ -77,11 +77,14 @@ function rqPrompt_(teamId, repo) {
     "  10) 'Architecture to code': how the parts are split and talk, e.g. 'How does the frontend talk to the backend?' (options name parts and how they communicate: REST, queue, database)\n" +
     "   Use only names that really appear in the repo or their documents. Simple English, nothing about libraries. " +
     "If their documents are not written, ask questions 7 and 8 about the code alone.\n" +
-    "2. " + RQ_CODE_ + " code-snippet tasks about the LOGIC THEY WROTE THEMSELVES for one of their requirements (say which requirement): pick two of their own functions in the files above whose logic is their own " +
-    "(their conditions, loops, filtering, counting, searching, sorting, validation or data handling) and ask them to write that logic again as a small function, " +
-    "e.g. 'write the function that finds free slots for a room', 'write the check that rejects a duplicate booking'. Keep it EASY (LeetCode-easy, 8-15 lines). " +
-    "NEVER ask for code that a library or API does for them (e.g. generating a fingerprint/hash/token, encryption, parsing JSON, calling a model, UI or framework setup), " +
-    "and never ask to re-implement a well-known library algorithm. Different functions for the three. " +
+    "2. " + RQ_CODE_ + " code tasks on the ALGORITHMS AND DATA STRUCTURES their project uses: find where their code (or their design) uses hashing / a hash map or dictionary " +
+    "for lookups, searching (linear or binary search), a binary tree or BST, sorting, a stack or queue, a graph with BFS/DFS or shortest path, or counting/grouping. " +
+    "Pick a different one for each task, the ones that matter most in their project, and ask the student to write that algorithm by hand on THEIR data, " +
+    "e.g. 'store bookings in a hash map by room id and print the bookings of a room', 'binary search the sorted slot list for a time', " +
+    "'insert doctors into a BST by id and print them in order', 'BFS over the route graph to find the fewest stops'. Name the file/function where they use it and the requirement it serves. " +
+    "Keep it EASY to MEDIUM (LeetCode-easy, 10-25 lines); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
+    "NEVER ask for things a library does for them (generating a fingerprint/hash value/token, encryption, parsing JSON, calling a model, UI or framework setup). " +
+    "If their code uses fewer such algorithms, pick the closest one that fits their data. " +
     "Write each in Python 3 if the project uses Python, otherwise JavaScript (Node.js) if it uses JS/TS, otherwise Java; set 'language' to Python, JavaScript or Java. " +
     "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +
     "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
@@ -129,7 +132,7 @@ function rqNormalize_(raw) {
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
-      rules: 6, choice: true, // 6 = 10 MCQ + pick 1 of 3 runnable (code, or 2 code + SQL); older sets are rebuilt
+      rules: 7, choice: true, // 7 = algorithm-focused code tasks; 10 MCQ + pick 1 of 3 runnable (code, or 2 code + SQL); older sets are rebuilt
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
@@ -146,7 +149,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 6) return saved;
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 7) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +
