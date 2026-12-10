@@ -1,6 +1,6 @@
 /**
- * Stage 3 GitHub test (second card in AI Mentor Stage 3): the team's set from RepoQuestions.js, 7 MCQs (1 mark each,
- * marked here) + 2 algorithm code tasks (4 each) + 1 SQL query (5), 20 marks. Proctored editor; the AI grades the
+ * Stage 3 GitHub test (AI Mentor Stage 3): the team's set from RepoQuestions.js, 10 MCQs (1 mark each, marked here)
+ * + 3 coding choices (2 code + 1 SQL, "choice" tasks) of which the student answers ONE (10 marks), 20 marks. Proctored editor; the AI grades the
  * code and SQL by reading it (nothing is run). Correct options and model answers never reach the student.
  */
 
@@ -24,7 +24,10 @@ function ensureCodingTestTable_() {
 }
 
 function taskMarks_(t) { return Number(t && t.marks) || CT_MARKS_PER_TASK_; }
-function maxCodingScore_(tasks) { return tasks.reduce(function (s, t) { return s + taskMarks_(t); }, 0); }
+function maxCodingScore_(tasks) {
+  var best = 0; // choice tasks: only one is answered, so it counts once
+  return tasks.reduce(function (s, t) { if (t.choice) { best = Math.max(best, taskMarks_(t)); return s; } return s + taskMarks_(t); }, 0) + best;
+}
 
 function findCodingTest_(usn) {
   var rows = getSheetRows_(CT_SHEET_) || [];
@@ -56,7 +59,7 @@ function codingView_(row) {
     secondsLeft: done ? 0 : Math.max(0, Math.round((codingDeadline_(row) - Date.now()) / 1000)),
     tasks: tasks.map(function (t) {
       return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
-        options: t.options, marks: taskMarks_(t), examples: t.examples || [], constraints: t.constraints || [] };
+        options: t.options, marks: taskMarks_(t), choice: Boolean(t.choice), examples: t.examples || [], constraints: t.constraints || [] };
     }),
     answers: parseJsonOr_(row.answersJson, []),
     grades: row.status === "graded" ? grades : [],
@@ -185,6 +188,14 @@ function gradeCodingRow_(testId, optKey) {
   });
   var aiIdx = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].type !== "mcq"; });
   var written = aiIdx.filter(function (i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(tasks[i].starterCode || "").trim(); });
+  // Choice tasks: only the first one written is marked; the others are not chosen.
+  var chosen = written.filter(function (i) { return tasks[i].choice; })[0];
+  aiIdx = aiIdx.filter(function (i) {
+    if (!tasks[i].choice || i === chosen || (chosen === undefined && i === aiIdx.filter(function (j) { return tasks[j].choice; })[0])) return true;
+    grades[i] = { score: 0, feedback: "Not chosen." };
+    return false;
+  });
+  written = written.filter(function (i) { return aiIdx.indexOf(i) !== -1; });
   var error = "";
   if (!written.length) {
     aiIdx.forEach(function (i) { grades[i] = { score: 0, feedback: "No code was written." }; });

@@ -2555,7 +2555,7 @@
   };
 
   // ==================== STAGE 3 GITHUB TEST (second Stage 3 card; server: CodingTest.js + RepoQuestions.js) ====================
-  // The team's set from its GitHub code: 7 MCQ + 2 algorithm code tasks + 1 SQL query, 20 marks. MCQs are marked on the
+  // The team's set from its GitHub code: 10 MCQ + pick 1 of 3 coding (2 code, 1 SQL), 20 marks. MCQs are marked on the
   // server; the AI grades the code and SQL by reading it (nothing is run). Same proctoring as the quizzes.
   function loadCodingStatus() {
     if (RAG_STATE.codingStatus || RAG_STATE.codingStatusLoading || !isProctoredRole()) return;
@@ -2578,7 +2578,7 @@
           <span style="font-size:1.6rem;line-height:1">💻</span>
           <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">GitHub Repo Test</h3>
         </div>
-        <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">7 MCQ + 2 Code + 1 SQL · 20 marks</span>
+        <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">10 MCQ + 1 of 3 Coding · 20 marks</span>
         <div style="font-size:.82rem;color:#475569;margin-top:4px">Questions from your team's GitHub code: its logic, an algorithm (like hashing or shortest path) and a query on your tables.</div>
       </div>
       <div style="padding-top:10px;border-top:1px solid #f1f5f9;margin-top:10px">
@@ -2693,7 +2693,10 @@
     const c = RAG_STATE.coding;
     if (!c || c.status !== "in_progress" || RAG_STATE.codingSubmitting) return;
     if (!timeOver) {
-      const empty = c.tasks.filter((t, i) => !String(c.answers[i] || "").trim() || (t.type !== "mcq" && c.answers[i] === (t.starterCode || ""))).length;
+      const blank = (t, i) => !String(c.answers[i] || "").trim() || (t.type !== "mcq" && c.answers[i] === (t.starterCode || ""));
+      const choices = c.tasks.map((t, i) => i).filter(i => c.tasks[i].choice);
+      const empty = c.tasks.filter((t, i) => !t.choice && blank(t, i)).length + (choices.length && choices.every(i => blank(c.tasks[i], i)) ? 1 : 0);
+      if (choices.filter(i => !blank(c.tasks[i], i)).length > 1 && !(await pgConfirm("You wrote more than one coding question. Only the FIRST one you wrote is marked. Submit anyway?", "Submit", "Keep working"))) return;
       const ok = await pgConfirm((empty ? empty + " question(s) are not answered yet. " : "") + "Submit the GitHub test? You cannot change your answers afterwards.", "Submit", "Keep working");
       if (!ok) return;
     }
@@ -2801,12 +2804,13 @@
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        ${c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
+        ${c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
       </div>
       <div style="${isCode ? "display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px;align-items:start" : ""}">
       <div style="${isCode ? "max-height:72vh;overflow:auto" : ""}">
       <div style="border:1.5px solid #ddd6fe;background:#faf5ff;border-radius:12px;padding:14px 16px;margin-bottom:10px">
         <div style="font-size:.78rem;font-weight:700;color:#6d28d9;margin-bottom:6px">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
+        ${t.choice ? `<div style="font-size:.82rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin-bottom:8px">Answer only ONE of the ${c.tasks.filter(x => x.choice).length} coding questions; only the first one you write is marked.</div>` : ""}
         <div style="white-space:pre-wrap;font-size:.95rem;color:#0f172a;line-height:1.5">${window.esc(t.prompt)}</div>
       </div>
       ${t.type === "mcq" ? "" : renderProblemDetails(t)}

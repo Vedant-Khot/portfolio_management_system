@@ -6,7 +6,7 @@ const LEAD_A03 = "01FE24BCI028";
 const MEMBER_A03 = "01FE24BCI029";
 
 const SET = {
-  mcqs: [0, 1, 2, 3, 4, 5, 6].map((n) => ({ question: "What does f" + n + " do?", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: n % 4, explanation: "SECRET_EXPL" })),
+  mcqs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ question: "What does f" + n + " do?", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: n % 4, explanation: "SECRET_EXPL" })),
   codeTasks: [
     { title: "Hash lookup", prompt: "Write a hash map for orders", language: "Python", starterCode: "def h():\n    pass", modelAnswer: "SECRET_code1", rubric: ["works"] },
     { title: "Shortest path", prompt: "Dijkstra over routes", language: "Python", starterCode: "def sp():\n    pass", modelAnswer: "SECRET_code2", rubric: ["works"] }
@@ -45,27 +45,30 @@ function login(ctx, id) {
 }
 const call = (ctx, action, payload, token) => ctx.apiDispatcher({ action, payload: payload || {}, token });
 const ok = (res) => { assert.equal(res.success, true, res.error); return res.data; };
-// all 7 MCQs right, then 3 code/SQL answers
-const RIGHT = ["0", "1", "2", "3", "0", "1", "2"];
+// all 10 MCQs right
+const RIGHT = ["0", "1", "2", "3", "0", "1", "2", "3", "0", "1"];
 
-test("Stage 3 GitHub test: team set of 7 MCQ + 2 code + 1 SQL, answers hidden, MCQs marked here, code/SQL by AI, out of 20", () => {
+test("Stage 3 GitHub test: 10 MCQ + 3 coding choices (answer one), answers hidden, MCQs marked here, the chosen one by AI, out of 20", () => {
   const gas = setup();
   const { ctx } = gas;
   const token = login(ctx, LEAD_A03);
   const t = ok(call(ctx, "getCodingTest", {}, token));
-  assert.deepEqual(Array.from(t.tasks, (x) => x.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "sql"]);
-  assert.deepEqual(Array.from(t.tasks, (x) => x.marks), [1, 1, 1, 1, 1, 1, 1, 4, 4, 5]);
+  assert.deepEqual(Array.from(t.tasks, (x) => x.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "sql"]);
+  assert.deepEqual(Array.from(t.tasks, (x) => x.marks), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 10, 10, 10]);
+  assert.deepEqual(Array.from(t.tasks.slice(10), (x) => x.choice), [true, true, true]);
   assert.equal(t.maxScore, 20);
   assert.ok(t.secondsLeft > 44 * 60);
   assert.doesNotMatch(JSON.stringify(t), /SECRET_|correctIndex/, "answers never reach the student");
   ok(call(ctx, "getCodingTest", {}, token));
   assert.equal(gas.made, 1, "reopening makes nothing new");
-  const answers = ["0", "1", "2", "0", "", "1", "2", "my hash", "my dijkstra", "SELECT ..."]; // 5 right, 1 wrong, 1 blank
+  const answers = ["0", "1", "2", "0", "", "1", "2", "3", "0", "1", "", "my code 2", "SELECT ..."]; // 8 right, 1 wrong, 1 blank; 2 choices written
   const done = ok(call(ctx, "submitCodingTest", { answers }, token));
   assert.equal(done.status, "graded");
-  assert.deepEqual(Array.from(done.grades, (g) => g.score), [1, 1, 1, 0, 0, 1, 1, 3.5, 4, 2], "AI marks capped per question, 0.5 steps");
-  assert.equal(done.score, 14.5);
-  assert.match(gas.lastGradePrompt, /out of 4[\s\S]*out of 4[\s\S]*out of 5/);
+  assert.deepEqual(Array.from(done.grades, (g) => g.score), [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 3.5, 0], "only the first written choice is marked");
+  assert.equal(done.grades[12].feedback, "Not chosen.");
+  assert.equal(done.score, 11.5);
+  assert.match(gas.lastGradePrompt, /=== TASK 1 \(code[^\n]*out of 10\)/);
+  assert.doesNotMatch(gas.lastGradePrompt, /TASK 2/, "unchosen ones are not sent");
   assert.doesNotMatch(gas.lastGradePrompt, /What does f0 do/, "MCQs are not sent to the AI");
 });
 
@@ -83,9 +86,9 @@ test("Stage 3 GitHub test: no code written -> AI not called, MCQs still marked",
   const { ctx } = gas;
   const token = login(ctx, LEAD_A03);
   const t = ok(call(ctx, "getCodingTest", {}, token));
-  const done = ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(t.tasks.slice(7).map((x) => x.starterCode)) }, token));
+  const done = ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(t.tasks.slice(10).map((x) => x.starterCode)) }, token));
   assert.equal(gas.graded, 0);
-  assert.equal(done.score, 7);
+  assert.equal(done.score, 10);
 });
 
 test("Stage 3 GitHub test: missing repository is explained", () => {
@@ -100,10 +103,10 @@ test("Stage 3 GitHub test: failed AI grading stays submitted and the background 
   const token = login(ctx, LEAD_A03);
   ok(call(ctx, "getCodingTest", {}, token));
   gas.gradeFails = true;
-  assert.equal(ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["a", "b", "c"]) }, token)).status, "submitted");
+  assert.equal(ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["a", "", ""]) }, token)).status, "submitted");
   gas.gradeFails = false;
   assert.equal(ctx.gradePendingCodingTests_(Date.now() + 60000).graded, 1);
-  assert.equal(ok(call(ctx, "getCodingTest", {}, token)).score, 7 + 3.5 + 4 + 2);
+  assert.equal(ok(call(ctx, "getCodingTest", {}, token)).score, 10 + 3.5);
 });
 
 test("Stage 3 GitHub test: the 3rd tab switch submits; time over submits the saved answers", () => {
@@ -135,7 +138,7 @@ test("Stage 3 GitHub test results: HOD sees correct options and model answers; s
   const res = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
   assert.equal(res.tests[0].maxScore, 20);
   assert.equal(res.tests[0].tasks[1].correctIndex, 1);
-  assert.match(res.tests[0].tasks[9].modelAnswer, /SECRET_sql/);
+  assert.match(res.tests[0].tasks[12].modelAnswer, /SECRET_sql/);
 });
 
 test("Stage 3 GitHub test: a new test cannot start while the HOD has Stage 3 locked", () => {

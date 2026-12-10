@@ -1,5 +1,5 @@
 /**
- * Stage 3 GitHub test sets (one per team): 7 MCQ + 2 code tasks + 1 SQL query, made from the team's repo and checked
+ * Stage 3 GitHub test sets (one per team): 10 MCQ + 3 coding choices (2 code + 1 SQL; the student answers ONE), made from the team's repo and checked
  * against their own Stage 1 requirements and Stage 2 design (which requirement is in which file; does the code match the design).
  * The HOD can queue teams (the background grader, runVivaGrader, makes RQ_BATCH_ per run in one parallel AI call);
  * a student opening the test first makes it on the spot. Only the set is stored (one row per team).
@@ -49,7 +49,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 7, RQ_CODE_ = 2, RQ_CODE_MARKS_ = 4, RQ_SQL_MARKS_ = 5; // Stage 3 repo test: 7 + 4 + 4 + 5 = 20
+var RQ_MCQ_ = 10, RQ_CODE_ = 2, RQ_CODE_MARKS_ = 10, RQ_SQL_MARKS_ = 10; // 10 MCQ x 1 + ONE chosen coding question x 10 = 20
 
 function rqStageDoc_(teamId, stage) {
   try { return String((getStageSpecificPortfolioPayload_(teamId, stage) || {}).text || "").slice(0, 6000); } catch (e) { return ""; }
@@ -63,16 +63,19 @@ function rqPrompt_(teamId, repo) {
     "THEIR STAGE 2 DESIGN / ARCHITECTURE:\n" + (design || "(not written)") + "\n\n" +
     "THEIR REPOSITORY (file list and main files):\n" + String(repo.summary || "").slice(0, 40000) + "\n\n" +
     "Make exactly:\n" +
-    "1. " + RQ_MCQ_ + " MCQs, in this order, each with 'area' set to the name given:\n" +
-    "   1) area 'Structure vs design': 'Your design has <module/layer>. Which folder/file implements it?'\n" +
-    "   2) area 'Key file': 'Which requirement does <file> implement?' (options = their requirements)\n" +
-    "   3) area 'Requirement to code': 'Requirement <FR: ...> is implemented in which file/function?'\n" +
-    "   4) area 'Feature flow': 'When a user <does a feature from their requirements>, which page -> route -> function -> table chain runs?'\n" +
-    "   5) area 'Key function': 'Which function <does a task named in a requirement>?' (all 4 options are real function names from the repo)\n" +
-    "   6) area 'Data vs design': 'Your design's <entity> is stored in which table/model?' (no database: 'where does the project save <data>?')\n" +
-    "   7) area 'Design match': 'Which part of your Stage 2 design is NOT (or only partly) in the code?'; if everything is there, 'Which file matches design component <X>?'\n" +
-    "   Use only names that really appear in the repo or their documents. 4 options, one clearly correct (correctIndex 0-3). Simple English, nothing about libraries. " +
-    "If their documents are not written, ask the same kinds of questions about the code alone.\n" +
+    "1. " + RQ_MCQ_ + " MCQs, in this order, each with 'area' set to the name given (4 options, one clearly correct, correctIndex 0-3):\n" +
+    "   1) 'Repository structure': where a part lives, e.g. 'Which folder contains the backend API code?' (options = real folder/file paths)\n" +
+    "   2) 'Key file': what one important file does, e.g. 'What does <entry file> set up when the app starts?'\n" +
+    "   3) 'Database': 'Which table stores <data>?' or 'Which file defines the tables?' (no database: 'where does the project save <data>?')\n" +
+    "   4) 'Requirements': how the code delivers one feature end to end, e.g. 'When a patient books a slot, which page -> API route -> function -> table chain runs?'\n" +
+    "   5) 'Key function': 'Which function <does a given job>?' (all 4 options are real function names, each with its file)\n" +
+    "   6) 'Data model': how the main data is linked, e.g. 'How are patients and appointments linked?' (options name tables/models and link fields)\n" +
+    "   7) 'Requirement to file': 'The requirement <one of THEIR Stage 1 requirements> is implemented mainly in which file?' (4 real files)\n" +
+    "   8) 'Design to code': 'Your design has <entity/class/use case/screen from THEIR Stage 2 design>. Which table, model or class implements it, and how is the link made?'\n" +
+    "   9) 'Architecture style': 'What architecture does this project use?' options: Monolith / Microservices / Separate frontend + one backend API / Serverless or Firebase-Supabase only; the explanation names the evidence (folders, entry file)\n" +
+    "  10) 'Architecture to code': how the parts are split and talk, e.g. 'How does the frontend talk to the backend?' (options name parts and how they communicate: REST, queue, database)\n" +
+    "   Use only names that really appear in the repo or their documents. Simple English, nothing about libraries. " +
+    "If their documents are not written, ask questions 7 and 8 about the code alone.\n" +
     "2. " + RQ_CODE_ + " code-snippet tasks about the LOGIC THEY WROTE THEMSELVES for one of their requirements (say which requirement): pick two of their own functions in the files above whose logic is their own " +
     "(their conditions, loops, filtering, counting, searching, sorting, validation or data handling) and ask them to write that logic again as a small function, " +
     "e.g. 'write the function that finds free slots for a room', 'write the check that rejects a duplicate booking'. Keep it EASY (LeetCode-easy, 8-15 lines). " +
@@ -120,7 +123,7 @@ function rqNormalize_(raw) {
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
-      rules: 3, // 3 = checked against their requirements/design; older sets are rebuilt
+      rules: 4, choice: true, // 4 = 10 MCQ + pick-1-of-3 coding; older sets are rebuilt
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
@@ -136,7 +139,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 3) return saved;
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 4) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +

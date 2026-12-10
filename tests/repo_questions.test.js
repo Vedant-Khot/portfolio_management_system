@@ -17,7 +17,7 @@ function setup() {
   ctx.callGeminiParallel_ = (payloads) => {
     gas.calls.push(payloads.length);
     return payloads.map(() => gas.fail ? { ok: false, error: "503 overloaded" } : { ok: true, text: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
-      mcqs: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ question: "Q" + n + " about add()", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: 1 })),
+      mcqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => ({ question: "Q" + n + " about add()", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: 1 })),
       codeTasks: [{ prompt: "hash", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "dijkstra", starterCode: "", modelAnswer: "m", rubric: ["r"] }],
       sqlTask: { prompt: "count", starterCode: "", modelAnswer: "SELECT", rubric: ["r"] } }) }] } }] }) });
   };
@@ -25,7 +25,7 @@ function setup() {
 }
 const HOD = { role: "HOD" };
 
-test("HOD queues all teams; teams without a link are marked; one background run makes each readable repo's 7 MCQ + 2 code + 1 SQL set in one parallel call", () => {
+test("HOD queues all teams; teams without a link are marked; one background run makes each readable repo's 10 MCQ + 3 coding-choice set in one parallel call", () => {
   const gas = setup(), { ctx } = gas;
   const q = ctx.queueRepoQuestions_(HOD, {});
   assert.equal(q.queued, 3);
@@ -37,7 +37,7 @@ test("HOD queues all teams; teams without a link are marked; one background run 
   assert.equal(r.remaining, 0);
   const byTeam = Object.fromEntries(ctx.getRepoQuestions_(HOD).teams.map((t) => [t.teamId, t]));
   assert.equal(byTeam["A-01"].status, "done");
-  assert.deepEqual(Array.from(byTeam["A-01"].questions, (q) => q.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "sql"]);
+  assert.deepEqual(Array.from(byTeam["A-01"].questions, (q) => q.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "sql"]);
   assert.equal(byTeam["A-01"].questions[0].file, "app.py");
   assert.equal(byTeam["B-10"].status, "error");
   assert.match(byTeam["B-10"].error, /private/);
@@ -75,15 +75,15 @@ test("code tasks ask for the team's own logic, never library work; older sets ar
   assert.match(p, /NEVER ask for code that a library or API does for them \(e\.g\. generating a fingerprint/);
   assert.doesNotMatch(p, /Dijkstra/);
   ctx.ensureRepoQuestionsTable_();
-  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(7)].map(() => ({ type: "mcq" })).concat([{ type: "code" }, { type: "code" }, { type: "sql" }])) });
+  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(10)].map(() => ({ type: "mcq" })).concat([{ type: "code" }, { type: "code" }, { type: "sql" }])) });
   let made = 0;
   ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({
-    mcqs: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
+    mcqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
     codeTasks: [{ prompt: "own logic 1", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "own logic 2", starterCode: "", modelAnswer: "m", rubric: ["r"] }],
     sqlTask: { prompt: "count", starterCode: "", modelAnswer: "SELECT", rubric: ["r"] } }) }; };
   const set = ctx.getTeamRepoTestSet_("A-01");
   assert.equal(made, 1, "old set rebuilt");
-  assert.equal(set[7].prompt, "own logic 1");
+  assert.equal(set[10].prompt, "own logic 1");
   ctx.getTeamRepoTestSet_("A-01");
   assert.equal(made, 1, "new set reused");
 });
@@ -94,13 +94,14 @@ test("questions check the code against the team's own requirements and design; r
   const p = ctx.rqPrompt_("A-01", { summary: "x" });
   assert.match(p, /FR-01 book a room/);
   assert.match(p, /Layers: API, DB/);
-  assert.match(p, /Requirement <FR: \.\.\.> is implemented in which file/);
-  assert.match(p, /NOT \(or only partly\) in the code/);
+  assert.match(p, /is implemented mainly in which file/);
+  assert.match(p, /Architecture style/);
+  assert.match(p, /Which folder contains the backend API code/);
   ctx.ensureRepoQuestionsTable_();
-  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(7)].map(() => ({ type: "mcq" })).concat([{ type: "code", rules: 2 }, { type: "code" }, { type: "sql" }])) });
+  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(10)].map(() => ({ type: "mcq" })).concat([{ type: "code", rules: 2 }, { type: "code" }, { type: "sql" }])) });
   let made = 0;
   ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({
-    mcqs: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ area: "Key file", question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
+    mcqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ area: "Key file", question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
     codeTasks: [{ prompt: "c1", modelAnswer: "m", rubric: ["r"], starterCode: "" }, { prompt: "c2", modelAnswer: "m", rubric: ["r"], starterCode: "" }],
     sqlTask: { prompt: "s", modelAnswer: "S", rubric: ["r"], starterCode: "" } }) }; };
   const set = ctx.getTeamRepoTestSet_("A-01");
