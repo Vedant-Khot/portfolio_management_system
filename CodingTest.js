@@ -271,7 +271,13 @@ function gradeCodingRow_(testId, optKey) {
       try { ensureGraderTrigger_(); } catch (te) {}
       return codingRowById_(testId);
     }
-    aiIdx.forEach(function (i, j) { grades[i] = aiGrades[j]; });
+    aiIdx.forEach(function (i, j) {
+      grades[i] = aiGrades[j];
+      if (aiTasks[j].runs) grades[i].runs = aiTasks[j].runs.map(function (r) { // the run log, shown to the student and staff
+        return { input: String(r.input || "").slice(0, 300), expected: String(r.expected || "").slice(0, 300), ran: r.ran, passed: r.passed,
+          output: String(r.output || "").slice(0, 600), error: String(r.error || "").slice(0, 600) };
+      });
+    });
   }
   var total = grades.reduce(function (s, g) { return s + g.score; }, 0);
   updateRow_(CT_SHEET_, "testId", testId, { gradesJson: JSON.stringify(grades), score: total, status: "graded",
@@ -357,7 +363,7 @@ function getCodingTestResults_(caller) {
         tasks: tasks.map(function (t, i) {
           return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
             options: t.options, correctIndex: t.correctIndex, marks: taskMarks_(t),
-            modelAnswer: t.modelAnswer, answer: answers[i] || "", score: grades[i] ? grades[i].score : null, feedback: grades[i] ? grades[i].feedback : "" };
+            modelAnswer: t.modelAnswer, answer: answers[i] || "", score: grades[i] ? grades[i].score : null, feedback: grades[i] ? grades[i].feedback : "", runs: grades[i] && grades[i].runs || [] };
         })
       };
     })

@@ -173,4 +173,9 @@ test("Stage 3 GitHub test: Run executes the student's code on the examples (onli
   assert.match(call(ctx, "runCodingCode", { index: 0, code: "x" }, token).error, /Only code questions/);
   ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["", "", "print(1)"]) }, token));
   assert.match(gas.lastGradePrompt, /RESULT OF RUNNING IT ON THE EXAMPLES:\nExample 1: PASSED[\s\S]*Example 2: FAILED/);
+  const runs = ok(call(ctx, "getCodingTest", {}, token)).grades[12].runs;
+  assert.deepEqual(Array.from(runs, (r) => r.passed), [true, false], "run log kept for the student");
+  assert.equal(runs[1].output, "5\n");
+  const hod = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
+  assert.equal(hod.tests[0].tasks[12].runs.length, 2, "and for staff");
 });

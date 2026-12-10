@@ -5112,6 +5112,7 @@ window.toggleTheme = function () {
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">STUDENT'S CODE</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.answer || "(no code)")}</pre></div>
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">REFERENCE SOLUTION</div><pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.modelAnswer || "")}</pre></div>
               </div>
+              ${k.runs && k.runs.length ? `<div style="margin-top:8px;font-size:12.5px"><div style="font-weight:800;color:#64748b;margin-bottom:4px">RUN LOG (examples, run at marking)</div>${k.runs.map((r, n) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓ Passed" : r.ran ? "✗ Failed" : "⚠ Could not run"} · Example ${n + 1}</b><pre style="margin:2px 0;white-space:pre-wrap;background:#f8fafc;padding:6px 8px;border-radius:6px;font-size:12px">${r.input ? "Input: " + esc(r.input) + "\n" : ""}Expected: ${esc(r.expected)}\nOutput: ${esc(r.output)}${r.error ? "\nError: " + esc(r.error) : ""}</pre></div>`).join("")}</div>` : ""}
               ${k.feedback ? `<div style="margin-top:6px">💬 ${esc(k.feedback)}</div>` : ""}`}
             </div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="6" style="padding:16px;text-align:center;color:#64748b">No Stage 3 GitHub tests yet.</td></tr>`}
         </tbody></table></div>

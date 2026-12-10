@@ -2883,6 +2883,7 @@
           <div style="white-space:pre-wrap;font-size:.88rem;color:#334155;margin:6px 0">${window.esc(t.prompt)}</div>
           ${t.type === "mcq" ? `<div style="font-size:.88rem">Your answer: <b>${c.answers[i] !== "" && c.answers[i] !== undefined && t.options ? "ABCD"[Number(c.answers[i])] + ". " + window.esc(t.options[Number(c.answers[i])] || "") : "not answered"}</b></div>`
             : `<pre style="background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:13px;margin:0">${window.esc(c.answers[i] || "(no code)")}</pre>`}
+          ${g && g.runs && g.runs.length ? `<div style="margin-top:8px;font-size:12.5px"><div style="font-weight:800;color:#64748b;margin-bottom:4px">RUN LOG (examples, run at marking)</div>${g.runs.map((r, n) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓ Passed" : r.ran ? "✗ Failed" : "⚠ Could not run"} · Example ${n + 1}</b><pre style="margin:2px 0;white-space:pre-wrap;background:#f8fafc;padding:6px 8px;border-radius:6px;font-size:12px">${r.input ? "Input: " + window.esc(r.input) + "\n" : ""}Expected: ${window.esc(r.expected)}\nOutput: ${window.esc(r.output)}${r.error ? "\nError: " + window.esc(r.error) : ""}</pre></div>`).join("")}</div>` : ""}
           ${g && g.feedback ? `<div style="font-size:.86rem;color:#0f172a;margin-top:8px">💬 ${window.esc(g.feedback)}</div>` : ""}
         </div>`;
       }).join("")}
