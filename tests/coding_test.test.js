@@ -25,11 +25,11 @@ function setup(opts) {
   gas.gradeFails = false;
   ctx.readTeamRepo_ = () => ({ ok: true, url: "https://github.com/acme/shop", owner: "acme", repo: "shop", summary: "=== FILE app.py ===\ndef add(a,b): return a+b" });
   ctx.geminiKeyCandidates_ = () => ["k".repeat(39)];
+  if (!opts.shuffle) { gas.realShuffle = ctx.shuffleForStudent_; ctx.shuffleForStudent_ = (t) => t; } // fixed order for the answer keys below
   ctx.callGeminiApiCascade_ = (payload) => {
     const prompt = payload.contents[0].parts[0].text;
     if (/Stage 3 \(Implementation\) GitHub test/.test(prompt)) {
       gas.made++;
-      gas.genPrompt = prompt;
       return { text: JSON.stringify(SET) };
     }
     gas.graded++;
@@ -74,17 +74,13 @@ test("Stage 3 GitHub test: 10 MCQ + 3 coding choices (answer one), answers hidde
   assert.doesNotMatch(gas.lastGradePrompt, /What does f0 do/, "MCQs are not sent to the AI");
 });
 
-test("Stage 3 GitHub test: each teammate gets a new set made to avoid the questions teammates already got", () => {
+test("Stage 3 GitHub test: teammates get the same team set (made once); the HOD's queued set is used when ready", () => {
   const gas = setup();
   const { ctx } = gas;
-  ok(call(ctx, "getCodingTest", {}, login(ctx, LEAD_A03)));
+  const a = ok(call(ctx, "getCodingTest", {}, login(ctx, LEAD_A03)));
+  const b = ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
   assert.equal(gas.made, 1);
-  assert.doesNotMatch(gas.genPrompt, /ANOTHER student/, "the first student gets the team set");
-  ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
-  assert.equal(gas.made, 2, "the teammate's set is made new");
-  assert.match(gas.genPrompt, /ANOTHER student of the same team[\s\S]*- MCQ 1/);
-  ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
-  assert.equal(gas.made, 2, "reopening keeps the student's own set");
+  assert.equal(JSON.stringify(a.tasks), JSON.stringify(b.tasks));
 });
 
 test("Stage 3 GitHub test: no code written -> AI not called, MCQs still marked", () => {
@@ -190,4 +186,20 @@ test("an explanation the AI put in the expected output is not compared", () => {
   assert.equal(ctx.expectedOutput_("1001: [A]\n1002: [B]\n(Explanation: 1001 was seen twice.)"), "1001: [A]\n1002: [B]");
   assert.equal(ctx.expectedOutput_("42\nExplanation: sum"), "42");
   assert.equal(ctx.expectedOutput_("42"), "42");
+});
+
+test("each student's copy: MCQs and their A-D options shuffled, answer key follows, coding last", () => {
+  const { ctx } = setup({ shuffle: true });
+  const tasks = [0, 1, 2].map((n) => ({ type: "mcq", area: "A" + n, options: ["w" + n, "x" + n, "right" + n, "z" + n], correctIndex: 2 }))
+    .concat([{ type: "code", title: "Code 1" }]);
+  for (let k = 0; k < 20; k++) {
+    const out = ctx.shuffleForStudent_(tasks);
+    assert.equal(out.length, 4);
+    assert.equal(out[3].type, "code");
+    out.slice(0, 3).forEach((t, n) => {
+      assert.match(t.options[t.correctIndex], /^right/);
+      assert.equal(t.title, "MCQ " + (n + 1) + " · " + t.area);
+    });
+  }
+  assert.equal(tasks[0].options[2], "right0", "the team set is not changed");
 });

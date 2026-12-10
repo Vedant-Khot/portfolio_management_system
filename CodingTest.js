@@ -90,16 +90,13 @@ function getCodingTest_(caller, payload) {
   if (!row) { // starting: same gates as the stage viva (a test already running can still be finished)
     if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
     if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
-    // Each student gets their own set: the first uses the team's set, later teammates get a new one avoiding theirs.
-    var mates = (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return resolveTeamId_(r.teamId) === tid; });
-    var avoid = mates.map(function (r) { return rqSummary_(parseJsonOr_(r.tasksJson, [])); }).join("\n");
-    var tasks = getTeamRepoTestSet_(tid, payload && payload.optKey, avoid);
+    var tasks = getTeamRepoTestSet_(tid, payload && payload.optKey);
     row = withLock_(function () {
       var raced = findCodingTest_(usn);
       if (raced) return raced;
       var fresh = { testId: "CT_" + Utilities.getUuid().replace(/-/g, "").slice(0, 12), teamId: tid, studentUsn: usn,
         studentName: String(caller.name || caller.studentName || ""), startedAt: new Date().toISOString(),
-        tasksJson: JSON.stringify(tasks), answersJson: "[]", gradesJson: "[]", score: "", status: "in_progress",
+        tasksJson: JSON.stringify(shuffleForStudent_(tasks)), answersJson: "[]", gradesJson: "[]", score: "", status: "in_progress",
         submittedAt: "", gradedAt: "", tabSwitches: 0, proctorRemarks: "", gradeError: "" };
       appendRow_(CT_SHEET_, fresh);
       return fresh;
@@ -111,6 +108,20 @@ function getCodingTest_(caller, payload) {
     row = gradeCodingRow_(row.testId, payload && payload.optKey); // grading failed earlier: try again
   }
   return codingView_(row);
+}
+
+/** Each student's copy: MCQs in a random order with A-D reordered (answer key follows); coding questions stay last. */
+function shuffleForStudent_(tasks) {
+  var mix = function (arr) { for (var i = arr.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var x = arr[i]; arr[i] = arr[j]; arr[j] = x; } return arr; };
+  var mcqs = mix(tasks.filter(function (t) { return t.type === "mcq"; })).map(function (t, n) {
+    var order = mix(t.options.map(function (o, k) { return k; }));
+    var copy = JSON.parse(JSON.stringify(t));
+    copy.options = order.map(function (k) { return t.options[k]; });
+    copy.correctIndex = order.indexOf(Number(t.correctIndex));
+    copy.title = "MCQ " + (n + 1) + (t.area ? " · " + t.area : "");
+    return copy;
+  });
+  return mcqs.concat(tasks.filter(function (t) { return t.type !== "mcq"; }));
 }
 
 function codingRowById_(testId) {
