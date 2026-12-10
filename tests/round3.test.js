@@ -416,3 +416,14 @@ test("HOD dashboard: Stage tests buttons show each stage open or locked and call
   assert.match(h, /🔓 Stage 2/);
   assert.match(h, /🔒 Stage 3/);
 });
+
+test("stage locks from the server reach the student's page (they were dropped on load)", async () => {
+  const a = app("Student", { role: "Student", usn: "01FE24BCI028", teamId: "A-03", name: "S", token: "t" }, "portfolio", {
+    respond: (req) => req.action === "getAppBootstrap" ? { featureFlags: { aiMentorEnabled: true, registerProjectEnabled: false, stageLocks: { 0: true, 1: true, 2: true, 3: true, 4: false } } } : req.action === "getDepartmentOverview" ? {} : undefined
+  });
+  const p = a.win.refreshAll(true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(a.win.APP.featureFlags.stageLocks["3"], true, "Stage 3 opened by the HOD");
+  assert.equal(a.win.APP.featureFlags.stageLocks["4"], false);
+  void p;
+});

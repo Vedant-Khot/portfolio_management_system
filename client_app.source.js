@@ -2153,7 +2153,8 @@ window.toggleTheme = function () {
         if (boot.featureFlags) {
           APP.featureFlags = {
             aiMentorEnabled: (APP.isSandbox || isSandboxDetected) ? true : Boolean(boot.featureFlags.aiMentorEnabled),
-            registerProjectEnabled: Boolean(boot.featureFlags.registerProjectEnabled)
+            registerProjectEnabled: Boolean(boot.featureFlags.registerProjectEnabled),
+            stageLocks: boot.featureFlags.stageLocks || null // HOD's per-stage open/lock (was dropped, so the defaults always showed)
           };
         }
       }
