@@ -2885,27 +2885,79 @@
     const c = RAG_STATE.coding;
     if (!c) return "";
     const graded = c.status === "graded";
+    const esc = window.esc, num = x => Math.round(Number(x || 0) * 10) / 10;
+    const g = i => (graded ? (c.grades[i] || {}) : {});
+    const mcqs = c.tasks.map((t, i) => ({ t, i })).filter(x => x.t.type === "mcq");
+    const codes = c.tasks.map((t, i) => ({ t, i })).filter(x => x.t.type !== "mcq");
+    const written = codes.filter(x => String(c.answers[x.i] || "").trim() && c.answers[x.i] !== (x.t.starterCode || "") && g(x.i).feedback !== "Not chosen.");
+    const chosen = written.length ? written : codes.filter(x => g(x.i).feedback !== "Not chosen.").slice(0, 1);
+    const notChosen = codes.filter(x => chosen.indexOf(x) < 0);
+    const mcqRight = mcqs.filter(x => Number(g(x.i).score) > 0).length;
+    const mcqScore = mcqs.reduce((s, x) => s + Number(g(x.i).score || 0), 0);
+    const codeScore = chosen.reduce((s, x) => s + Number(g(x.i).score || 0), 0);
+    const codeMax = codes.length ? Math.max(...codes.map(x => Number(x.t.marks || 0))) : 0;
+    const pct = graded && c.maxScore ? Math.round(100 * c.score / c.maxScore) : 0;
+    const tone = pct >= 75 ? "#16a34a" : pct >= 50 ? "#d97706" : "#dc2626";
+    const card = "background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 1px 3px rgba(15,23,42,.06)";
+    const stat = (label, val, sub) => `<div style="flex:1;min-width:150px;padding:12px 14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0">
+        <div style="font-size:.72rem;font-weight:800;letter-spacing:.04em;color:#64748b;text-transform:uppercase">${label}</div>
+        <div style="font-size:1.35rem;font-weight:800;color:#0f172a;margin-top:2px">${val}</div>${sub ? `<div style="font-size:.78rem;color:#64748b">${sub}</div>` : ""}</div>`;
+    const runLog = runs => !runs || !runs.length ? "" : `<div style="margin-top:12px">
+        <div style="font-size:.74rem;font-weight:800;letter-spacing:.04em;color:#64748b;margin-bottom:6px">RUN LOG · examples run at marking</div>
+        ${runs.map((r, n) => { const col = r.passed ? "#15803d" : r.ran ? "#b91c1c" : "#b45309", bg = r.passed ? "#f0fdf4" : r.ran ? "#fef2f2" : "#fffbeb";
+          return `<details style="margin-bottom:6px;border:1px solid #e2e8f0;border-radius:10px;background:${bg}">
+          <summary style="cursor:pointer;padding:8px 12px;font-size:.84rem;font-weight:800;color:${col}">${r.passed ? "✓ Passed" : r.ran ? "✗ Failed" : "⚠ Could not run"} · Example ${n + 1}</summary>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;padding:0 12px 10px">
+            ${r.input ? `<div><div style="font-size:.7rem;font-weight:800;color:#64748b">INPUT</div><pre style="margin:2px 0 0;white-space:pre-wrap;background:#fff;border:1px solid #e2e8f0;padding:6px 8px;border-radius:6px;font-size:12px">${esc(r.input)}</pre></div>` : ""}
+            <div><div style="font-size:.7rem;font-weight:800;color:#64748b">EXPECTED</div><pre style="margin:2px 0 0;white-space:pre-wrap;background:#fff;border:1px solid #e2e8f0;padding:6px 8px;border-radius:6px;font-size:12px">${esc(r.expected)}</pre></div>
+            <div><div style="font-size:.7rem;font-weight:800;color:#64748b">YOUR OUTPUT</div><pre style="margin:2px 0 0;white-space:pre-wrap;background:#fff;border:1px solid #e2e8f0;padding:6px 8px;border-radius:6px;font-size:12px">${esc(r.output) || "(nothing printed)"}</pre></div>
+          </div>${r.error ? `<pre style="margin:0 12px 10px;white-space:pre-wrap;color:#b91c1c;font-size:12px">${esc(r.error)}</pre>` : ""}</details>`; }).join("")}</div>`;
+    const mcqCard = ({ t, i }) => {
+      const ans = c.answers[i], has = ans !== "" && ans !== undefined && ans !== null && t.options;
+      const ok = graded && Number(g(i).score) > 0;
+      const col = !graded ? "#94a3b8" : !has ? "#94a3b8" : ok ? "#16a34a" : "#dc2626";
+      return `<div style="${card};border-left:5px solid ${col};padding:12px 16px;margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+          <div style="font-size:.74rem;font-weight:800;color:#6d28d9">${esc(t.title)}</div>
+          ${graded ? `<span style="flex:none;font-size:.78rem;font-weight:800;padding:2px 10px;border-radius:999px;color:#fff;background:${col}">${!has ? "Not answered" : ok ? "✓ Correct" : "✗ Wrong"} · ${num(g(i).score)}/${t.marks || 1}</span>` : ""}
+        </div>
+        <div style="font-size:.92rem;color:#0f172a;margin:6px 0;line-height:1.5;white-space:pre-wrap">${esc(t.prompt)}</div>
+        <div style="font-size:.86rem;color:#334155">Your answer: <b>${has ? "ABCD"[Number(ans)] + ". " + esc(t.options[Number(ans)] || "") : "—"}</b></div>
+        ${g(i).feedback && !/^(Correct|Wrong)\.?$/i.test(g(i).feedback) ? `<div style="font-size:.84rem;color:#475569;margin-top:6px">💬 ${esc(g(i).feedback)}</div>` : ""}
+      </div>`;
+    };
+    const codeCard = ({ t, i }) => `<div style="${card};padding:16px 18px;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
+          <div style="font-weight:800;color:#0f172a">${esc(t.title)}${t.language ? ` <span style="font-size:.74rem;font-weight:800;color:#6d28d9;background:#ede9fe;padding:2px 8px;border-radius:999px;margin-left:6px">${esc(t.language)}</span>` : ""}</div>
+          ${graded ? `<span style="font-size:1rem;font-weight:800;color:#6d28d9">${num(g(i).score)} / ${t.marks || 10}</span>` : ""}
+        </div>
+        <details style="margin:8px 0"><summary style="cursor:pointer;font-size:.84rem;font-weight:700;color:#475569">Question</summary>
+          <div style="font-size:.88rem;color:#334155;margin-top:6px;line-height:1.55">${formatTaskPrompt(t.prompt)}</div></details>
+        <div style="font-size:.74rem;font-weight:800;letter-spacing:.04em;color:#64748b;margin:10px 0 4px">YOUR CODE</div>
+        <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5;margin:0;max-height:360px">${esc(c.answers[i] || "(no code)")}</pre>
+        ${runLog(g(i).runs)}
+        ${g(i).feedback ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#f5f3ff;border:1px solid #ddd6fe;font-size:.88rem;color:#0f172a;line-height:1.5"><b style="color:#6d28d9">💬 Feedback</b><br>${esc(g(i).feedback)}</div>` : ""}
+      </div>`;
     return `<div style="max-width:1000px;margin:16px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
         <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 GitHub Test result</h2>
         <button type="button" class="btn secondary" onclick="closeCodingTest()">Back to AI Mentor</button>
       </div>
-      ${graded ? `<div style="font-size:1.6rem;font-weight:800;color:#6d28d9;margin-bottom:6px">${c.score} / ${c.maxScore}</div>`
-        : `<div style="padding:14px;border-radius:12px;background:#fef9c3;color:#713f12;margin-bottom:12px">Your answers were submitted and are being graded. Check again in a few minutes. <button type="button" class="btn secondary" style="margin-left:8px" onclick="refreshCodingResult()">Check again</button></div>`}
-      ${c.proctorRemarks ? `<div style="font-size:.85rem;color:#991b1b;margin-bottom:10px">${window.esc(c.proctorRemarks)}</div>` : ""}
-      ${c.tasks.map((t, i) => {
-        const g = graded ? (c.grades[i] || {}) : null;
-        return `<div style="border:1.5px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin-bottom:12px;background:#fff">
-          <div style="display:flex;justify-content:space-between;gap:10px;font-weight:800;color:#0f172a">
-            <span>${i + 1}. ${window.esc(t.title)}</span>${g ? `<span style="color:#6d28d9">${g.score} / ${t.marks || 2.5}</span>` : ""}
-          </div>
-          <div style="font-size:.88rem;color:#334155;margin:6px 0;line-height:1.55">${t.type === "mcq" ? `<div style="white-space:pre-wrap">${window.esc(t.prompt)}</div>` : formatTaskPrompt(t.prompt)}</div>
-          ${t.type === "mcq" ? `<div style="font-size:.88rem">Your answer: <b>${c.answers[i] !== "" && c.answers[i] !== undefined && t.options ? "ABCD"[Number(c.answers[i])] + ". " + window.esc(t.options[Number(c.answers[i])] || "") : "not answered"}</b></div>`
-            : `<pre style="background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:13px;margin:0">${window.esc(c.answers[i] || "(no code)")}</pre>`}
-          ${g && g.runs && g.runs.length ? `<div style="margin-top:8px;font-size:12.5px"><div style="font-weight:800;color:#64748b;margin-bottom:4px">RUN LOG (examples, run at marking)</div>${g.runs.map((r, n) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓ Passed" : r.ran ? "✗ Failed" : "⚠ Could not run"} · Example ${n + 1}</b><pre style="margin:2px 0;white-space:pre-wrap;background:#f8fafc;padding:6px 8px;border-radius:6px;font-size:12px">${r.input ? "Input: " + window.esc(r.input) + "\n" : ""}Expected: ${window.esc(r.expected)}\nOutput: ${window.esc(r.output)}${r.error ? "\nError: " + window.esc(r.error) : ""}</pre></div>`).join("")}</div>` : ""}
-          ${g && g.feedback ? `<div style="font-size:.86rem;color:#0f172a;margin-top:8px">💬 ${window.esc(g.feedback)}</div>` : ""}
-        </div>`;
-      }).join("")}
+      ${graded ? `<div style="${card};padding:18px 20px;margin-bottom:18px">
+        <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">
+          <div style="font-size:2.4rem;font-weight:900;color:${tone};line-height:1">${num(c.score)}<span style="font-size:1.2rem;color:#94a3b8"> / ${c.maxScore}</span></div>
+          <div style="font-size:1rem;font-weight:800;color:${tone}">${pct}%</div>
+        </div>
+        <div style="height:8px;border-radius:999px;background:#f1f5f9;margin:12px 0 14px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${tone};border-radius:999px"></div></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          ${stat("MCQs", `${num(mcqScore)} / ${mcqs.length}`, `${mcqRight} of ${mcqs.length} correct`)}
+          ${codes.length ? stat("Coding", `${num(codeScore)} / ${codeMax}`, chosen.length ? "Answered: " + chosen.map(x => esc(x.t.title)).join(", ") : "No code written") : ""}
+        </div>
+      </div>` : `<div style="padding:14px 16px;border-radius:12px;background:#fef9c3;border:1px solid #fde68a;color:#713f12;margin-bottom:14px">⏳ Your answers were submitted and are being graded. Check again in a few minutes. <button type="button" class="btn secondary" style="margin-left:8px" onclick="refreshCodingResult()">Check again</button></div>`}
+      ${c.proctorRemarks ? `<div style="padding:10px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;font-size:.85rem;color:#991b1b;margin-bottom:14px">⚠ ${esc(c.proctorRemarks)}</div>` : ""}
+      ${codes.length ? `<h3 style="font-size:1rem;font-weight:800;color:#0f172a;margin:6px 0 10px">Coding</h3>${chosen.map(codeCard).join("")}
+        ${notChosen.length ? `<div style="font-size:.84rem;color:#64748b;margin:-4px 0 16px">Not chosen: ${notChosen.map(x => esc(x.t.title)).join(", ")}</div>` : ""}` : ""}
+      ${mcqs.length ? `<h3 style="font-size:1rem;font-weight:800;color:#0f172a;margin:6px 0 10px">MCQs</h3>${mcqs.map(mcqCard).join("")}` : ""}
     </div>`;
   }
 
