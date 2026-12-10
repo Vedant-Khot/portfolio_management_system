@@ -12,7 +12,7 @@ const ROOT = path.join(__dirname, "..");
 const SERVER_FILES = [
   "Database.js", "Security.js", "Auth.js", "AuthCredentials.js", "Department.js",
   "Portfolio.js", "Dashboard.js", "Mentor.js", "ClearAssessmentData.js",
-  "Roster.js", "Code.js", "GitHub.js", "CodingTest.js"
+  "Roster.js", "Code.js", "GitHub.js", "CodingTest.js", "RepoQuestions.js"
 ];
 
 // Counts spreadsheet API calls (each is a network round-trip in real Apps Script).

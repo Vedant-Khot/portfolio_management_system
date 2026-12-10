@@ -3718,6 +3718,10 @@ function runVivaGrader(e) {
       var ct = gradePendingCodingTests_(Date.now() + 60000);
       r = { graded: (r.graded || 0) + ct.graded, remaining: (r.remaining || 0) + ct.remaining };
     } catch (cte) { Logger.log("Coding test grading: " + cte.message); }
+    try { // repo viva questions queued by the HOD
+      var rq = processRepoQuestionQueue_(Date.now() + 120000);
+      r = { graded: (r.graded || 0) + rq.done, remaining: (r.remaining || 0) + rq.remaining };
+    } catch (rqe) { Logger.log("Repo questions: " + rqe.message); }
     if (sbId) { // load test running: grade the sandbox copy too
       useSpreadsheet_(SpreadsheetApp.openById(sbId));
       var r2 = gradePendingDescAnswers_(120000);

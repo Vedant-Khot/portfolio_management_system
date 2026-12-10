@@ -1,0 +1,67 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createGas } = require("./gas_harness");
+
+function setup() {
+  const gas = createGas();
+  const { ctx } = gas;
+  const links = { "A-01": "https://github.com/acme/a1", "A-02": "", "A-03": "https://github.com/acme/a3", "B-10": "https://github.com/acme/private" };
+  ctx.getCohortProjects_ = () => Object.keys(links).map((id) => ({ team: { team_id: id } }));
+  ctx.teamRepoUrl_ = (id) => links[ctx.resolveTeamId_(id)] || "";
+  ctx.readTeamRepo_ = (id) => /private/.test(ctx.teamRepoUrl_(id)) ? { ok: false, error: "repository not found or private" }
+    : { ok: true, url: ctx.teamRepoUrl_(id), summary: "=== FILE app.py ===\ndef add(a,b): return a+b" };
+  ctx.geminiKeyCandidates_ = () => ["k".repeat(39)];
+  ctx.ensureGraderTrigger_ = () => { gas.triggered = true; };
+  gas.calls = [];
+  gas.fail = false;
+  ctx.callGeminiParallel_ = (payloads) => {
+    gas.calls.push(payloads.length);
+    return payloads.map(() => gas.fail ? { ok: false, error: "503 overloaded" } : { ok: true, text: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      questions: [1, 2, 3, 4, 5, 6].map((n) => ({ question: "Q" + n + " about add()", file: "app.py", expectedAnswer: "returns a+b" })) }) }] } }] }) });
+  };
+  return gas;
+}
+const HOD = { role: "HOD" };
+
+test("HOD queues all teams; teams without a link are marked; one background run makes 5 questions per readable repo in one parallel call", () => {
+  const gas = setup(), { ctx } = gas;
+  const q = ctx.queueRepoQuestions_(HOD, {});
+  assert.equal(q.queued, 3);
+  assert.deepEqual(Array.from(q.noLink), ["A-02"]);
+  assert.equal(gas.triggered, true);
+
+  const r = ctx.processRepoQuestionQueue_(Date.now() + 60000);
+  assert.deepEqual(gas.calls, [2], "A-01 and A-03 sent to Gemini together");
+  assert.equal(r.remaining, 0);
+  const byTeam = Object.fromEntries(ctx.getRepoQuestions_(HOD).teams.map((t) => [t.teamId, t]));
+  assert.equal(byTeam["A-01"].status, "done");
+  assert.equal(byTeam["A-01"].questions.length, 5);
+  assert.equal(byTeam["A-01"].questions[0].file, "app.py");
+  assert.equal(byTeam["B-10"].status, "error");
+  assert.match(byTeam["B-10"].error, /private/);
+  assert.equal(byTeam["A-02"].status, "error");
+});
+
+test("a failed AI call stays queued and is retried; after 3 attempts it becomes an error", () => {
+  const gas = setup(), { ctx } = gas;
+  ctx.queueRepoQuestions_(HOD, { teamIds: ["A-01"] });
+  gas.fail = true;
+  assert.equal(ctx.processRepoQuestionQueue_(0).remaining, 1);
+  assert.equal(ctx.getRepoQuestions_(HOD).teams[0].status, "queued");
+  ctx.processRepoQuestionQueue_(0);
+  ctx.processRepoQuestionQueue_(0);
+  const t = ctx.getRepoQuestions_(HOD).teams[0];
+  assert.equal(t.status, "error");
+  assert.match(t.error, /503/);
+  gas.fail = false;
+  ctx.queueRepoQuestions_(HOD, { teamIds: ["A-01"] });
+  ctx.processRepoQuestionQueue_(0);
+  assert.equal(ctx.getRepoQuestions_(HOD).teams.length, 1, "regenerate reuses the team's row");
+  assert.equal(ctx.getRepoQuestions_(HOD).teams[0].status, "done");
+});
+
+test("only the HOD can queue; staff can read", () => {
+  const sec = require("fs").readFileSync(require("path").join(__dirname, "..", "Security.js"), "utf8");
+  assert.match(sec, /"queueRepoQuestions": \["HOD"\]/);
+  assert.match(sec, /"getRepoQuestions": STAFF_ROLES_/);
+});

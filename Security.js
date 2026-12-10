@@ -241,6 +241,8 @@ var ACTION_POLICY_ = {
   "getCodingTestResults": STAFF_ROLES_,
   "setCodingTestOpen": ["HOD"],
   "deleteCodingTest": ["HOD"],
+  "queueRepoQuestions": ["HOD"],
+  "getRepoQuestions": STAFF_ROLES_,
   "getHodStageTracking": STAFF_ROLES_,
 
   // HOD administration

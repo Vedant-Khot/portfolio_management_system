@@ -5113,6 +5113,72 @@ window.toggleTheme = function () {
     </div>`;
   }
 
+  // ---- Repo viva questions (RepoQuestions.js): generated in the background from each team's GitHub code ----
+  window.toggleRepoQuestions = function () {
+    const st = ASSESSMENT_RESULTS_STATE;
+    st.showRepoQ = !st.showRepoQ;
+    if (st.showRepoQ && !st.repoQ) window.loadRepoQuestions(); else renderApp();
+  };
+  window.loadRepoQuestions = async function () {
+    const st = ASSESSMENT_RESULTS_STATE;
+    st.repoQLoading = true;
+    renderApp();
+    try { st.repoQ = await callServer("getRepoQuestions", {}); }
+    catch (e) { toast("Could not load repo questions: " + (e.message || e), true); }
+    finally { st.repoQLoading = false; renderApp(); }
+  };
+  window.queueRepoQuestions = async function (teamId) {
+    if (!teamId && !confirm("Generate viva questions for every team's GitHub repo?\n\nIt runs in the background, about 5 teams a minute; existing questions are replaced.")) return;
+    try {
+      const res = await callServer("queueRepoQuestions", teamId ? { teamIds: [teamId] } : {});
+      toast(res.queued + " team(s) queued" + (res.noLink.length ? "; no repo link: " + res.noLink.join(", ") : "") + ". Press Refresh in a minute or two.");
+      await window.loadRepoQuestions();
+    } catch (e) { toast(e.message || String(e), true); }
+  };
+  window.openRepoQuestions = function (tid) {
+    ASSESSMENT_RESULTS_STATE.repoQOpenId = ASSESSMENT_RESULTS_STATE.repoQOpenId === tid ? null : tid;
+    renderApp();
+  };
+  function renderRepoQuestionsPanel() {
+    const st = ASSESSMENT_RESULTS_STATE;
+    if (st.repoQLoading || !st.repoQ) return `<div class="card" style="padding:20px;margin-bottom:20px">Loading repo questions…</div>`;
+    const q = st.searchQuery || "";
+    const teams = (st.repoQ.teams || []).filter(t => !q || String(t.teamId || "").toLowerCase().includes(q))
+      .sort((a, b) => String(a.teamId).localeCompare(String(b.teamId)));
+    const hod = window.isHodRole_();
+    const status = t => t.status === "done" ? `<b style="color:#15803d">${t.questions.length} questions</b>` :
+      t.status === "queued" ? "Queued…" + (t.error ? ` <span title="${esc(t.error)}">⚠ retrying</span>` : "") :
+      `<span style="color:#b91c1c">${esc(t.error || "error")}</span>`;
+    return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #bae6fd;background:#fff;margin-bottom:24px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <h3 style="margin:0;font-size:16px;font-weight:800">🧠 Repo viva questions (${RQ_COUNT_CLIENT} per team, from each team's GitHub code)</h3>
+        <div style="display:flex;gap:8px">
+          ${hod ? `<button type="button" class="btn primary" onclick="queueRepoQuestions()" style="border-radius:999px;font-weight:700;font-size:12.5px">Generate for all teams</button>` : ""}
+          <button type="button" class="btn secondary" onclick="loadRepoQuestions()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="background:#f0f9ff;text-align:left"><th style="padding:8px">Team</th><th style="padding:8px">Repository</th><th style="padding:8px">Status</th><th style="padding:8px">Updated (IST)</th><th style="padding:8px"></th></tr></thead>
+        <tbody>${teams.length ? teams.map(t => `
+          <tr style="border-top:1px solid #e2e8f0">
+            <td style="padding:8px"><b>${esc(t.teamId)}</b></td>
+            <td style="padding:8px">${t.repoUrl ? `<a href="${esc(t.repoUrl)}" target="_blank" rel="noopener">${esc(String(t.repoUrl).replace(/^https?:\/\/github\.com\//, ""))}</a>` : "–"}</td>
+            <td style="padding:8px">${status(t)}</td>
+            <td style="padding:8px">${esc(istTime(t.updatedAt))}</td>
+            <td style="padding:8px;white-space:nowrap">
+              ${t.questions.length ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="openRepoQuestions('${esc(t.teamId)}')">${st.repoQOpenId === t.teamId ? "Hide" : "View questions"}</button>` : ""}
+              ${hod ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="queueRepoQuestions('${esc(t.teamId)}')">Regenerate</button>` : ""}
+            </td>
+          </tr>
+          ${st.repoQOpenId === t.teamId ? `<tr><td colspan="5" style="padding:8px 8px 16px"><ol style="margin:0;padding-left:20px">${t.questions.map(x => `
+            <li style="margin-bottom:10px"><b>${esc(x.question)}</b>${x.file ? ` <code style="font-size:11.5px;color:#475569">${esc(x.file)}</code>` : ""}
+              <div style="color:#334155;margin-top:3px">✔ ${esc(x.expectedAnswer)}</div></li>`).join("")}</ol></td></tr>` : ""}`).join("")
+          : `<tr><td colspan="5" style="padding:16px;text-align:center;color:#64748b">No questions yet.${hod ? " Press “Generate for all teams”." : ""}</td></tr>`}
+        </tbody></table></div>
+    </div>`;
+  }
+  const RQ_COUNT_CLIENT = 5;
+
   window.setAssessmentStageFilter = function (stg) {
     ASSESSMENT_RESULTS_STATE.filterStage = String(stg);
     renderApp();
@@ -5525,6 +5591,9 @@ window.toggleTheme = function () {
             <button type="button" class="btn secondary" onclick="toggleCodingResults()" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #7c3aed;background:${ASSESSMENT_RESULTS_STATE.showCoding ? "#7c3aed" : "#f5f3ff"};color:${ASSESSMENT_RESULTS_STATE.showCoding ? "#fff" : "#4c1d95"}">
               <span>💻 Coding Test</span>
             </button>
+            ${(window.isHodRole_() || APP.role === "Faculty") ? `<button type="button" class="btn secondary" onclick="toggleRepoQuestions()" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #0284c7;background:${ASSESSMENT_RESULTS_STATE.showRepoQ ? "#0284c7" : "#f0f9ff"};color:${ASSESSMENT_RESULTS_STATE.showRepoQ ? "#fff" : "#075985"}">
+              <span>🧠 Repo Questions</span>
+            </button>` : ""}
             <button type="button" class="btn primary" onclick="switchPage('mentor')" style="display:inline-flex;align-items:center;gap:6px;padding:9px 20px;border-radius:999px;font-weight:700;font-size:13px;background:#2563eb;color:#ffffff;box-shadow:0 4px 12px rgba(37,99,235,0.25)">
               <span>Enter AI Mentor Studio</span>
               <span>→</span>
@@ -5533,6 +5602,7 @@ window.toggleTheme = function () {
         </div>
 
         ${ASSESSMENT_RESULTS_STATE.showCoding ? renderCodingResultsPanel() : ""}
+        ${ASSESSMENT_RESULTS_STATE.showRepoQ ? renderRepoQuestionsPanel() : ""}
 
         <!-- Metric Stat Cards (4 Cards) -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:16px;margin-bottom:24px">
