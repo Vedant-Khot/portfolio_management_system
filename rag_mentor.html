@@ -1501,7 +1501,8 @@
     });
     document.addEventListener("fullscreenchange", () => checkProctor());
     ["resize", "blur", "focus"].forEach(ev => window.addEventListener(ev, () => checkProctor()));
-    setInterval(() => checkProctor(true), 1000);
+    // During a test the app sidebar is hidden so the test uses the whole width.
+    setInterval(() => { document.documentElement.classList.toggle("pg-test-focus", isTestInProgress()); checkProctor(true); }, 1000);
     // Chrome closes full screen while the page's own alert/confirm box is open: that is not leaving the test.
     ["alert", "confirm"].forEach(name => {
       const orig = window[name];
