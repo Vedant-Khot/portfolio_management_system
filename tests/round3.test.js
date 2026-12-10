@@ -394,3 +394,15 @@ test("change password: e-mail failure gives the real reason and is logged; succe
   assert.equal(ok.mail.length, 1);
   assert.equal(ok.mail[0].to, "01fe24bci028@kletech.ac.in");
 });
+
+test("Stage Tracking: typing in search filters the loaded list without asking the server, even when the last load came back empty", async () => {
+  const a = app("HOD", HOD, "stage-tracking", { runTimers: true, respond: (req) => req.action === "getHodStageTracking" ? { success: true, teams: [] } : undefined });
+  await new Promise((r) => setTimeout(r, 20));
+  const loads = () => a.calls.filter((c) => c.action === "getHodStageTracking").length;
+  const before = loads();
+  assert.ok(before >= 1, "loaded once on open");
+  for (const ch of ["A", "A-", "A-0", "A-03"]) a.win.setStageTrackingSearch(ch);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(loads(), before, "search does not reload");
+  assert.match(a.html(), /id="stageTrackingSearchBox"/);
+});

@@ -6114,11 +6114,13 @@ window.toggleTheme = function () {
       const res = await callServer("getHodStageTracking");
       if (res && res.success && Array.isArray(res.teams) && res.teams.length) {
         STAGE_TRACKING_STATE.data = res;
-        STAGE_TRACKING_STATE.loaded = true;
       }
     } catch (err) {
       console.warn("getHodStageTracking server sync notice:", err && err.message ? err.message : err);
     } finally {
+      // Marked loaded even when the answer was empty or failed: redraws (typing in search) must not ask the
+      // server again; Refresh and the 5-minute timer do.
+      STAGE_TRACKING_STATE.loaded = true;
       STAGE_TRACKING_STATE.loading = false;
       if (APP.page === "stage-tracking") {
         renderApp();
@@ -6147,10 +6149,26 @@ window.toggleTheme = function () {
     renderApp();
   };
 
+  // Filters the loaded list only; redraws once typing pauses, then puts the cursor back in the box.
+  let stageTrackingSearchTimer = null;
   window.setStageTrackingSearch = function (val) {
     STAGE_TRACKING_STATE.searchQuery = String(val || "").trim().toLowerCase();
-    renderApp();
+    clearTimeout(stageTrackingSearchTimer);
+    stageTrackingSearchTimer = setTimeout(() => {
+      renderApp();
+      const box = document.getElementById("stageTrackingSearchBox");
+      if (box && box.focus) { box.focus(); if (box.setSelectionRange) box.setSelectionRange(box.value.length, box.value.length); }
+    }, 400);
   };
+
+  // While Stage Tracking is open (no stage window open), fetch new data every 5 minutes.
+  setInterval(function () {
+    const st = STAGE_TRACKING_STATE;
+    const modal = document.getElementById("stage-audit-modal");
+    if (APP.page === "stage-tracking" && st.loaded && !st.loading && !(modal && modal.style.display !== "none")) {
+      window.loadHodStageTrackingData(true);
+    }
+  }, 5 * 60 * 1000);
 
   window.openStageAuditModal = function (teamId, stageNum) {
     const data = STAGE_TRACKING_STATE.data || buildClientStageTrackingData_();
@@ -6498,7 +6516,7 @@ window.toggleTheme = function () {
             <!-- Search Input -->
             <div>
               <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:4px">Search Teams</label>
-              <input type="text" placeholder="Team ID, Project Title, USN, Guide..." value="${esc(STAGE_TRACKING_STATE.searchQuery)}" oninput="setStageTrackingSearch(this.value)" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;background:var(--bg,#ffffff);color:#0f172a">
+              <input type="search" id="stageTrackingSearchBox" aria-label="Search teams" placeholder="Team ID, Project Title, USN, Guide..." value="${esc(STAGE_TRACKING_STATE.searchQuery)}" oninput="setStageTrackingSearch(this.value)" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;background:var(--bg,#ffffff);color:#0f172a">
             </div>
 
             <!-- Theme Filter -->
