@@ -56,8 +56,11 @@ function rqPrompt_(teamId, repo) {
     "Make exactly:\n" +
     "1. " + RQ_MCQ_ + " MCQs about THEIR code: what a specific function does, how data flows between files, which table/model stores what, " +
     "why a condition or step exists, what happens on bad input. 4 options each, one correct (correctIndex 0-3), plausible wrong options. Name the file.\n" +
-    "2. " + RQ_CODE_ + " code-snippet tasks: a classic algorithm applied to THEIR project's data, e.g. hashing (a hash map / hash function for their lookups), " +
-    "shortest path (Dijkstra/BFS over something in their domain), sorting/searching, a queue or tree. Different algorithms for the two. " +
+    "2. " + RQ_CODE_ + " code-snippet tasks about the LOGIC THEY WROTE THEMSELVES: pick two of their own functions in the files above whose logic is their own " +
+    "(their conditions, loops, filtering, counting, searching, sorting, validation or data handling) and ask them to write that logic again as a small function, " +
+    "e.g. 'write the function that finds free slots for a room', 'write the check that rejects a duplicate booking'. Keep it EASY (LeetCode-easy, 8-15 lines). " +
+    "NEVER ask for code that a library or API does for them (e.g. generating a fingerprint/hash/token, encryption, parsing JSON, calling a model, UI or framework setup), " +
+    "and never ask to re-implement a well-known library algorithm. Different functions for the two. " +
     "Written in the project's main language, solvable in about 10 minutes without running code. Write each like a LeetCode problem: " +
     "'prompt' = the problem statement (what the function gets and must return, in their project's terms); 'examples' = 2 examples with input, output and a short explanation; " +
     "'constraints' = 2-4 limits (sizes, value ranges, edge cases); 'starterCode' = a LeetCode-style template: the function (or class Solution method) signature with typed parameters, a docstring/comment, and an empty body.\n" +
@@ -100,6 +103,7 @@ function rqNormalize_(raw) {
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
+      rules: 2, // code tasks on their own logic; sets without it are rebuilt
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
@@ -115,7 +119,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq") return saved;
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 2) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +

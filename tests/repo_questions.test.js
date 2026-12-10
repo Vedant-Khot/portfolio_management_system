@@ -67,3 +67,23 @@ test("only the HOD can queue; staff can read", () => {
   assert.match(sec, /"queueRepoQuestions": \["HOD"\]/);
   assert.match(sec, /"getRepoQuestions": STAFF_ROLES_/);
 });
+
+test("code tasks ask for the team's own logic, never library work; older sets are rebuilt on next use", () => {
+  const gas = setup(), { ctx } = gas;
+  const p = ctx.rqPrompt_("A-01", { summary: "x" });
+  assert.match(p, /LOGIC THEY WROTE THEMSELVES/);
+  assert.match(p, /NEVER ask for code that a library or API does for them \(e\.g\. generating a fingerprint/);
+  assert.doesNotMatch(p, /Dijkstra/);
+  ctx.ensureRepoQuestionsTable_();
+  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(7)].map(() => ({ type: "mcq" })).concat([{ type: "code" }, { type: "code" }, { type: "sql" }])) });
+  let made = 0;
+  ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({
+    mcqs: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
+    codeTasks: [{ prompt: "own logic 1", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "own logic 2", starterCode: "", modelAnswer: "m", rubric: ["r"] }],
+    sqlTask: { prompt: "count", starterCode: "", modelAnswer: "SELECT", rubric: ["r"] } }) }; };
+  const set = ctx.getTeamRepoTestSet_("A-01");
+  assert.equal(made, 1, "old set rebuilt");
+  assert.equal(set[7].prompt, "own logic 1");
+  ctx.getTeamRepoTestSet_("A-01");
+  assert.equal(made, 1, "new set reused");
+});
