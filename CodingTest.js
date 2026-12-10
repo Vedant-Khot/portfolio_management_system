@@ -170,12 +170,18 @@ function sameOutput_(a, b) {
   return norm(a) === norm(b);
 }
 
+/** The AI sometimes puts its "(Explanation: ...)" inside the expected output; it is not program output. */
+function expectedOutput_(out) {
+  return String(out || "").replace(/\n?\s*\(?\s*Explanation\s*:[\s\S]*$/i, "").replace(/\s+$/, "");
+}
+
 /** Runs the code on each example of a task: [{input, expected, ran, output, error, passed}]. */
 function runTaskExamples_(task, code) {
   return (task.examples || []).slice(0, 3).map(function (e) {
     var r = runCodeOnline_(task.language, code, e.input);
-    return { input: e.input, expected: e.output, ran: r.ok, output: r.output || "", error: r.error || "",
-      passed: r.ok && r.exitCode === 0 && sameOutput_(r.output, e.output) };
+    var expected = expectedOutput_(e.output);
+    return { input: e.input, expected: expected, ran: r.ok, output: r.output || "", error: r.error || "",
+      passed: r.ok && r.exitCode === 0 && sameOutput_(r.output, expected) };
   });
 }
 

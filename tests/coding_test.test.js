@@ -179,3 +179,10 @@ test("Stage 3 GitHub test: Run executes the student's code on the examples (onli
   const hod = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
   assert.equal(hod.tests[0].tasks[12].runs.length, 2, "and for staff");
 });
+
+test("an explanation the AI put in the expected output is not compared", () => {
+  const { ctx } = setup();
+  assert.equal(ctx.expectedOutput_("1001: [A]\n1002: [B]\n(Explanation: 1001 was seen twice.)"), "1001: [A]\n1002: [B]");
+  assert.equal(ctx.expectedOutput_("42\nExplanation: sum"), "42");
+  assert.equal(ctx.expectedOutput_("42"), "42");
+});
