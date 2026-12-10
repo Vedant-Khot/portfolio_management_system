@@ -105,3 +105,16 @@ test("questions check the code against the team's own requirements and design; r
   assert.equal(made, 1);
   assert.equal(set[0].title, "MCQ 1 · Key file");
 });
+
+test("project with a SQL database: 2 code + 1 SQL choice (run on SQLite); without: 3 code", () => {
+  const gas = setup(), { ctx } = gas;
+  assert.match(ctx.rqPrompt_("A-01", { summary: "x" }), /ONLY IF the project uses a SQL database[\s\S]*SQLite 3[\s\S]*make 3 code tasks and NO sqlTask/);
+  const mcqs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 }));
+  const c = (p) => ({ prompt: p, starterCode: "", modelAnswer: "m", rubric: ["r"] });
+  const withSql = ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")], sqlTask: c("count orders") });
+  assert.deepEqual(Array.from(withSql.slice(10), (t) => t.type), ["code", "code", "sql"]);
+  assert.equal(withSql[12].choice, true);
+  assert.equal(ctx.compilerFor_(withSql[12].language), "sqlite-3");
+  assert.deepEqual(Array.from(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b"), c("c")] }).slice(10), (t) => t.type), ["code", "code", "code"]);
+  assert.equal(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")] }), null, "no SQL and only 2 code: incomplete");
+});

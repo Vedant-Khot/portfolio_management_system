@@ -154,7 +154,7 @@ test("Stage 3 has no Stage Viva: the server refuses it", () => {
 });
 
 test("Stage 3 GitHub test: Run executes the student's code on the examples (onlinecompiler.io); results also go to the AI grader", () => {
-  const gas = setup({ scriptProperties: { ONLINECOMPILER_API_KEY: "ock_test" } });
+  const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock_test" } });
   const { ctx } = gas;
   const sent = [];
   ctx.UrlFetchApp.fetch = (url, opt) => {

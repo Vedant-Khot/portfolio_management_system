@@ -1,5 +1,6 @@
 /**
- * Stage 3 GitHub test sets (one per team): 10 MCQ + 3 code choices (the student answers ONE; the code is run on onlinecompiler.io), made from the team's repo and checked
+ * Stage 3 GitHub test sets (one per team): 10 MCQ + 3 coding choices, the student answers ONE (run on onlinecompiler.io):
+ * 2 code + 1 SQL when the project uses a SQL database, else 3 code., made from the team's repo and checked
  * against their own Stage 1 requirements and Stage 2 design (which requirement is in which file; does the code match the design).
  * The HOD can queue teams (the background grader, runVivaGrader, makes RQ_BATCH_ per run in one parallel AI call);
  * a student opening the test first makes it on the spot. Only the set is stored (one row per team).
@@ -87,6 +88,10 @@ function rqPrompt_(teamId, repo) {
     "and 'output' is EXACTLY what the correct program prints, with a short explanation; 'constraints' = 2-4 limits; " +
     "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
     "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 10 minutes.\n" +
+    "3. ONLY IF the project uses a SQL database (SQL files, CREATE TABLE, or SQL/ORM models): make just 2 code tasks above plus 1 'sqlTask' on THEIR tables " +
+    "(a filter, join, group by or count). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
+    "+ a comment '-- write your query below'; 'examples' = 1 example with input '' and 'output' = EXACTLY what SQLite prints for the correct query (columns separated by |, one row per line, no header); " +
+    "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
     "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.";
 }
 
@@ -104,7 +109,8 @@ function rqPayload_(teamId, repo) {
         mcqs: { type: "ARRAY", items: { type: "OBJECT", properties: { area: { type: "STRING" }, question: { type: "STRING" }, file: { type: "STRING" },
           options: { type: "ARRAY", items: { type: "STRING" } }, correctIndex: { type: "INTEGER" }, explanation: { type: "STRING" } },
           required: ["question", "options", "correctIndex"] } },
-        codeTasks: { type: "ARRAY", items: task }
+        codeTasks: { type: "ARRAY", items: task },
+        sqlTask: task
       }, required: ["mcqs", "codeTasks"] }
     }
   };
@@ -123,11 +129,13 @@ function rqNormalize_(raw) {
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
-      rules: 5, choice: true, // 5 = 10 MCQ + pick 1 of 3 runnable code tasks; older sets are rebuilt
+      rules: 6, choice: true, // 6 = 10 MCQ + pick 1 of 3 runnable (code, or 2 code + SQL); older sets are rebuilt
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
   var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
+  var sql = raw.sqlTask && raw.sqlTask.prompt ? task(raw.sqlTask, "sql", "SQL query", RQ_CODE_MARKS_) : null;
+  if (sql) codes = codes.slice(0, RQ_CODE_ - 1).concat([sql]); // project uses SQL: 2 code + 1 SQL
   if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; })) return null;
   return mcqs.concat(codes);
 }
@@ -138,7 +146,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 5) return saved;
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 6) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +

@@ -1,7 +1,7 @@
 /**
  * Stage 3 GitHub test (AI Mentor Stage 3): the team's set from RepoQuestions.js, 10 MCQs (1 mark each, marked here)
  * + 3 code choices ("choice" tasks) of which the student answers ONE (10 marks), 20 marks. Students can run their code on the
- * examples (onlinecompiler.io, key in Script Property ONLINECOMPILER_API_KEY); at grading the examples are run and the results go to the AI. Proctored editor; the AI grades the
+ * examples (onlinecompiler.io, key in Script Property ONLINE_COMPILER_KEY); at grading the examples are run and the results go to the AI. Proctored editor; the AI grades the
  * code and SQL by reading it (nothing is run). Correct options and model answers never reach the student.
  */
 
@@ -135,12 +135,13 @@ function saveCodingAnswers_(caller, payload) {
   });
 }
 
-var CT_COMPILERS_ = { python: "python-3.14", javascript: "nodejs-24", js: "nodejs-24", typescript: "typescript-deno", java: "openjdk-25",
+var CT_COMPILERS_ = { sql: "sqlite-3", sqlite: "sqlite-3", python: "python-3.14", javascript: "nodejs-24", js: "nodejs-24", typescript: "typescript-deno", java: "openjdk-25",
   "c++": "g++-15", cpp: "g++-15", c: "gcc-15", "c#": "dotnet-csharp-10", go: "go-1.26", kotlin: "kotlin-2.4", php: "php-8.5" };
 
 function compilerFor_(language) {
   var l = String(language || "").toLowerCase().trim();
   if (CT_COMPILERS_[l]) return CT_COMPILERS_[l];
+  if (/sql/.test(l)) return "sqlite-3";
   if (/python/.test(l)) return "python-3.14";
   if (/java(?!script)/.test(l)) return "openjdk-25";
   if (/javascript|node/.test(l)) return "nodejs-24";
@@ -149,8 +150,8 @@ function compilerFor_(language) {
 
 /** Runs code once on onlinecompiler.io. Returns {ok, output, error, exitCode, time} (ok false: could not run). */
 function runCodeOnline_(language, code, input) {
-  var key = PropertiesService.getScriptProperties().getProperty("ONLINECOMPILER_API_KEY");
-  if (!key) return { ok: false, error: "Code running is not set up (no ONLINECOMPILER_API_KEY)." };
+  var key = PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY");
+  if (!key) return { ok: false, error: "Code running is not set up (no ONLINE_COMPILER_KEY)." };
   var compiler = compilerFor_(language);
   if (!compiler) return { ok: false, error: "Running " + language + " is not supported." };
   var res = UrlFetchApp.fetch("https://api.onlinecompiler.io/api/run-code-sync/", {
@@ -183,7 +184,7 @@ function runCodingCode_(caller, payload) {
   var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase());
   if (!row || row.status !== "in_progress" || Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("The test is not running.");
   var tasks = parseJsonOr_(row.tasksJson, []), t = tasks[Number(payload && payload.index)];
-  if (!t || t.type !== "code") throw new Error("Only code questions can be run.");
+  if (!t || t.type === "mcq") throw new Error("Only code questions can be run.");
   var code = String(payload && payload.code || "").slice(0, CT_MAX_CODE_CHARS_);
   if (!code.trim()) throw new Error("Write some code first.");
   return { success: true, results: runTaskExamples_(t, code) };
@@ -258,7 +259,7 @@ function gradeCodingRow_(testId, optKey) {
     var aiGrades = null, keys = geminiKeyCandidates_(optKey, row.teamId, true);
     var aiTasks = aiIdx.map(function (i) {
       var t = tasks[i];
-      if (t.type !== "code" || !compilerFor_(t.language) || String(answers[i] || "").trim() === String(t.starterCode || "").trim()) return t;
+      if (t.type === "mcq" || !compilerFor_(t.language) || String(answers[i] || "").trim() === String(t.starterCode || "").trim()) return t;
       try { return Object.assign({}, t, { runs: runTaskExamples_(t, answers[i]) }); } catch (e) { return t; } // run results help the AI; never block grading
     }), aiAnswers = aiIdx.map(function (i) { return answers[i]; });
     for (var k = 0; k < keys.length && k < 4 && !aiGrades; k++) {

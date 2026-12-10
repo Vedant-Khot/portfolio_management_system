@@ -2555,7 +2555,7 @@
   };
 
   // ==================== STAGE 3 GITHUB TEST (second Stage 3 card; server: CodingTest.js + RepoQuestions.js) ====================
-  // The team's set from its GitHub code: 10 MCQ + pick 1 of 3 code questions (run on the examples), 20 marks. MCQs are marked on the
+  // The team's set from its GitHub code: 10 MCQ + pick 1 of 3 coding questions (2 code + SQL if the project uses SQL, else 3 code; run on the examples), 20 marks. MCQs are marked on the
   // server; the AI grades the code and SQL by reading it (nothing is run). Same proctoring as the quizzes.
   function loadCodingStatus() {
     if (RAG_STATE.codingStatus || RAG_STATE.codingStatusLoading || !isProctoredRole()) return;
