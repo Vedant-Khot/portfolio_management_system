@@ -56,7 +56,7 @@ function rqStageDoc_(teamId, stage) {
   try { return String((getStageSpecificPortfolioPayload_(teamId, stage) || {}).text || "").slice(0, 6000); } catch (e) { return ""; }
 }
 
-function rqPrompt_(teamId, repo) {
+function rqPrompt_(teamId, repo, avoid) {
   var req = rqStageDoc_(teamId, 1), design = rqStageDoc_(teamId, 2);
   return "You are setting the Stage 3 (Implementation) GitHub test for a 5th-semester B.E. CSE (AI) project team (" + teamId + ").\n" +
     "The test checks whether their CODE matches what THEY WROTE: which requirement is implemented in which file, and whether the architecture/design matches the code.\n\n" +
@@ -95,17 +95,19 @@ function rqPrompt_(teamId, repo) {
     "(a filter, join, group by or count). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
     "+ a comment '-- write your query below'; 'examples' = 1 example with input '' and 'output' = EXACTLY what SQLite prints for the correct query (columns separated by |, one row per line, no header); " +
     "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
-    "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.";
+    "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English." +
+    (avoid ? "\n\nThis set is for ANOTHER student of the same team. Teammates already got the questions below: make EVERY question and code task DIFFERENT " +
+      "(other files, other functions, other requirements, other algorithms; same 10 areas and rules):\n" + String(avoid).slice(0, 6000) : "");
 }
 
-function rqPayload_(teamId, repo) {
+function rqPayload_(teamId, repo, avoid) {
   var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
     starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
     examples: { type: "ARRAY", items: { type: "OBJECT", properties: { input: { type: "STRING" }, output: { type: "STRING" }, explanation: { type: "STRING" } } } },
     constraints: { type: "ARRAY", items: { type: "STRING" } } },
     required: ["prompt", "starterCode", "modelAnswer", "rubric"] };
   return {
-    contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo) }] }],
+    contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo, avoid) }] }],
     generationConfig: {
       responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: {
@@ -144,12 +146,20 @@ function rqNormalize_(raw) {
 }
 
 /** The team's Stage 3 test set: the saved one, or made now (a student opening the test before the HOD queued it). */
-function getTeamRepoTestSet_(teamId, optKey) {
+/** Short list of a set's questions, so the next teammate's set can avoid them. */
+function rqSummary_(items) {
+  return (items || []).map(function (q) { return "- " + String(q.title || "") + ": " + String(q.prompt || "").slice(0, 160).replace(/\s+/g, " "); }).join("\n");
+}
+
+/** avoid: questions teammates already got. Then a new set is made for this student (not saved for the team). */
+function getTeamRepoTestSet_(teamId, optKey, avoid) {
   ensureRepoQuestionsTable_();
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 7) return saved;
+  var savedOk = saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 7;
+  if (savedOk && !avoid) return saved;
+  if (savedOk) avoid = rqSummary_(saved) + "\n" + avoid;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +
@@ -158,9 +168,10 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var keys = geminiKeyCandidates_(optKey, tid, true), lastErr = "no Gemini API key available";
   for (var k = 0; k < keys.length && k < 4; k++) {
     try {
-      var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
+      var res = callGeminiApiCascade_(rqPayload_(tid, repo, avoid), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
       var items = rqNormalize_(parseGeminiJson_(res.text));
       if (items) {
+        if (avoid) return items;
         rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
         return items;
       }

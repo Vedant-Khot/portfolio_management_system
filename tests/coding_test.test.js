@@ -29,6 +29,7 @@ function setup(opts) {
     const prompt = payload.contents[0].parts[0].text;
     if (/Stage 3 \(Implementation\) GitHub test/.test(prompt)) {
       gas.made++;
+      gas.genPrompt = prompt;
       return { text: JSON.stringify(SET) };
     }
     gas.graded++;
@@ -73,13 +74,17 @@ test("Stage 3 GitHub test: 10 MCQ + 3 coding choices (answer one), answers hidde
   assert.doesNotMatch(gas.lastGradePrompt, /What does f0 do/, "MCQs are not sent to the AI");
 });
 
-test("Stage 3 GitHub test: teammates get the same team set (made once); the HOD's queued set is used when ready", () => {
+test("Stage 3 GitHub test: each teammate gets a new set made to avoid the questions teammates already got", () => {
   const gas = setup();
   const { ctx } = gas;
-  const a = ok(call(ctx, "getCodingTest", {}, login(ctx, LEAD_A03)));
-  const b = ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
+  ok(call(ctx, "getCodingTest", {}, login(ctx, LEAD_A03)));
   assert.equal(gas.made, 1);
-  assert.equal(JSON.stringify(a.tasks), JSON.stringify(b.tasks));
+  assert.doesNotMatch(gas.genPrompt, /ANOTHER student/, "the first student gets the team set");
+  ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
+  assert.equal(gas.made, 2, "the teammate's set is made new");
+  assert.match(gas.genPrompt, /ANOTHER student of the same team[\s\S]*- MCQ 1/);
+  ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
+  assert.equal(gas.made, 2, "reopening keeps the student's own set");
 });
 
 test("Stage 3 GitHub test: no code written -> AI not called, MCQs still marked", () => {

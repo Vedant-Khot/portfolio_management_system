@@ -90,7 +90,10 @@ function getCodingTest_(caller, payload) {
   if (!row) { // starting: same gates as the stage viva (a test already running can still be finished)
     if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
     if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
-    var tasks = getTeamRepoTestSet_(tid, payload && payload.optKey);
+    // Each student gets their own set: the first uses the team's set, later teammates get a new one avoiding theirs.
+    var mates = (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return resolveTeamId_(r.teamId) === tid; });
+    var avoid = mates.map(function (r) { return rqSummary_(parseJsonOr_(r.tasksJson, [])); }).join("\n");
+    var tasks = getTeamRepoTestSet_(tid, payload && payload.optKey, avoid);
     row = withLock_(function () {
       var raced = findCodingTest_(usn);
       if (raced) return raced;
