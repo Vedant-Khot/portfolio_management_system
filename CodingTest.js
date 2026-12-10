@@ -1,24 +1,16 @@
 /**
- * Coding Test: separate from the 5 stages. Each student gets 4 coding tasks made by the AI from the
- * team's GitHub repository (GitHub.js): complete a function, write new logic, fix a bug, write a query.
- * The student writes code in a proctored editor; the AI grades it (nothing is run). 2.5 marks per task, 10 in all.
- * Open in production only for the divisions the HOD opens (Script Property CODING_TEST_OPEN, e.g. "A,B");
- * always open on the sandbox deployment.
+ * Stage 3 GitHub test (second card in AI Mentor Stage 3): the team's set from RepoQuestions.js, 7 MCQs (1 mark each,
+ * marked here) + 2 algorithm code tasks (4 each) + 1 SQL query (5), 20 marks. Proctored editor; the AI grades the
+ * code and SQL by reading it (nothing is run). Correct options and model answers never reach the student.
  */
 
 var CT_SHEET_ = "CodingTests";
 var CT_COLUMNS_ = ["testId", "teamId", "studentUsn", "studentName", "startedAt", "tasksJson", "answersJson",
   "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError"];
-var CT_MINUTES_ = 40;
+var CT_MINUTES_ = 45;
 var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow network)
-var CT_MARKS_PER_TASK_ = 2.5;
+var CT_MARKS_PER_TASK_ = 2.5;          // old 4-task tests only (no "marks" on their tasks)
 var CT_MAX_CODE_CHARS_ = 8000;
-var CT_TASK_TYPES_ = [
-  { type: "complete_function", title: "Complete the function", checks: "understanding of their own code" },
-  { type: "new_logic", title: "Write new logic", checks: "building logic" },
-  { type: "fix_bug", title: "Fix the bug", checks: "reading logic" },
-  { type: "write_query", title: "Write the query", checks: "knowing their own data" }
-];
 
 function ensureCodingTestTable_() {
   var ss = getMasterSpreadsheet_();
@@ -31,20 +23,8 @@ function ensureCodingTestTable_() {
   }
 }
 
-function codingDivision_(teamId) {
-  return String(teamId || "").toUpperCase().replace(/^(PROJ|TEAM)[-_\s]?/, "").charAt(0);
-}
-
-function codingOpenDivisions_() {
-  return String(PropertiesService.getScriptProperties().getProperty("CODING_TEST_OPEN") || "")
-    .toUpperCase().split(/[\s,]+/).filter(Boolean);
-}
-
-function isCodingTestOpenFor_(caller) {
-  if (caller && caller.role === "HOD") return true;
-  if (isSandboxDeployment_()) return true;
-  return codingOpenDivisions_().indexOf(codingDivision_(caller && caller.teamId)) !== -1;
-}
+function taskMarks_(t) { return Number(t && t.marks) || CT_MARKS_PER_TASK_; }
+function maxCodingScore_(tasks) { return tasks.reduce(function (s, t) { return s + taskMarks_(t); }, 0); }
 
 function findCodingTest_(usn) {
   var rows = getSheetRows_(CT_SHEET_) || [];
@@ -75,44 +55,36 @@ function codingView_(row) {
     minutes: CT_MINUTES_,
     secondsLeft: done ? 0 : Math.max(0, Math.round((codingDeadline_(row) - Date.now()) / 1000)),
     tasks: tasks.map(function (t) {
-      return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode };
+      return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
+        options: t.options, marks: taskMarks_(t) };
     }),
     answers: parseJsonOr_(row.answersJson, []),
     grades: row.status === "graded" ? grades : [],
     score: row.status === "graded" ? Number(row.score || 0) : null,
-    maxScore: CT_MARKS_PER_TASK_ * CT_TASK_TYPES_.length,
+    maxScore: maxCodingScore_(tasks),
     tabSwitches: Number(row.tabSwitches || 0),
     tabSwitchLimit: MT_TAB_SWITCH_LIMIT_,
     proctorRemarks: String(row.proctorRemarks || "")
   };
 }
 
-/** Student: their Coding Test status without making one (for the AI Mentor page). */
+/** Student: their Stage 3 GitHub test status without making one (for the AI Mentor page). */
 function getCodingTestStatus_(caller) {
-  if (!isCodingTestOpenFor_(caller)) return { success: true, open: false };
   ensureCodingTestTable_();
   var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase());
   return { success: true, open: true, status: row ? row.status : "", score: row && row.status === "graded" ? Number(row.score || 0) : null,
-    maxScore: CT_MARKS_PER_TASK_ * CT_TASK_TYPES_.length };
+    maxScore: row ? maxCodingScore_(parseJsonOr_(row.tasksJson, [])) : 20 };
 }
 
 /** Student: opens (or makes) their Coding Test. Time over: it is submitted first. */
 function getCodingTest_(caller, payload) {
-  if (!isCodingTestOpenFor_(caller)) throw new Error("The Coding Test is not open for your division yet.");
   ensureCodingTestTable_();
   var usn = String(caller.usn || "").trim().toUpperCase();
-  if (!usn) throw new Error("Only students take the Coding Test.");
+  if (!usn) throw new Error("Only students take the Stage 3 GitHub test.");
   var tid = resolveTeamId_(caller.teamId || "");
   var row = findCodingTest_(usn);
   if (!row) {
-    var repo = readTeamRepo_(tid);
-    if (!repo.ok) {
-      throw new Error("Assessment generation blocked: the Coding Test needs your team's public GitHub repository (" + repo.error +
-        "). Ask your team lead to save the GitHub link in the Stage 3 Repository field, then try again.");
-    }
-    var given = (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return isSameTeamId_(r.teamId, tid); })
-      .map(function (r) { return parseJsonOr_(r.tasksJson, []).map(function (t) { return t.title + ": " + String(t.prompt || "").slice(0, 120); }).join(" | "); });
-    var tasks = generateCodingTasks_(tid, usn, repo, given, payload && payload.optKey);
+    var tasks = getTeamRepoTestSet_(tid, payload && payload.optKey);
     row = withLock_(function () {
       var raced = findCodingTest_(usn);
       if (raced) return raced;
@@ -139,7 +111,7 @@ function codingRowById_(testId) {
 }
 
 function cleanCodingAnswers_(answers) {
-  return (Array.isArray(answers) ? answers : []).slice(0, CT_TASK_TYPES_.length).map(function (a) {
+  return (Array.isArray(answers) ? answers : []).slice(0, 20).map(function (a) {
     return String(a == null ? "" : a).slice(0, CT_MAX_CODE_CHARS_);
   });
 }
@@ -198,27 +170,35 @@ function reportCodingTabSwitch_(caller, payload) {
   return { success: true, counted: res.counted, count: res.count, limit: MT_TAB_SWITCH_LIMIT_, ended: res.ended };
 }
 
-/** Grades a submitted test with the AI (all 4 tasks in one request). Empty answers get 0 without the AI. */
+/** MCQs are marked here; code and SQL by the AI in one request. Nothing written there: 0 without the AI. */
 function gradeCodingRow_(testId, optKey) {
   var row = codingRowById_(testId);
   if (!row || row.status !== "submitted") return row;
   var tasks = parseJsonOr_(row.tasksJson, []);
   var answers = cleanCodingAnswers_(parseJsonOr_(row.answersJson, []));
-  var grades = null, error = "";
-  var written = tasks.filter(function (t, i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(t.starterCode || "").trim(); });
+  var grades = tasks.map(function (t, i) {
+    if (t.type !== "mcq") return null;
+    var a = String(answers[i] || "").trim(), right = a !== "" && Number(a) === Number(t.correctIndex);
+    return { score: right ? taskMarks_(t) : 0, feedback: a === "" ? "Not answered." : right ? "Correct." : "Not correct." };
+  });
+  var aiIdx = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].type !== "mcq"; });
+  var written = aiIdx.filter(function (i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(tasks[i].starterCode || "").trim(); });
+  var error = "";
   if (!written.length) {
-    grades = tasks.map(function () { return { score: 0, feedback: "No code was written." }; });
+    aiIdx.forEach(function (i) { grades[i] = { score: 0, feedback: "No code was written." }; });
   } else {
-    var keys = geminiKeyCandidates_(optKey, row.teamId, true);
-    for (var k = 0; k < keys.length && k < 4 && !grades; k++) {
-      try { grades = callGeminiGradeCoding_(tasks, answers, keys[k], k < Math.min(keys.length, 4) - 1); } catch (e) { error = String(e.message || e).slice(0, 200); }
+    var aiGrades = null, keys = geminiKeyCandidates_(optKey, row.teamId, true);
+    var aiTasks = aiIdx.map(function (i) { return tasks[i]; }), aiAnswers = aiIdx.map(function (i) { return answers[i]; });
+    for (var k = 0; k < keys.length && k < 4 && !aiGrades; k++) {
+      try { aiGrades = callGeminiGradeCoding_(aiTasks, aiAnswers, keys[k], k < Math.min(keys.length, 4) - 1); } catch (e) { error = String(e.message || e).slice(0, 200); }
     }
     if (!keys.length) error = "no Gemini API key available";
-  }
-  if (!grades) {
-    updateRow_(CT_SHEET_, "testId", testId, { gradeError: error || "AI grading failed" });
-    try { ensureGraderTrigger_(); } catch (te) {}
-    return codingRowById_(testId);
+    if (!aiGrades) {
+      updateRow_(CT_SHEET_, "testId", testId, { gradeError: error || "AI grading failed" });
+      try { ensureGraderTrigger_(); } catch (te) {}
+      return codingRowById_(testId);
+    }
+    aiIdx.forEach(function (i, j) { grades[i] = aiGrades[j]; });
   }
   var total = grades.reduce(function (s, g) { return s + g.score; }, 0);
   updateRow_(CT_SHEET_, "testId", testId, { gradesJson: JSON.stringify(grades), score: total, status: "graded",
@@ -244,13 +224,13 @@ function gradePendingCodingTests_(deadline) {
   return { graded: graded, remaining: remaining };
 }
 
-function roundHalf_(n) {
-  return Math.round(Math.max(0, Math.min(CT_MARKS_PER_TASK_, Number(n) || 0)) * 2) / 2;
+function roundHalf_(n, max) {
+  return Math.round(Math.max(0, Math.min(max, Number(n) || 0)) * 2) / 2;
 }
 
 function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
   var parts = tasks.map(function (t, i) {
-    return "=== TASK " + (i + 1) + " (" + t.type + ", " + (t.language || "") + ", file " + (t.file || "-") + ") ===\n" +
+    return "=== TASK " + (i + 1) + " (" + t.type + ", " + (t.language || "") + ", file " + (t.file || "-") + ", out of " + taskMarks_(t) + ") ===\n" +
       "Task given to the student:\n" + t.prompt + "\n" +
       (t.starterCode ? "Code shown to the student:\n" + t.starterCode + "\n" : "") +
       "Reference solution:\n" + (t.modelAnswer || "") + "\n" +
@@ -258,10 +238,10 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
       "STUDENT'S CODE:\n" + (String(answers[i] || "").trim() || "(nothing written)");
   });
   var prompt = "You are grading a proctored coding test of 5th-semester B.E. CSE (AI) students. The tasks come from their own team's project.\n" +
-    "The code is NOT run: judge by reading it. Grade each task out of " + CT_MARKS_PER_TASK_ + " in steps of 0.5:\n" +
-    "- 2.5: logic correct for all cases in the rubric; tiny slips (a missing semicolon, a typo in a name) do not lose marks.\n" +
-    "- 1.5 to 2: main logic right, an edge case or one rubric point missing.\n" +
-    "- 0.5 to 1: partly right idea, but it would not work as asked.\n" +
+    "The code is NOT run: judge by reading it. Grade each task out of the marks shown for it, in steps of 0.5:\n" +
+    "- full marks: logic correct for all cases in the rubric; tiny slips (a missing semicolon, a typo in a name) do not lose marks.\n" +
+    "- about 60-80%: main logic right, an edge case or one rubric point missing.\n" +
+    "- about 20-40%: partly right idea, but it would not work as asked.\n" +
     "- 0: empty, unrelated, only the given code copied back, or only comments.\n" +
     "Any correct approach counts, not only the reference solution. For SQL, judge whether the query returns the asked rows from their tables.\n" +
     "Feedback: one or two plain sentences to the student: what was right and what was missing.\n\n" + parts.join("\n\n");
@@ -278,60 +258,8 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
   if (out.length < tasks.length) throw new Error("AI returned " + out.length + " grades for " + tasks.length + " tasks");
   return tasks.map(function (t, i) {
     var blank = !String(answers[i] || "").trim();
-    return { score: blank ? 0 : roundHalf_(out[i].score), feedback: blank ? "No code was written." : String(out[i].feedback || "").slice(0, 600) };
+    return { score: blank ? 0 : roundHalf_(out[i].score, taskMarks_(t)), feedback: blank ? "No code was written." : String(out[i].feedback || "").slice(0, 600) };
   });
-}
-
-/** One task of each type from the repository, different from the tasks teammates already got. */
-function generateCodingTasks_(tid, usn, repo, givenToTeam, optKey) {
-  var prompt = "You are setting a proctored coding test for one 5th-semester B.E. CSE (AI) student about their OWN team project.\n" +
-    "Goal: check that the student understands their team's code and can write logic. Their repository:\n\n" +
-    repo.summary.slice(0, 40000) + "\n\n" +
-    "Make exactly 4 tasks, in this order, one of each type:\n" +
-    "1. complete_function: take a real function from the files above, show its signature and a one-line description with the body removed " +
-    "(starterCode = signature + empty body). The student writes the body.\n" +
-    "2. new_logic: a small new function their project could use (10-25 lines), in the project's main language, using their own data names. starterCode = the signature only.\n" +
-    "3. fix_bug: copy a real function from the files (at most 25 lines) and put ONE logic bug in it (wrong condition, off-by-one, wrong variable). " +
-    "starterCode = the buggy code. Ask them to fix it and add a comment saying what was wrong. Do not mark where the bug is.\n" +
-    "4. write_query: one SQL query (or the project's database query style if it has no SQL) about their own tables/models, e.g. a filter, join or count. " +
-    "starterCode = a comment listing the relevant tables and columns.\n" +
-    "Rules: every task must be solvable in about 8 minutes without running code; plain English; name the real file in 'file'. " +
-    "Give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode.\n" +
-    "Variety: this is student " + usn + ". Pick different functions and ideas from the ones teammates already got" +
-    (givenToTeam.length ? ":\n- " + givenToTeam.slice(0, 12).join("\n- ") : " (none yet).") + "\n";
-  var payload = {
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties: { tasks: { type: "ARRAY", items: { type: "OBJECT", properties: {
-        type: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" }, prompt: { type: "STRING" },
-        starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } }
-      }, required: ["type", "prompt", "starterCode", "modelAnswer", "rubric"] } } }, required: ["tasks"] }
-    }
-  };
-  var keys = geminiKeyCandidates_(optKey, tid, true);
-  if (!keys.length) throw new Error("No working Gemini API key is available. Please add your key and try again.");
-  var lastErr = "";
-  for (var k = 0; k < keys.length && k < 4; k++) {
-    try {
-      var res = callGeminiApiCascade_(payload, keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
-      var tasks = ((parseGeminiJson_(res.text) || {}).tasks || []);
-      var byType = {};
-      tasks.forEach(function (t) { var ty = String(t.type || "").trim(); if (!byType[ty] && t.prompt) byType[ty] = t; });
-      var out = CT_TASK_TYPES_.map(function (d) {
-        var t = byType[d.type];
-        return t && { type: d.type, title: d.title, file: String(t.file || ""), language: String(t.language || ""),
-          prompt: String(t.prompt), starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""),
-          rubric: (t.rubric || []).map(String).slice(0, 5) };
-      });
-      if (out.every(Boolean)) return out;
-      lastErr = "AI did not return all 4 task types";
-    } catch (e) {
-      lastErr = String(e.message || e);
-      Logger.log("Coding test generation failed (key " + (k + 1) + "): " + lastErr);
-    }
-  }
-  throw new Error("Your coding tasks could not be prepared right now (" + lastErr.slice(0, 120) + "). Please try again in a minute.");
 }
 
 /** HOD / faculty: every Coding Test with code and marks (faculty: only the teams they guide). */
@@ -343,28 +271,20 @@ function getCodingTestResults_(caller) {
   }
   return {
     success: true,
-    openDivisions: codingOpenDivisions_(),
     tests: rows.map(function (r) {
       var tasks = parseJsonOr_(r.tasksJson, []), answers = parseJsonOr_(r.answersJson, []), grades = parseJsonOr_(r.gradesJson, []);
       return {
         testId: r.testId, teamId: r.teamId, studentUsn: r.studentUsn, studentName: r.studentName || lookupStudentNameByUsn_(r.studentUsn),
-        startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" ? Number(r.score || 0) : null,
+        maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" ? Number(r.score || 0) : null,
         tabSwitches: Number(r.tabSwitches || 0), proctorRemarks: String(r.proctorRemarks || ""), gradeError: String(r.gradeError || ""),
         tasks: tasks.map(function (t, i) {
-          return { title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
+          return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
+            options: t.options, correctIndex: t.correctIndex, marks: taskMarks_(t),
             modelAnswer: t.modelAnswer, answer: answers[i] || "", score: grades[i] ? grades[i].score : null, feedback: grades[i] ? grades[i].feedback : "" };
         })
       };
     })
   };
-}
-
-/** HOD: which divisions may take the Coding Test in production, e.g. ["A"] or [] (closed). */
-function setCodingTestOpen_(caller, payload) {
-  var divs = (Array.isArray(payload && payload.divisions) ? payload.divisions : [])
-    .map(function (d) { return String(d).trim().toUpperCase(); }).filter(function (d) { return /^[A-Z]$/.test(d); });
-  PropertiesService.getScriptProperties().setProperty("CODING_TEST_OPEN", divs.join(","));
-  return { success: true, openDivisions: divs };
 }
 
 /** HOD: deletes one student's Coding Test so they can take it again with new tasks. */

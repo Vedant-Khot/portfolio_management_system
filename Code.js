@@ -447,7 +447,6 @@ function apiDispatcher(request) {
       case "submitCodingTest": data = submitCodingTest_(caller, payload); break;
       case "reportCodingTabSwitch": data = reportCodingTabSwitch_(caller, payload); break;
       case "getCodingTestResults": data = getCodingTestResults_(caller); break;
-      case "setCodingTestOpen": data = setCodingTestOpen_(caller, payload); break;
       case "deleteCodingTest": data = deleteCodingTest_(caller, payload); break;
       case "queueRepoQuestions": data = queueRepoQuestions_(caller, payload); break;
       case "getRepoQuestions": data = getRepoQuestions_(caller); break;

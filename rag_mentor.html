@@ -323,7 +323,7 @@
   function renderAssessmentLoadingScreen(proj) {
     const persona = MENTOR_PERSONAS.find(p => p.id === RAG_STATE.activePersona) || MENTOR_PERSONAS[0];
     const coding = RAG_STATE.loadingMode === "coding";
-    const what = coding ? "Coding Test" : (RAG_STATE.loadingMode === "descriptive" ? "Descriptive quiz" : "MCQ quiz");
+    const what = coding ? "Stage 3 GitHub Test" : (RAG_STATE.loadingMode === "descriptive" ? "Descriptive quiz" : "MCQ quiz");
     return `
       <div class="mentor-dashboard" style="padding:40px 20px;max-width:560px;margin:0 auto">
         <div class="card" role="status" aria-live="polite" style="padding:44px 28px 36px;border:1.5px solid #dbeafe;border-radius:20px;background:linear-gradient(180deg,#f8fbff 0%,#ffffff 60%);box-shadow:0 12px 35px rgba(37,99,235,0.08);text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px">
@@ -504,7 +504,6 @@
                 `;
               }).join("")}
             </div>
-            ${renderCodingTestButton()}
           </div>
 
           <!-- RIGHT MAIN CONTENT -->
@@ -695,6 +694,7 @@
               </div>
             </div>
           `; }).join("")}
+          ${stageNum === 3 ? renderRepoTestCard(hasData) : ""}
         </div>
       </div>
     `;
@@ -2554,27 +2554,38 @@
     }
   };
 
-  // ==================== CODING TEST (separate from the stages; server: CodingTest.js) ====================
-  // 4 tasks from the team's GitHub code; the AI grades the code (nothing is run). Same proctoring as the quizzes.
+  // ==================== STAGE 3 GITHUB TEST (second Stage 3 card; server: CodingTest.js + RepoQuestions.js) ====================
+  // The team's set from its GitHub code: 7 MCQ + 2 algorithm code tasks + 1 SQL query, 20 marks. MCQs are marked on the
+  // server; the AI grades the code and SQL by reading it (nothing is run). Same proctoring as the quizzes.
   function loadCodingStatus() {
     if (RAG_STATE.codingStatus || RAG_STATE.codingStatusLoading || !isProctoredRole()) return;
     RAG_STATE.codingStatusLoading = true;
     Promise.resolve(callServer("getCodingTestStatus", {}))
       .then(s => { RAG_STATE.codingStatus = s || { open: false }; })
       .catch(() => { RAG_STATE.codingStatus = { open: false }; })
-      .finally(() => { RAG_STATE.codingStatusLoading = false; if (!RAG_STATE.sessionActive && RAG_STATE.codingStatus.open) refreshMentorView(); });
+      .finally(() => { RAG_STATE.codingStatusLoading = false; if (!RAG_STATE.sessionActive && RAG_STATE.codingStatus.status) refreshMentorView(); });
   }
 
-  function renderCodingTestButton() {
+  function renderRepoTestCard(hasData) {
     loadCodingStatus();
-    const s = RAG_STATE.codingStatus;
-    if (!s || !s.open) return "";
-    const note = s.status === "graded" ? `Score: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
-      : s.status === "in_progress" ? "In progress · continue" : "4 tasks · 40 minutes · not part of any stage";
-    return `<button type="button" onclick="startAssessmentQuiz('coding', 'coding')" style="width:100%;text-align:left;padding:14px;border-radius:14px;border:1.5px solid #7c3aed;background:#f5f3ff;color:#4c1d95;cursor:pointer">
-      <div style="font-size:.95rem;font-weight:800">💻 Coding Test</div>
-      <div style="font-size:.78rem;font-weight:600;margin-top:3px">${window.esc(note)}</div>
-    </button>`;
+    const s = RAG_STATE.codingStatus || {};
+    const done = s.status === "graded" || s.status === "submitted";
+    const label = s.status === "graded" ? `Result: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
+      : s.status === "in_progress" ? "Continue test →" : "Start GitHub Test (45 min)";
+    return `<div style="padding:22px;border:1.5px solid #ddd6fe;border-radius:14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:190px">
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+          <span style="font-size:1.6rem;line-height:1">💻</span>
+          <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">GitHub Repo Test</h3>
+        </div>
+        <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">7 MCQ + 2 Code + 1 SQL · 20 marks</span>
+        <div style="font-size:.82rem;color:#475569;margin-top:4px">Questions from your team's GitHub code: its logic, an algorithm (like hashing or shortest path) and a query on your tables.</div>
+      </div>
+      <div style="padding-top:10px;border-top:1px solid #f1f5f9;margin-top:10px">
+        ${hasData ? `<button type="button" onclick="startAssessmentQuiz('coding', 'coding')" style="width:100%;padding:8px 14px;border-radius:8px;border:1.5px solid ${done ? "#16a34a" : "#7c3aed"};background:${done ? "#16a34a" : "#7c3aed"};color:#fff;font-size:.84rem;font-weight:700;cursor:pointer">${window.esc(label)}</button>`
+          : `<div style="text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px dashed #cbd5e1;color:#64748b;font-size:.82rem;font-weight:700">🔒 Stage Deliverables Required</div>`}
+      </div>
+    </div>`;
   }
 
   let codingTimer = null, codingDirty = false, codingSaving = false;
@@ -2630,7 +2641,7 @@
       if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
       const msg = String((err && err.message) || err).replace(/^Error:\s*/, "");
       if (msg.indexOf("GitHub repository") !== -1) alert("⚠️ GitHub Repository Required:\n\n" + msg.replace(/^Assessment generation blocked:\s*/, ""));
-      else if (window.toast) window.toast("Could not open the Coding Test: " + msg, true);
+      else if (window.toast) window.toast("Could not open the GitHub test: " + msg, true);
     } finally {
       _stopMentorLoaderProgress();
       RAG_STATE.assessmentLoading = false;
@@ -2646,7 +2657,7 @@
     if (res.ended) {
       stopCodingTimer();
       if (c) c.status = "submitted";
-      await pgConfirm("Your Coding Test has been ended because you left the test window " + res.count + " times.\n\nYour code was submitted.", "OK", null);
+      await pgConfirm("Your GitHub test has been ended because you left the test window " + res.count + " times.\n\nYour answers were submitted.", "OK", null);
       await loadCodingTest(false);
     }
   }
@@ -2666,6 +2677,13 @@
     el.selectionStart = el.selectionEnd = a + 4;
     window.codingInput(el);
   };
+  window.codingPick = function (k) {
+    const c = RAG_STATE.coding;
+    if (!c || c.status !== "in_progress") return;
+    c.answers[RAG_STATE.codingIndex || 0] = String(k);
+    codingDirty = true;
+    refreshMentorView();
+  };
   window.codingGoTo = function (i) {
     RAG_STATE.codingIndex = i;
     saveCodingDraft();
@@ -2675,8 +2693,8 @@
     const c = RAG_STATE.coding;
     if (!c || c.status !== "in_progress" || RAG_STATE.codingSubmitting) return;
     if (!timeOver) {
-      const empty = c.tasks.filter((t, i) => !String(c.answers[i] || "").trim() || c.answers[i] === (t.starterCode || "")).length;
-      const ok = await pgConfirm((empty ? empty + " task(s) still have no code of yours. " : "") + "Submit the Coding Test? You cannot change your code afterwards.", "Submit", "Keep working");
+      const empty = c.tasks.filter((t, i) => !String(c.answers[i] || "").trim() || (t.type !== "mcq" && c.answers[i] === (t.starterCode || ""))).length;
+      const ok = await pgConfirm((empty ? empty + " question(s) are not answered yet. " : "") + "Submit the GitHub test? You cannot change your answers afterwards.", "Submit", "Keep working");
       if (!ok) return;
     }
     RAG_STATE.codingSubmitting = true;
@@ -2708,23 +2726,26 @@
     const c = RAG_STATE.coding;
     if (!c) return "";
     const i = RAG_STATE.codingIndex || 0, t = c.tasks[i];
-    const touched = k => String(c.answers[k] || "").trim() && c.answers[k] !== (c.tasks[k].starterCode || "");
+    const touched = k => String(c.answers[k] || "").trim() && (c.tasks[k].type === "mcq" || c.answers[k] !== (c.tasks[k].starterCode || ""));
+    const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
     return `<div style="max-width:1000px;margin:12px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 Coding Test · Task ${i + 1} of ${c.tasks.length}</h2>
+        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 GitHub Test · Question ${i + 1} of ${c.tasks.length}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        ${c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${k + 1}. ${window.esc(x.title)}${touched(k) ? " ✓" : ""}</button>`).join("")}
+        ${c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
       </div>
       <div style="border:1.5px solid #ddd6fe;background:#faf5ff;border-radius:12px;padding:14px 16px;margin-bottom:10px">
-        <div style="font-size:.78rem;font-weight:700;color:#6d28d9;margin-bottom:6px">${window.esc(t.language || "")}${t.file ? " · from " + window.esc(t.file) : ""}</div>
+        <div style="font-size:.78rem;font-weight:700;color:#6d28d9;margin-bottom:6px">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
         <div style="white-space:pre-wrap;font-size:.95rem;color:#0f172a;line-height:1.5">${window.esc(t.prompt)}</div>
       </div>
-      <textarea id="coding-editor" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
+      ${t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+        ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:10px 14px;border-radius:10px;cursor:pointer;font-size:.92rem;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
+      </div>` : `<textarea id="coding-editor" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
         style="width:100%;box-sizing:border-box;min-height:340px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:1.5;padding:12px;border-radius:10px;border:1.5px solid #94a3b8;background:#0f172a;color:#e2e8f0;tab-size:4"
-        aria-label="Your code for task ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
-      <div style="font-size:.78rem;color:#64748b;margin:6px 0 12px">Your code is saved automatically. It is not run: the AI reads it, and any correct approach gets full marks (2.5 per task).</div>
+        aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
+      <div style="font-size:.78rem;color:#64748b;margin:6px 0 12px">Your code is saved automatically. It is not run: the AI reads it, and any correct approach gets full marks.</div>`}
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn secondary" ${i === 0 ? "disabled" : ""} onclick="codingGoTo(${i - 1})">← Previous</button>
         <div style="display:flex;gap:10px">
@@ -2741,20 +2762,21 @@
     const graded = c.status === "graded";
     return `<div style="max-width:1000px;margin:16px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-        <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 Coding Test result</h2>
+        <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 GitHub Test result</h2>
         <button type="button" class="btn secondary" onclick="closeCodingTest()">Back to AI Mentor</button>
       </div>
       ${graded ? `<div style="font-size:1.6rem;font-weight:800;color:#6d28d9;margin-bottom:6px">${c.score} / ${c.maxScore}</div>`
-        : `<div style="padding:14px;border-radius:12px;background:#fef9c3;color:#713f12;margin-bottom:12px">Your code was submitted and is being graded by the AI. Check again in a few minutes. <button type="button" class="btn secondary" style="margin-left:8px" onclick="refreshCodingResult()">Check again</button></div>`}
+        : `<div style="padding:14px;border-radius:12px;background:#fef9c3;color:#713f12;margin-bottom:12px">Your answers were submitted and are being graded. Check again in a few minutes. <button type="button" class="btn secondary" style="margin-left:8px" onclick="refreshCodingResult()">Check again</button></div>`}
       ${c.proctorRemarks ? `<div style="font-size:.85rem;color:#991b1b;margin-bottom:10px">${window.esc(c.proctorRemarks)}</div>` : ""}
       ${c.tasks.map((t, i) => {
         const g = graded ? (c.grades[i] || {}) : null;
         return `<div style="border:1.5px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin-bottom:12px;background:#fff">
           <div style="display:flex;justify-content:space-between;gap:10px;font-weight:800;color:#0f172a">
-            <span>${i + 1}. ${window.esc(t.title)}</span>${g ? `<span style="color:#6d28d9">${g.score} / 2.5</span>` : ""}
+            <span>${i + 1}. ${window.esc(t.title)}</span>${g ? `<span style="color:#6d28d9">${g.score} / ${t.marks || 2.5}</span>` : ""}
           </div>
           <div style="white-space:pre-wrap;font-size:.88rem;color:#334155;margin:6px 0">${window.esc(t.prompt)}</div>
-          <pre style="background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:13px;margin:0">${window.esc(c.answers[i] || "(no code)")}</pre>
+          ${t.type === "mcq" ? `<div style="font-size:.88rem">Your answer: <b>${c.answers[i] !== "" && c.answers[i] !== undefined && t.options ? "ABCD"[Number(c.answers[i])] + ". " + window.esc(t.options[Number(c.answers[i])] || "") : "not answered"}</b></div>`
+            : `<pre style="background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:13px;margin:0">${window.esc(c.answers[i] || "(no code)")}</pre>`}
           ${g && g.feedback ? `<div style="font-size:.86rem;color:#0f172a;margin-top:8px">💬 ${window.esc(g.feedback)}</div>` : ""}
         </div>`;
       }).join("")}
@@ -2775,7 +2797,7 @@
       try { await window.refreshCurrentPortfolio_(); } catch (e) {}
       projCheck = getProj();
     }
-    if (personaId !== "coding" && !checkStageHasDeliverables(projCheck, stgNum)) {
+    if (!checkStageHasDeliverables(projCheck, personaId === "coding" ? 3 : stgNum)) {
       if (window.toast) {
         window.toast("Stage " + stgNum + " deliverables not found. Assessment is locked until deliverables are submitted.", true);
       } else {

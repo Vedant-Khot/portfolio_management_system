@@ -17,13 +17,15 @@ function setup() {
   ctx.callGeminiParallel_ = (payloads) => {
     gas.calls.push(payloads.length);
     return payloads.map(() => gas.fail ? { ok: false, error: "503 overloaded" } : { ok: true, text: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
-      questions: [1, 2, 3, 4, 5, 6].map((n) => ({ question: "Q" + n + " about add()", file: "app.py", expectedAnswer: "returns a+b" })) }) }] } }] }) });
+      mcqs: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ question: "Q" + n + " about add()", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: 1 })),
+      codeTasks: [{ prompt: "hash", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "dijkstra", starterCode: "", modelAnswer: "m", rubric: ["r"] }],
+      sqlTask: { prompt: "count", starterCode: "", modelAnswer: "SELECT", rubric: ["r"] } }) }] } }] }) });
   };
   return gas;
 }
 const HOD = { role: "HOD" };
 
-test("HOD queues all teams; teams without a link are marked; one background run makes 5 questions per readable repo in one parallel call", () => {
+test("HOD queues all teams; teams without a link are marked; one background run makes each readable repo's 7 MCQ + 2 code + 1 SQL set in one parallel call", () => {
   const gas = setup(), { ctx } = gas;
   const q = ctx.queueRepoQuestions_(HOD, {});
   assert.equal(q.queued, 3);
@@ -35,7 +37,7 @@ test("HOD queues all teams; teams without a link are marked; one background run 
   assert.equal(r.remaining, 0);
   const byTeam = Object.fromEntries(ctx.getRepoQuestions_(HOD).teams.map((t) => [t.teamId, t]));
   assert.equal(byTeam["A-01"].status, "done");
-  assert.equal(byTeam["A-01"].questions.length, 5);
+  assert.deepEqual(Array.from(byTeam["A-01"].questions, (q) => q.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "sql"]);
   assert.equal(byTeam["A-01"].questions[0].file, "app.py");
   assert.equal(byTeam["B-10"].status, "error");
   assert.match(byTeam["B-10"].error, /private/);

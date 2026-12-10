@@ -1,11 +1,11 @@
 /**
- * Repo viva questions: the HOD queues teams; the background grader (runVivaGrader) reads RQ_BATCH_ repos per run,
- * asks Gemini for RQ_COUNT_ questions about each in one parallel call, and stores only the questions (one row per team).
+ * Stage 3 GitHub test sets (one per team): 7 MCQ + 2 algorithm code tasks + 1 SQL query, made from the team's repo.
+ * The HOD can queue teams (the background grader, runVivaGrader, makes RQ_BATCH_ per run in one parallel AI call);
+ * a student opening the test first makes it on the spot. Only the set is stored (one row per team).
  */
 var RQ_SHEET_ = "RepoQuestions";
 var RQ_COLUMNS_ = ["teamId", "repoUrl", "status", "questionsJson", "error", "attempts", "queuedAt", "updatedAt"];
 var RQ_BATCH_ = 5;
-var RQ_COUNT_ = 5;
 var RQ_MAX_ATTEMPTS_ = 3;
 
 function ensureRepoQuestionsTable_() {
@@ -48,26 +48,86 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
+var RQ_MCQ_ = 7, RQ_CODE_ = 2, RQ_CODE_MARKS_ = 4, RQ_SQL_MARKS_ = 5; // Stage 3 repo test: 7 + 4 + 4 + 5 = 20
+
 function rqPrompt_(teamId, repo) {
-  return "You are an examiner preparing a viva for a student project team (" + teamId + ").\n" +
-    "Below is their GitHub repository: the file list and the main files.\n\n" + repo.summary + "\n\n" +
-    "Write exactly " + RQ_COUNT_ + " viva questions that check whether the students understand THEIR OWN code and its logic:\n" +
-    "- each question is about a specific function, query, table or flow in the files above; name that file in 'file';\n" +
-    "- cover different parts: overall structure/flow, a key function's logic, the database tables and queries (if any), error handling or edge cases, and how a small change would be made;\n" +
-    "- answerable orally in 2-3 minutes, plain English, no multiple choice;\n" +
-    "- 'expectedAnswer' = the key points a correct answer must mention, based only on the code shown.";
+  return "You are setting the Stage 3 (Implementation) GitHub test for a 5th-semester B.E. CSE (AI) project team (" + teamId + ").\n" +
+    "Below is their repository: the file list and the main files.\n\n" + String(repo.summary || "").slice(0, 40000) + "\n\n" +
+    "Make exactly:\n" +
+    "1. " + RQ_MCQ_ + " MCQs about THEIR code: what a specific function does, how data flows between files, which table/model stores what, " +
+    "why a condition or step exists, what happens on bad input. 4 options each, one correct (correctIndex 0-3), plausible wrong options. Name the file.\n" +
+    "2. " + RQ_CODE_ + " code-snippet tasks: a classic algorithm applied to THEIR project's data, e.g. hashing (a hash map / hash function for their lookups), " +
+    "shortest path (Dijkstra/BFS over something in their domain), sorting/searching, a queue or tree. Different algorithms for the two. " +
+    "Written in the project's main language, solvable in about 10 minutes without running code. starterCode = a function signature with a short comment.\n" +
+    "3. 1 SQL query task on THEIR tables (from the schema/models; if they have no SQL, use tables matching their models): a join, filter, group by or count. " +
+    "starterCode = a comment listing the relevant tables and columns.\n" +
+    "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.";
 }
 
 function rqPayload_(teamId, repo) {
+  var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
+    starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } } },
+    required: ["prompt", "starterCode", "modelAnswer", "rubric"] };
   return {
     contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo) }] }],
     generationConfig: {
       responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties: { questions: { type: "ARRAY", items: { type: "OBJECT", properties: {
-        question: { type: "STRING" }, file: { type: "STRING" }, expectedAnswer: { type: "STRING" }
-      }, required: ["question", "expectedAnswer"] } } }, required: ["questions"] }
+      responseSchema: { type: "OBJECT", properties: {
+        mcqs: { type: "ARRAY", items: { type: "OBJECT", properties: { question: { type: "STRING" }, file: { type: "STRING" },
+          options: { type: "ARRAY", items: { type: "STRING" } }, correctIndex: { type: "INTEGER" }, explanation: { type: "STRING" } },
+          required: ["question", "options", "correctIndex"] } },
+        codeTasks: { type: "ARRAY", items: task },
+        sqlTask: task
+      }, required: ["mcqs", "codeTasks", "sqlTask"] }
     }
   };
+}
+
+/** AI reply -> the 10 test items (7 mcq, 2 code, 1 sql), or null when anything is missing. */
+function rqNormalize_(raw) {
+  raw = raw || {};
+  var mcqs = (raw.mcqs || []).filter(function (m) {
+    var ci = Number(m && m.correctIndex);
+    return m && m.question && Array.isArray(m.options) && m.options.length === 4 && ci >= 0 && ci <= 3 && Math.floor(ci) === ci;
+  }).slice(0, RQ_MCQ_).map(function (m, i) {
+    return { type: "mcq", title: "MCQ " + (i + 1), prompt: String(m.question), file: String(m.file || ""), options: m.options.map(String),
+      correctIndex: Number(m.correctIndex), explanation: String(m.explanation || ""), marks: 1 };
+  });
+  function task(t, type, title, marks) {
+    return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
+      starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks } : null;
+  }
+  var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
+  var sql = task(raw.sqlTask, "sql", "SQL query", RQ_SQL_MARKS_);
+  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || !sql) return null;
+  return mcqs.concat(codes, [sql]);
+}
+
+/** The team's Stage 3 test set: the saved one, or made now (a student opening the test before the HOD queued it). */
+function getTeamRepoTestSet_(teamId, optKey) {
+  ensureRepoQuestionsTable_();
+  var tid = resolveTeamId_(teamId);
+  var row = rqRow_(tid);
+  var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq") return saved;
+  var repo = readTeamRepo_(tid);
+  if (!repo.ok) {
+    throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +
+      "). Ask your team lead to save the GitHub link in the Stage 3 Repository field, then try again.");
+  }
+  var keys = geminiKeyCandidates_(optKey, tid, true), lastErr = "no Gemini API key available";
+  for (var k = 0; k < keys.length && k < 4; k++) {
+    try {
+      var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
+      var items = rqNormalize_(parseGeminiJson_(res.text));
+      if (items) {
+        rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
+        return items;
+      }
+      lastErr = "AI returned an incomplete set";
+    } catch (e) { lastErr = String(e.message || e); }
+  }
+  throw new Error("Your GitHub test could not be prepared right now (" + lastErr.slice(0, 120) + "). Please try again in a minute.");
 }
 
 /** Background: up to RQ_BATCH_ queued teams; repos read one by one (cached 6 h), Gemini calls sent together. */
@@ -87,16 +147,13 @@ function processRepoQuestionQueue_(deadline) {
     var results = key ? callGeminiParallel_(ready.map(function (x) { return rqPayload_(x.teamId, x.repo); }), key, { deadlineMs: 150000 }) :
       ready.map(function () { return { ok: false, error: "no Gemini API key available" }; });
     ready.forEach(function (x, i) {
-      var res = results[i], qs = [];
-      try { if (res.ok) qs = (parseGeminiJson_(res.text).questions || []).filter(function (q) { return q && q.question; }); } catch (e) {}
-      if (qs.length) {
-        rqSave_(x.teamId, { status: "done", error: "", attempts: x.attempts, repoUrl: x.repo.url,
-          questionsJson: JSON.stringify(qs.slice(0, RQ_COUNT_).map(function (q) {
-            return { question: String(q.question), file: String(q.file || ""), expectedAnswer: String(q.expectedAnswer || "") };
-          })) });
+      var res = results[i], items = null;
+      try { if (res.ok) items = rqNormalize_(parseGeminiJson_(res.text)); } catch (e) {}
+      if (items) {
+        rqSave_(x.teamId, { status: "done", error: "", attempts: x.attempts, repoUrl: x.repo.url, questionsJson: JSON.stringify(items) });
         done++;
       } else {
-        var why = res.ok ? "AI returned no questions" : String(res.error || "AI failed").slice(0, 300);
+        var why = res.ok ? "AI returned an incomplete set" : String(res.error || "AI failed").slice(0, 300);
         var giveUp = x.attempts >= RQ_MAX_ATTEMPTS_;
         rqSave_(x.teamId, { status: giveUp ? "error" : "queued", error: why, attempts: x.attempts });
         if (giveUp) done++;

@@ -240,7 +240,6 @@ var ACTION_POLICY_ = {
   "overrideFacultyDescriptiveScore": STAFF_ROLES_,
   "regradeDescriptiveAttempt": STAFF_ROLES_,
   "getCodingTestResults": STAFF_ROLES_,
-  "setCodingTestOpen": ["HOD"],
   "deleteCodingTest": ["HOD"],
   "queueRepoQuestions": ["HOD"],
   "getRepoQuestions": STAFF_ROLES_,
