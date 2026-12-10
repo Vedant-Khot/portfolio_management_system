@@ -1374,8 +1374,11 @@
     return role === "Student" || role === "Team Lead";
   }
 
+  // Proctoring (full screen, warnings, no copy/paste) is paused; set to false to turn it back on.
+  const PROCTORING_PAUSED = window.PG_PROCTORING_ON !== true;
+
   function proctored(screen) {
-    if (!isTestInProgress()) return screen();
+    if (PROCTORING_PAUSED || !isTestInProgress()) return screen();
     return proctorBanner() + (RAG_STATE.proctorAway ? proctorAwayScreen() : screen()) + (RAG_STATE.proctorRulesOpen ? proctorRulesPopup() : "");
   }
 
@@ -1435,7 +1438,7 @@
 
   let proctorReporting = false, proctorQueued = [];
   async function reportTabSwitch(reason) {
-    if (!isTestInProgress()) return;
+    if (PROCTORING_PAUSED || !isTestInProgress()) return;
     // A leave while the previous one is still being sent is queued, not dropped (quick Alt+Tabs were lost).
     if (proctorReporting) { proctorQueued.push(reason); return; }
     proctorReporting = true;
@@ -1478,14 +1481,14 @@
   if (!window.__pgProctorBound) {
     window.__pgProctorBound = true;
     const block = (e) => {
-      if (!isTestInProgress()) return;
+      if (PROCTORING_PAUSED || !isTestInProgress()) return;
       e.preventDefault();
       if (e.stopPropagation) e.stopPropagation();
       if (window.toast) window.toast("Copy and paste are disabled during the test.", true);
     };
     ["copy", "cut", "paste", "contextmenu", "drop", "dragstart"].forEach(ev => document.addEventListener(ev, block, true));
     document.addEventListener("keydown", (e) => {
-      if (!isTestInProgress()) return;
+      if (PROCTORING_PAUSED || !isTestInProgress()) return;
       const k = String(e.key || "").toLowerCase();
       if ((e.ctrlKey || e.metaKey) && (k === "c" || k === "v" || k === "x" || k === "insert")) block(e);
       if (e.shiftKey && k === "insert") block(e);
@@ -1493,7 +1496,7 @@
     document.addEventListener("visibilitychange", () => checkProctor());
     // Reloading or closing the page during a quiz also leaves it: noted on the device, counted when the quiz reopens.
     window.addEventListener("pagehide", () => {
-      if (!isTestInProgress()) return;
+      if (PROCTORING_PAUSED || !isTestInProgress()) return;
       try { localStorage.setItem(vivaStoreKey() + "_left", String(Date.now())); } catch (e) {}
     });
     document.addEventListener("fullscreenchange", () => checkProctor());
@@ -1586,6 +1589,7 @@
   // tick: the 1 s timer. A tab switch counts at once; anything else only if it is still true on 2 timer
   // checks in a row, so a redraw or a browser's momentary wrong reading (seen on Linux/Mac) is not a warning.
   function checkProctor(tick) {
+    if (PROCTORING_PAUSED) return;
     if (Date.now() < proctorHoldUntil) return; // the test is still opening
     if (RAG_STATE.proctorRulesOpen && isTestInProgress()) return; // not started yet: the start click enters full screen
     // Submitting is not leaving. The wait while descriptive answers are graded is still the test (the review
@@ -2893,8 +2897,8 @@
   window.startAssessmentQuiz = async function (personaId, mode) {
     leaveVivaTest();
     RAG_STATE.proctorAway = false;
-    RAG_STATE.proctorRulesOpen = isProctoredRole();
-    if (isProctoredRole()) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
+    RAG_STATE.proctorRulesOpen = !PROCTORING_PAUSED && isProctoredRole();
+    if (!PROCTORING_PAUSED && isProctoredRole()) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
     if (personaId !== "coding") personaId = "systems";
 
     let projCheck = getProj();

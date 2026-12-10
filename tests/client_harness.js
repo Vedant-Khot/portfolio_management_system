@@ -55,6 +55,7 @@ function loadClientApp(opts = {}) {
     querySelectorAll: () => [], addEventListener() {}, body: mk("body"), documentElement: mk("html"), head: mk("head"), title: ""
   };
   win.window = win;
+  win.PG_PROCTORING_ON = true; // proctoring is paused in the app; its tests still run it
   win.self = win;
   vm.createContext(win);
   vm.runInContext(code, win, { filename: "client_app.source.js" });

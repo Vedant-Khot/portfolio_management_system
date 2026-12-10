@@ -44,6 +44,7 @@ function loadClient(callServer, opts = {}) {
     callServer
   };
   win.window = win;
+  win.PG_PROCTORING_ON = true; // proctoring is paused in the app; its tests still run it
   vm.createContext(win);
   // Retry jitter is 0.75 + random * 0.5: random 0.5 keeps the delays exact (opts.random to change it).
   vm.runInContext("Math.random = () => " + (opts.random === undefined ? 0.5 : opts.random), win);

@@ -37,6 +37,7 @@ function loadMentor(callServer) {
     callServer
   };
   win.window = win;
+  win.PG_PROCTORING_ON = true; // proctoring is paused in the app; its tests still run it
   vm.createContext(win);
   vm.runInContext(code, win);
   const fire = (ev, extra) => {
@@ -150,7 +151,7 @@ test("the rules banner is shown on the MCQ, descriptive and review screens", () 
   assert.match(MENTOR_SRC, /proctored\(\(\) => renderSequentialDescriptiveScreen/);
   assert.match(MENTOR_SRC, /proctored\(\(\) => renderDescriptiveReviewScreen/);
   assert.match(MENTOR_SRC, /Warnings: \$\{n\} \/ \$\{limit\}/);
-  assert.match(MENTOR_SRC, /RAG_STATE\.proctorRulesOpen = isProctoredRole\(\);/, "the rules popup opens when a quiz starts");
+  assert.match(MENTOR_SRC, /RAG_STATE\.proctorRulesOpen = !PROCTORING_PAUSED && isProctoredRole\(\);/, "the rules popup opens when a quiz starts");
   assert.match(MENTOR_SRC, /RAG_STATE\.proctorRulesOpen \? proctorRulesPopup\(\)/);
   assert.doesNotMatch(MENTOR_SRC, /<b>🔒 Test rules:<\/b>/, "the long rules line is no longer in the header");
 });
