@@ -127,7 +127,7 @@ function saveCodingAnswers_(caller, payload) {
   var usn = String(caller.usn || "").trim().toUpperCase();
   return withLock_(function () {
     var row = findCodingTest_(usn);
-    if (!row) throw new Error("No Coding Test found. Please open it again.");
+    if (!row) throw new Error("Your GitHub test is no longer saved (it may have been deleted by the HOD). Go back and open the GitHub test again to start a new one.");
     if (row.status !== "in_progress") return { success: true, saved: false, status: row.status };
     if (Date.now() > codingDeadline_(row) + CT_GRACE_MS_) return { success: true, saved: false, status: row.status, timeOver: true };
     updateRow_(CT_SHEET_, "testId", row.testId, { answersJson: JSON.stringify(cleanCodingAnswers_(payload && payload.answers)) });
@@ -193,7 +193,7 @@ function runCodingCode_(caller, payload) {
 /** Student: final submit (then graded by the AI). */
 function submitCodingTest_(caller, payload) {
   var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase());
-  if (!row) throw new Error("No Coding Test found. Please open it again.");
+  if (!row) throw new Error("Your GitHub test is no longer saved (it may have been deleted by the HOD). Go back and open the GitHub test again to start a new one.");
   var late = Date.now() > codingDeadline_(row) + CT_GRACE_MS_;
   return codingView_(submitCodingRow_(row.testId, late ? null : payload && payload.answers, "", payload && payload.optKey));
 }
