@@ -1182,7 +1182,68 @@ function callGeminiParallel_(payloads, apiKey, opts) {
       m--; // same model again
     }
   }
+  // opts.noGroq: the caller will still try another Gemini key, so Groq waits for the last one.
+  if (pending.length && !opts.noGroq) groqFallback_(payloads, pending, results, tried);
   return results;
+}
+
+var GROQ_DEFAULT_MODEL_ = "llama-3.3-70b-versatile";
+
+/** Groq (OpenAI-style API), used only after every Gemini model failed. Key: Script Property GROQ_API_KEY. */
+function groqFallback_(payloads, idxs, results, tried) {
+  var props = PropertiesService.getScriptProperties();
+  var key = String(props.getProperty("GROQ_API_KEY") || "").trim();
+  if (!key) return;
+  var model = String(props.getProperty("GROQ_MODEL") || GROQ_DEFAULT_MODEL_).trim();
+  var todo = idxs.map(function (i) { return { i: i, body: geminiToGroqBody_(payloads[i], model) }; }).filter(function (x) { return x.body; });
+  if (!todo.length) return;
+  var responses;
+  try {
+    responses = UrlFetchApp.fetchAll(todo.map(function (x) {
+      return { url: "https://api.groq.com/openai/v1/chat/completions", method: "post", contentType: "application/json",
+        headers: { Authorization: "Bearer " + key }, payload: JSON.stringify(x.body), muteHttpExceptions: true };
+    }));
+  } catch (e) { Logger.log("Groq network error: " + e.message); return; }
+  responses.forEach(function (res, k) {
+    var i = todo[k].i, code = res.getResponseCode(), text = res.getContentText() || "";
+    if (code === 200) {
+      try {
+        var content = JSON.parse(text).choices[0].message.content;
+        // Gemini-shaped, so every caller's parseGeminiJson_ / text handling works unchanged
+        results[i] = { ok: true, model: "groq:" + model, text: JSON.stringify({ candidates: [{ content: { parts: [{ text: content }] } }] }) };
+        return;
+      } catch (pe) {}
+    }
+    if (tried && tried[i]) tried[i].push("groq " + code);
+    if (results[i]) results[i].tried = (tried && tried[i] || []).join(", ");
+    Logger.log("Groq returned HTTP " + code + ": " + text.slice(0, 150));
+  });
+}
+
+/** Gemini request -> Groq chat request; null when it has non-text parts (images, files). */
+function geminiToGroqBody_(p, model) {
+  function textOf(c) {
+    var parts = (c && c.parts) || [], out = [];
+    for (var j = 0; j < parts.length; j++) { if (typeof parts[j].text !== "string") return null; out.push(parts[j].text); }
+    return out.join("\n");
+  }
+  var messages = [];
+  if (p.systemInstruction) { var sys = textOf(p.systemInstruction); if (sys === null) return null; messages.push({ role: "system", content: sys }); }
+  var contents = p.contents || [];
+  for (var c = 0; c < contents.length; c++) {
+    var t = textOf(contents[c]);
+    if (t === null) return null;
+    messages.push({ role: contents[c].role === "model" ? "assistant" : "user", content: t });
+  }
+  var gc = p.generationConfig || {}, body = { model: model, messages: messages };
+  if (gc.temperature !== undefined) body.temperature = gc.temperature;
+  if (gc.maxOutputTokens) body.max_tokens = gc.maxOutputTokens;
+  if (gc.responseMimeType === "application/json") {
+    body.response_format = { type: "json_object" };
+    messages.push({ role: "system", content: "Reply with only one JSON object" +
+      (gc.responseSchema ? " matching this schema (Gemini schema format): " + JSON.stringify(gc.responseSchema) : "") + "." });
+  }
+  return body;
 }
 
 function parseGeminiJson_(text) {
@@ -2388,7 +2449,7 @@ function gradeDescBatch_(batch, teamId, batchNo, deadline, optKey) {
   var res = [];
   if (key && aiItems.length) {
     var payloads = aiItems.map(function (it) { return buildEvaluatePayload_(it.q, it.rubric, it.answer.trim()); });
-    res = callGeminiParallel_(payloads, key, { deadlineMs: 20000 });
+    res = callGeminiParallel_(payloads, key, { deadlineMs: 20000, noGroq: true }); // Groq only after the retry key
     // Answers the batch could not grade: once more together, with the next key and another first model,
     // instead of one by one (25 s each). Same prompt and scoring; only the request is repeated.
     var again = aiItems.map(function (it, k) { return k; }).filter(function (k) { return !(res[k] && res[k].ok); });

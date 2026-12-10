@@ -211,7 +211,7 @@ function gradeCodingRow_(testId, optKey) {
   } else {
     var keys = geminiKeyCandidates_(optKey, row.teamId, true);
     for (var k = 0; k < keys.length && k < 4 && !grades; k++) {
-      try { grades = callGeminiGradeCoding_(tasks, answers, keys[k]); } catch (e) { error = String(e.message || e).slice(0, 200); }
+      try { grades = callGeminiGradeCoding_(tasks, answers, keys[k], k < Math.min(keys.length, 4) - 1); } catch (e) { error = String(e.message || e).slice(0, 200); }
     }
     if (!keys.length) error = "no Gemini API key available";
   }
@@ -248,7 +248,7 @@ function roundHalf_(n) {
   return Math.round(Math.max(0, Math.min(CT_MARKS_PER_TASK_, Number(n) || 0)) * 2) / 2;
 }
 
-function callGeminiGradeCoding_(tasks, answers, apiKey) {
+function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
   var parts = tasks.map(function (t, i) {
     return "=== TASK " + (i + 1) + " (" + t.type + ", " + (t.language || "") + ", file " + (t.file || "-") + ") ===\n" +
       "Task given to the student:\n" + t.prompt + "\n" +
@@ -273,7 +273,7 @@ function callGeminiGradeCoding_(tasks, answers, apiKey) {
         properties: { score: { type: "NUMBER" }, feedback: { type: "STRING" } }, required: ["score", "feedback"] } } }, required: ["grades"] }
     }
   };
-  var res = callGeminiApiCascade_(payload, apiKey, { deadlineMs: 90000 });
+  var res = callGeminiApiCascade_(payload, apiKey, { deadlineMs: 90000, noGroq: noGroq });
   var out = (parseGeminiJson_(res.text) || {}).grades || [];
   if (out.length < tasks.length) throw new Error("AI returned " + out.length + " grades for " + tasks.length + " tasks");
   return tasks.map(function (t, i) {
@@ -314,7 +314,7 @@ function generateCodingTasks_(tid, usn, repo, givenToTeam, optKey) {
   var lastErr = "";
   for (var k = 0; k < keys.length && k < 4; k++) {
     try {
-      var res = callGeminiApiCascade_(payload, keys[k], { deadlineMs: 120000 });
+      var res = callGeminiApiCascade_(payload, keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
       var tasks = ((parseGeminiJson_(res.text) || {}).tasks || []);
       var byType = {};
       tasks.forEach(function (t) { var ty = String(t.type || "").trim(); if (!byType[ty] && t.prompt) byType[ty] = t; });
