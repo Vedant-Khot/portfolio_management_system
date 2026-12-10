@@ -45,3 +45,17 @@ test("requests with images are not sent to Groq", () => {
   assert.equal(gas.ctx.callGeminiParallel_([img], KEY, {})[0].ok, false);
   assert.equal(gas.sent.some((u) => /groq/.test(u)), false);
 });
+
+test("each student's Groq key: saved after Groq accepts it, used for that student's failed Gemini key", () => {
+  const gas = setup({ GROQ_API_KEY: "gsk_SERVERKEY000000000000000" });
+  const { ctx } = gas;
+  ctx.UrlFetchApp.fetch = () => ({ getResponseCode: () => 200, getContentText: () => "{}" });
+  const stu = { role: "Student", usn: "01FE24BCI028", teamId: "A-03", name: "Asha" };
+  assert.throws(() => ctx.saveGroqKey_(stu, { key: "AIzaSyNOTGROQ" }), /gsk_/);
+  ctx.saveGroqKey_(stu, { key: "gsk_STUDENTKEY0000000000000" });
+  assert.equal(ctx.studentGroqKey_("01fe24bci028"), "gsk_STUDENTKEY0000000000000");
+  ctx.saveTeamApiKey_("A-03", "AIzaSy" + "g".repeat(33), "Asha", "01FE24BCI028");
+  assert.equal(ctx.groqKeyFor_("AIzaSy" + "g".repeat(33)), "gsk_STUDENTKEY0000000000000");
+  ctx.UrlFetchApp.fetch = () => ({ getResponseCode: () => 401, getContentText: () => "{}" });
+  assert.throws(() => ctx.saveGroqKey_(stu, { key: "gsk_BADKEY00000000000000000" }), /rejected/);
+});

@@ -472,6 +472,11 @@ function apiDispatcher(request) {
 
       case "checkMyGeminiKey":
         data = checkStudentGeminiKey_(caller.usn || "");
+        data.hasGroqKey = Boolean(studentGroqKey_(caller.usn || ""));
+        break;
+
+      case "saveGroqKey":
+        data = saveGroqKey_(caller, payload);
         break;
 
       case "saveTeamApiKey":

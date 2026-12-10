@@ -1184,6 +1184,61 @@ function getTeamApiKeys_(teamId) {
   };
 }
 
+/**
+ * Groq keys (backup AI): GroqKeys tab, one row per key and student, like ApiKeys. Each student is asked for one
+ * before a test; the backup uses the Groq key of whoever owns the Gemini key that failed.
+ */
+var GROQ_KEYS_SHEET_ = "GroqKeys";
+var GROQ_KEY_COLUMNS_ = ["key", "teamId", "ownerId", "addedBy", "addedAt"];
+
+function isValidGroqKey_(k) { return /^gsk_[A-Za-z0-9]{20,}$/.test(String(k || "").trim()); }
+
+function groqKeyRows_() {
+  var ss = getMasterSpreadsheet_();
+  if (!ss.getSheetByName(GROQ_KEYS_SHEET_)) return [];
+  return (getSheetRows_(GROQ_KEYS_SHEET_) || []).map(function (r) {
+    return { key: String(r.key || "").trim(), teamId: String(r.teamId || "").trim().toUpperCase(), ownerId: String(r.ownerId || "").trim().toUpperCase() };
+  }).filter(function (r) { return isValidGroqKey_(r.key); }).reverse(); // newest first
+}
+
+function studentGroqKey_(usn) {
+  var id = String(usn || "").trim().toUpperCase();
+  var hit = id && groqKeyRows_().filter(function (r) { return r.ownerId === id; })[0];
+  return hit ? hit.key : "";
+}
+
+/** Groq key for a failed Gemini key: its owner's, else its team's, else any student's, else Script Property GROQ_API_KEY. */
+function groqKeyFor_(geminiKey) {
+  var rows = groqKeyRows_();
+  var g = String(geminiKey || "").trim();
+  var owner = g && apiKeyRows_().filter(function (r) { return r.key === g; })[0];
+  var pick = owner && (rows.filter(function (r) { return owner.ownerId && r.ownerId === owner.ownerId; })[0] ||
+    rows.filter(function (r) { return r.teamId === owner.teamId; })[0]);
+  pick = pick || rows[0];
+  return pick ? pick.key : String(PropertiesService.getScriptProperties().getProperty("GROQ_API_KEY") || "").trim();
+}
+
+/** Student: save their Groq key after Groq accepts it (list models: no usage quota). */
+function saveGroqKey_(caller, payload) {
+  var key = String((payload && payload.key) || "").trim();
+  if (!isValidGroqKey_(key)) throw new Error("That is not a Groq API key (it starts with gsk_).");
+  var code = 0;
+  try {
+    code = UrlFetchApp.fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: "Bearer " + key }, muteHttpExceptions: true }).getResponseCode();
+  } catch (e) {} // Groq unreachable: accept, as with a busy Gemini
+  if (code === 401 || code === 403) throw new Error("Groq rejected this key (HTTP " + code + "). Please check it and try again.");
+  var ss = getMasterSpreadsheet_();
+  var sheet = ss.getSheetByName(GROQ_KEYS_SHEET_) || ss.insertSheet(GROQ_KEYS_SHEET_);
+  if (sheet.getLastRow() === 0) { sheet.getRange(1, 1, 1, GROQ_KEY_COLUMNS_.length).setValues([GROQ_KEY_COLUMNS_]); sheet.setFrozenRows(1); invalidateTable_(GROQ_KEYS_SHEET_); }
+  var usn = String(caller.usn || "").trim().toUpperCase();
+  var team = caller.teamId ? String(resolveTeamId_(caller.teamId)).toUpperCase() : "";
+  withLock_(function () {
+    var exists = groqKeyRows_().some(function (r) { return r.key === key && r.ownerId === usn; });
+    if (!exists) appendRow_(GROQ_KEYS_SHEET_, { key: key, teamId: team, ownerId: usn, addedBy: String(caller.name || ""), addedAt: new Date().toISOString() });
+  });
+  return { success: true };
+}
+
 /** Script Properties that held keys before the ApiKeys tab: { name: [keys] } (unreadable JSON -> null). */
 function oldGeminiKeyProperties_() {
   var all = PropertiesService.getScriptProperties().getProperties(), out = {};

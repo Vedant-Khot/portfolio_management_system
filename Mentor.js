@@ -1183,16 +1183,16 @@ function callGeminiParallel_(payloads, apiKey, opts) {
     }
   }
   // opts.noGroq: the caller will still try another Gemini key, so Groq waits for the last one.
-  if (pending.length && !opts.noGroq) groqFallback_(payloads, pending, results, tried);
+  if (pending.length && !opts.noGroq) groqFallback_(payloads, pending, results, tried, apiKey);
   return results;
 }
 
 var GROQ_DEFAULT_MODEL_ = "llama-3.3-70b-versatile";
 
-/** Groq (OpenAI-style API), used only after every Gemini model failed. Key: Script Property GROQ_API_KEY. */
-function groqFallback_(payloads, idxs, results, tried) {
+/** Groq (OpenAI-style API), used only after every Gemini model failed. Key: see groqKeyFor_ (Database.js). */
+function groqFallback_(payloads, idxs, results, tried, geminiKey) {
   var props = PropertiesService.getScriptProperties();
-  var key = String(props.getProperty("GROQ_API_KEY") || "").trim();
+  var key = groqKeyFor_(geminiKey);
   if (!key) return;
   var model = String(props.getProperty("GROQ_MODEL") || GROQ_DEFAULT_MODEL_).trim();
   var todo = idxs.map(function (i) { return { i: i, body: geminiToGroqBody_(payloads[i], model) }; }).filter(function (x) { return x.body; });
