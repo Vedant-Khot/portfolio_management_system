@@ -1375,7 +1375,7 @@
   }
 
   // Proctoring (full screen, warnings, no copy/paste) is paused; set to false to turn it back on.
-  const PROCTORING_PAUSED = false; // true pauses it (no full screen, warnings or copy/paste block)
+  const PROCTORING_PAUSED = window.PG_PROCTORING_ON !== true; // paused; set to false to turn proctoring back on
 
   function proctored(screen) {
     if (PROCTORING_PAUSED || !isTestInProgress()) return screen();
