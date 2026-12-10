@@ -406,3 +406,13 @@ test("Stage Tracking: typing in search filters the loaded list without asking th
   assert.equal(loads(), before, "search does not reload");
   assert.match(a.html(), /id="stageTrackingSearchBox"/);
 });
+
+test("HOD dashboard: Stage tests buttons show each stage open or locked and call toggleStageLock", () => {
+  const a = app("HOD", HOD, "hod-dashboard");
+  a.win.APP.featureFlags.stageLocks = { 0: true, 1: true, 2: true, 3: false, 4: false };
+  a.win.renderApp();
+  const h = a.html();
+  for (const n of [0, 1, 2, 3, 4]) assert.match(h, new RegExp("toggleStageLock\\(" + n + "\\)"));
+  assert.match(h, /🔓 Stage 2/);
+  assert.match(h, /🔒 Stage 3/);
+});

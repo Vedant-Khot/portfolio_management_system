@@ -2678,6 +2678,25 @@ window.toggleTheme = function () {
   };
 
 
+  // HOD: open or lock one stage's AI Mentor tests (stage viva and, for Stage 3, the GitHub test).
+  window.toggleStageLock = async function (stageNum) {
+    if (!isHodRole_()) { toast("Only the HOD can lock or open stages.", true); return; }
+    const locks = APP.featureFlags.stageLocks || {};
+    const s = String(stageNum);
+    const open = locks[s] !== false;
+    setBusy(true, (open ? "Locking" : "Opening") + " Stage " + s + "…");
+    try {
+      const res = await callServer("updateDepartmentFeatureFlag", { feature: "stageLock_" + s, enabled: !open });
+      if (res && res.stageLocks) APP.featureFlags.stageLocks = res.stageLocks;
+      toast("Stage " + s + " tests are now " + (open ? "LOCKED." : "OPEN."));
+    } catch (err) {
+      toast("Could not change the Stage " + s + " lock: " + (err.message || err), true);
+    } finally {
+      setBusy(false);
+      renderApp();
+    }
+  };
+
   function updateSidebarUserProfile() {
     const profileAvatar = document.getElementById("sidebar-profile-avatar-el");
     const profileName = document.getElementById("sidebar-profile-name-el");
@@ -3235,6 +3254,16 @@ window.toggleTheme = function () {
             <h3 style="margin:0;font-size:16.5px;font-weight:800;color:#0b1f3a">Department controls</h3>
           </div>
           ${toggleRow("#eff6ff", "#2563eb", sparkleIcon, "AI Mentor (viva tests)", Boolean(flags.aiMentorEnabled), "Students can take AI viva tests.", "Students cannot take AI viva tests.", "aiMentor", false)}
+          <div style="padding:14px 0;border-bottom:1px solid #e2e8f0">
+            <div style="font-weight:800;font-size:14.5px;color:#0b1f3a">Stage tests</div>
+            <div style="font-size:12.5px;color:#64748b;margin:3px 0 10px">Click a stage to open or lock its AI Mentor tests (Stage 3 includes the GitHub test).</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${[0, 1, 2, 3, 4].map(n => {
+                const open = ((flags.stageLocks || {})[String(n)]) !== false && (flags.stageLocks ? true : n < 3);
+                return `<button type="button" onclick="window.toggleStageLock(${n})" aria-pressed="${open}" title="${open ? "Open: click to lock" : "Locked: click to open"}" style="border-radius:999px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;border:1.5px solid ${open ? "#16a34a" : "#dc2626"};background:${open ? "#dcfce7" : "#fee2e2"};color:${open ? "#15803d" : "#b91c1c"}">${open ? "🔓" : "🔒"} Stage ${n}</button>`;
+              }).join("")}
+            </div>
+          </div>
           ${toggleRow("#fff1e6", "#f97316", editDocIcon, "Project registration", Boolean(flags.registerProjectEnabled), "Students can register new projects.", "New project registration is closed.", "registerProject", true)}
           ${sum && sum.flagged ? `<p style="margin:10px 0 0;font-size:12.5px;color:#92400e">⚠️ ${sum.flagged} descriptive answer(s) are flagged for checking (reused answer or marked without AI).</p>` : ""}
         </div>

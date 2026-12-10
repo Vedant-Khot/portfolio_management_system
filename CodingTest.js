@@ -83,7 +83,9 @@ function getCodingTest_(caller, payload) {
   if (!usn) throw new Error("Only students take the Stage 3 GitHub test.");
   var tid = resolveTeamId_(caller.teamId || "");
   var row = findCodingTest_(usn);
-  if (!row) {
+  if (!row) { // starting: same gates as the stage viva (a test already running can still be finished)
+    if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
+    if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
     var tasks = getTeamRepoTestSet_(tid, payload && payload.optKey);
     row = withLock_(function () {
       var raced = findCodingTest_(usn);

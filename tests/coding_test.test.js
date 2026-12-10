@@ -15,7 +15,9 @@ const SET = {
 };
 
 function setup(opts) {
-  const gas = createGas(opts || {});
+  opts = opts || {};
+  const props = Object.assign({ FEATURE_AI_MENTOR_ENABLED: "true", FEATURE_AI_MENTOR_STAGE_LOCKS: JSON.stringify({ 3: true }) }, opts.scriptProperties || {});
+  const gas = createGas(Object.assign({}, opts, { scriptProperties: props }));
   const { ctx } = gas;
   gas.made = 0;
   gas.graded = 0;
@@ -134,4 +136,10 @@ test("Stage 3 GitHub test results: HOD sees correct options and model answers; s
   assert.equal(res.tests[0].maxScore, 20);
   assert.equal(res.tests[0].tasks[1].correctIndex, 1);
   assert.match(res.tests[0].tasks[9].modelAnswer, /SECRET_sql/);
+});
+
+test("Stage 3 GitHub test: a new test cannot start while the HOD has Stage 3 locked", () => {
+  const gas = setup({ scriptProperties: { FEATURE_AI_MENTOR_ENABLED: "true", FEATURE_AI_MENTOR_STAGE_LOCKS: JSON.stringify({ 3: false }) } });
+  assert.match(call(gas.ctx, "getCodingTest", {}, login(gas.ctx, LEAD_A03)).error, /Stage 3 AI Mentor is currently locked/);
+  assert.equal(gas.made, 0);
 });
