@@ -2722,13 +2722,80 @@
   };
   window.refreshCodingResult = () => loadCodingTest(false);
 
+  // Problem statement extras, like LeetCode: examples and constraints.
+  function renderProblemDetails(t) {
+    const ex = (t.examples || []).filter(e => e && (e.input || e.output));
+    const cons = t.constraints || [];
+    if (!ex.length && !cons.length) return "";
+    return `<div style="border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 16px;margin-bottom:10px;background:#fff;font-size:.9rem">
+      ${ex.map((e, k) => `<div style="margin-bottom:8px"><b>Example ${k + 1}:</b>
+        <pre style="background:#f8fafc;border-left:3px solid #cbd5e1;padding:8px 10px;margin:4px 0;white-space:pre-wrap;font-size:13px">${e.input ? "<b>Input:</b> " + window.esc(e.input) + "\n" : ""}<b>Output:</b> ${window.esc(e.output)}${e.explanation ? "\n<b>Explanation:</b> " + window.esc(e.explanation) : ""}</pre></div>`).join("")}
+      ${cons.length ? `<b>Constraints:</b><ul style="margin:4px 0 0;padding-left:20px">${cons.map(x => `<li><code>${window.esc(x)}</code></li>`).join("")}</ul>` : ""}
+    </div>`;
+  }
+
+  // Code editor (CodeMirror 5 from cdnjs): colours, line numbers, auto-indent, brackets. Attached after every
+  // redraw; if it cannot load, the plain box underneath still works.
+  const CM_BASE = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/";
+  let cmLoading = null;
+  function loadCodeMirror() {
+    if (window.CodeMirror) return Promise.resolve();
+    if (cmLoading) return cmLoading;
+    const css = document.createElement("link");
+    css.rel = "stylesheet"; css.href = CM_BASE + "codemirror.min.css";
+    document.head.appendChild(css);
+    const js = src => new Promise((ok, bad) => { const s = document.createElement("script"); s.src = CM_BASE + src; s.onload = ok; s.onerror = bad; document.head.appendChild(s); });
+    cmLoading = js("codemirror.min.js")
+      .then(() => Promise.all(["mode/python/python.min.js", "mode/clike/clike.min.js", "mode/javascript/javascript.min.js", "mode/sql/sql.min.js",
+        "addon/edit/matchbrackets.min.js", "addon/edit/closebrackets.min.js"].map(js)))
+      .catch(() => { cmLoading = null; });
+    return cmLoading;
+  }
+  function cmMode(lang) {
+    const l = String(lang || "").toLowerCase();
+    if (/sql/.test(l)) return "text/x-sql";
+    if (/python|py\b/.test(l)) return "python";
+    if (/java(?!script)/.test(l)) return "text/x-java";
+    if (/c\+\+|cpp/.test(l)) return "text/x-c++src";
+    if (/c#|csharp/.test(l)) return "text/x-csharp";
+    if (/^c$|\bc\b/.test(l)) return "text/x-csrc";
+    if (/kotlin/.test(l)) return "text/x-kotlin";
+    return "javascript";
+  }
+  function mountCodingEditor() {
+    const ta = document.getElementById("coding-editor");
+    if (!ta || ta.dataset.cm) return;
+    loadCodeMirror().then(() => {
+      if (!window.CodeMirror || !document.body.contains(ta) || ta.dataset.cm) return;
+      ta.dataset.cm = "1";
+      const cm = window.CodeMirror.fromTextArea(ta, { mode: cmMode(ta.dataset.lang), lineNumbers: true, indentUnit: 4, tabSize: 4,
+        matchBrackets: true, autoCloseBrackets: true, theme: "default",
+        extraKeys: { Tab: e => e.replaceSelection("    ") } });
+      cm.setSize("100%", 380);
+      cm.getWrapperElement().style.cssText += ";border:1.5px solid #94a3b8;border-radius:10px;font-size:14px";
+      cm.on("change", () => { ta.value = cm.getValue(); window.codingInput(ta); });
+      RAG_STATE.codingCm = cm;
+    });
+  }
+  window.codingResetTemplate = async function () {
+    const c = RAG_STATE.coding;
+    if (!c || c.status !== "in_progress") return;
+    const t = c.tasks[RAG_STATE.codingIndex || 0];
+    if (!(await pgConfirm("Replace your code with the starting template?", "Reset", "Cancel"))) return;
+    c.answers[RAG_STATE.codingIndex || 0] = t.starterCode || "";
+    codingDirty = true;
+    refreshMentorView();
+  };
+
   function renderCodingScreen() {
     const c = RAG_STATE.coding;
     if (!c) return "";
+    setTimeout(mountCodingEditor, 0);
     const i = RAG_STATE.codingIndex || 0, t = c.tasks[i];
     const touched = k => String(c.answers[k] || "").trim() && (c.tasks[k].type === "mcq" || c.answers[k] !== (c.tasks[k].starterCode || ""));
     const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
-    return `<div style="max-width:1000px;margin:12px auto;padding:0 16px">
+    const isCode = t.type !== "mcq";
+    return `<div style="max-width:${isCode ? 1280 : 1000}px;margin:12px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 GitHub Test · Question ${i + 1} of ${c.tasks.length}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
@@ -2736,16 +2803,27 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
         ${c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
       </div>
+      <div style="${isCode ? "display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px;align-items:start" : ""}">
+      <div style="${isCode ? "max-height:72vh;overflow:auto" : ""}">
       <div style="border:1.5px solid #ddd6fe;background:#faf5ff;border-radius:12px;padding:14px 16px;margin-bottom:10px">
         <div style="font-size:.78rem;font-weight:700;color:#6d28d9;margin-bottom:6px">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
         <div style="white-space:pre-wrap;font-size:.95rem;color:#0f172a;line-height:1.5">${window.esc(t.prompt)}</div>
       </div>
+      ${t.type === "mcq" ? "" : renderProblemDetails(t)}
+      </div>
+      <div>
       ${t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
         ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:10px 14px;border-radius:10px;cursor:pointer;font-size:.92rem;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
-      </div>` : `<textarea id="coding-editor" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
+      </div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <span style="font-size:.8rem;font-weight:800;color:#334155">&lt;/&gt; Code · ${window.esc(t.language || "")}</span>
+        <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="codingResetTemplate()">↺ Reset to template</button>
+      </div>
+      <textarea id="coding-editor" data-lang="${window.esc(t.language || "")}" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
         style="width:100%;box-sizing:border-box;min-height:340px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:1.5;padding:12px;border-radius:10px;border:1.5px solid #94a3b8;background:#0f172a;color:#e2e8f0;tab-size:4"
         aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
       <div style="font-size:.78rem;color:#64748b;margin:6px 0 12px">Your code is saved automatically. It is not run: the AI reads it, and any correct approach gets full marks.</div>`}
+      </div>
+      </div>
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn secondary" ${i === 0 ? "disabled" : ""} onclick="codingGoTo(${i - 1})">← Previous</button>
         <div style="display:flex;gap:10px">

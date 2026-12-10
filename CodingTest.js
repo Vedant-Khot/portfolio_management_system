@@ -56,7 +56,7 @@ function codingView_(row) {
     secondsLeft: done ? 0 : Math.max(0, Math.round((codingDeadline_(row) - Date.now()) / 1000)),
     tasks: tasks.map(function (t) {
       return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
-        options: t.options, marks: taskMarks_(t) };
+        options: t.options, marks: taskMarks_(t), examples: t.examples || [], constraints: t.constraints || [] };
     }),
     answers: parseJsonOr_(row.answersJson, []),
     grades: row.status === "graded" ? grades : [],

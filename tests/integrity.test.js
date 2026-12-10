@@ -752,3 +752,25 @@ test("leaves while a warning is still being sent are queued, not lost; the count
   release(); await flush(); await flush();
   assert.equal(m.state.tabSwitches, 2);
 });
+
+test("Stage 3 GitHub test: code questions get a LeetCode-style screen (examples, constraints, editor, reset); MCQs get options", () => {
+  const m = loadMentor(() => Promise.resolve({}));
+  const tasks = [
+    { type: "mcq", title: "MCQ 1", prompt: "What does save() do?", options: ["a", "b", "c", "d"], marks: 1 },
+    { type: "code", title: "Code 1: Shortest path", prompt: "Find the cheapest route", language: "Python", starterCode: "class Solution:\n    def route(self, g):\n        pass", marks: 4,
+      examples: [{ input: "g = [[0,1,4]]", output: "4", explanation: "one edge" }], constraints: ["1 <= n <= 1000"] }
+  ];
+  Object.assign(m.state, { sessionActive: true, activePersona: "coding", currentStep: "coding", codingIndex: 1,
+    coding: { status: "in_progress", secondsLeft: 2700, tasks, answers: ["", tasks[1].starterCode] } });
+  let html = m.win.renderMentorStudioPage();
+  assert.match(html, /Example 1:/);
+  assert.match(html, /Input:<\/b> g = \[\[0,1,4\]\]/);
+  assert.match(html, /Constraints:/);
+  assert.match(html, /id="coding-editor" data-lang="Python"/);
+  assert.match(html, /Reset to template/);
+  assert.match(html, /grid-template-columns:minmax\(0,5fr\) minmax\(0,7fr\)/, "problem left, editor right");
+  m.state.codingIndex = 0;
+  html = m.win.renderMentorStudioPage();
+  assert.match(html, /role="radio"/);
+  assert.doesNotMatch(html, /coding-editor/);
+});

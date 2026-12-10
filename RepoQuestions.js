@@ -58,15 +58,19 @@ function rqPrompt_(teamId, repo) {
     "why a condition or step exists, what happens on bad input. 4 options each, one correct (correctIndex 0-3), plausible wrong options. Name the file.\n" +
     "2. " + RQ_CODE_ + " code-snippet tasks: a classic algorithm applied to THEIR project's data, e.g. hashing (a hash map / hash function for their lookups), " +
     "shortest path (Dijkstra/BFS over something in their domain), sorting/searching, a queue or tree. Different algorithms for the two. " +
-    "Written in the project's main language, solvable in about 10 minutes without running code. starterCode = a function signature with a short comment.\n" +
+    "Written in the project's main language, solvable in about 10 minutes without running code. Write each like a LeetCode problem: " +
+    "'prompt' = the problem statement (what the function gets and must return, in their project's terms); 'examples' = 2 examples with input, output and a short explanation; " +
+    "'constraints' = 2-4 limits (sizes, value ranges, edge cases); 'starterCode' = a LeetCode-style template: the function (or class Solution method) signature with typed parameters, a docstring/comment, and an empty body.\n" +
     "3. 1 SQL query task on THEIR tables (from the schema/models; if they have no SQL, use tables matching their models): a join, filter, group by or count. " +
-    "starterCode = a comment listing the relevant tables and columns.\n" +
+    "'prompt' states the question; 'examples' = 1 example of the expected result rows; starterCode = a comment listing the relevant tables and columns.\n" +
     "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.";
 }
 
 function rqPayload_(teamId, repo) {
   var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
-    starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } } },
+    starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
+    examples: { type: "ARRAY", items: { type: "OBJECT", properties: { input: { type: "STRING" }, output: { type: "STRING" }, explanation: { type: "STRING" } } } },
+    constraints: { type: "ARRAY", items: { type: "STRING" } } },
     required: ["prompt", "starterCode", "modelAnswer", "rubric"] };
   return {
     contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo) }] }],
@@ -95,7 +99,9 @@ function rqNormalize_(raw) {
   });
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
-      starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks } : null;
+      starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
+      examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
+      constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
   var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
   var sql = task(raw.sqlTask, "sql", "SQL query", RQ_SQL_MARKS_);
