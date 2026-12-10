@@ -2629,7 +2629,8 @@
     _startMentorLoaderProgress();
     refreshMentorView();
     try {
-      const t = await callServer("getCodingTest", { optKey: RAG_STATE.geminiKey || "" });
+      const again = RAG_STATE.codingReattempt; RAG_STATE.codingReattempt = false;
+      const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { optKey: RAG_STATE.geminiKey || "" });
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
       RAG_STATE.tabSwitches = Number(t.tabSwitches || 0);
@@ -2729,6 +2730,11 @@
     refreshMentorView();
   };
   window.refreshCodingResult = () => loadCodingTest(false);
+  window.reattemptCodingTest = async function () {
+    if (!(await pgConfirm("Start your one reattempt of the GitHub test?\n\nYou get a new 45-minute test with the questions in a new order. The reattempt's score replaces this one.", "Start reattempt", "Cancel"))) return;
+    RAG_STATE.codingReattempt = true;
+    window.startAssessmentQuiz("coding");
+  };
 
   // Problem statement extras, like LeetCode: examples and constraints.
   function renderProblemDetails(t) {
@@ -2941,7 +2947,10 @@
     return `<div style="max-width:1000px;margin:16px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
         <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 GitHub Test result</h2>
-        <button type="button" class="btn secondary" onclick="closeCodingTest()">Back to AI Mentor</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${graded && c.reattemptsLeft > 0 ? `<button type="button" class="btn primary" style="background:#7c3aed;border-color:#7c3aed" onclick="reattemptCodingTest()">↻ Reattempt (${c.reattemptsLeft} left)</button>` : ""}
+          <button type="button" class="btn secondary" onclick="closeCodingTest()">Back to AI Mentor</button>
+        </div>
       </div>
       ${graded ? `<div style="${card};padding:18px 20px;margin-bottom:18px">
         <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">

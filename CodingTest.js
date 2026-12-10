@@ -12,6 +12,23 @@ var CT_MINUTES_ = 45;
 var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow network)
 var CT_MARKS_PER_TASK_ = 2.5;          // old 4-task tests only (no "marks" on their tasks)
 var CT_MAX_CODE_CHARS_ = 8000;
+var CT_MAX_ATTEMPTS_ = 2;                  // first attempt + 1 reattempt; the latest attempt's score counts
+
+function codingAttempts_(usn) {
+  return (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn; }).length;
+}
+
+/** Student: after a graded test, start once more (the old test stays for staff as "replaced"). */
+function reattemptCodingTest_(caller, payload) {
+  var usn = String(caller.usn || "").trim().toUpperCase();
+  withLock_(function () {
+    var row = findCodingTest_(usn);
+    if (!row || row.status !== "graded") throw new Error("You can reattempt only after your test is graded.");
+    if (codingAttempts_(usn) >= CT_MAX_ATTEMPTS_) throw new Error("You have already used your reattempt.");
+    updateRow_(CT_SHEET_, "testId", row.testId, { status: "replaced" });
+  });
+  return getCodingTest_(caller, payload);
+}
 
 function ensureCodingTestTable_() {
   var ss = getMasterSpreadsheet_();
@@ -33,7 +50,7 @@ function maxCodingScore_(tasks) {
 function findCodingTest_(usn) {
   var rows = getSheetRows_(CT_SHEET_) || [];
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].studentUsn || "").trim().toUpperCase() === usn) return rows[i];
+    if (String(rows[i].studentUsn || "").trim().toUpperCase() === usn && rows[i].status !== "replaced") return rows[i];
   }
   return null;
 }
@@ -68,7 +85,8 @@ function codingView_(row) {
     maxScore: maxCodingScore_(tasks),
     tabSwitches: Number(row.tabSwitches || 0),
     tabSwitchLimit: MT_TAB_SWITCH_LIMIT_,
-    proctorRemarks: String(row.proctorRemarks || "")
+    proctorRemarks: String(row.proctorRemarks || ""),
+    reattemptsLeft: row.status === "graded" ? Math.max(0, CT_MAX_ATTEMPTS_ - codingAttempts_(String(row.studentUsn || "").trim().toUpperCase())) : 0
   };
 }
 
@@ -378,7 +396,7 @@ function getCodingTestResults_(caller) {
       var tasks = parseJsonOr_(r.tasksJson, []), answers = parseJsonOr_(r.answersJson, []), grades = parseJsonOr_(r.gradesJson, []);
       return {
         testId: r.testId, teamId: r.teamId, studentUsn: r.studentUsn, studentName: r.studentName || lookupStudentNameByUsn_(r.studentUsn),
-        maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" ? Number(r.score || 0) : null,
+        maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" || r.status === "replaced" ? Number(r.score || 0) : null,
         tabSwitches: Number(r.tabSwitches || 0), proctorRemarks: String(r.proctorRemarks || ""), gradeError: String(r.gradeError || ""),
         tasks: tasks.map(function (t, i) {
           return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,

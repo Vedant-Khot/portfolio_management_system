@@ -203,3 +203,22 @@ test("each student's copy: MCQs and their A-D options shuffled, answer key follo
   }
   assert.equal(tasks[0].options[2], "right0", "the team set is not changed");
 });
+
+test("one reattempt after grading: the old test is kept as replaced, the new one counts, no third try", () => {
+  const { ctx } = setup();
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", {}, token));
+  assert.match(call(ctx, "reattemptCodingTest", {}, token).error, /only after your test is graded/);
+  const first = ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["print(1)", "", ""]) }, token));
+  assert.equal(first.status, "graded");
+  assert.equal(first.reattemptsLeft, 1);
+  const again = ok(call(ctx, "reattemptCodingTest", {}, token));
+  assert.equal(again.status, "in_progress");
+  assert.notEqual(again.testId, first.testId);
+  const second = ok(call(ctx, "submitCodingTest", { answers: [] }, token));
+  assert.equal(second.reattemptsLeft, 0);
+  assert.equal(ok(call(ctx, "getCodingTest", {}, token)).testId, again.testId, "the reattempt is the student's test now");
+  assert.match(call(ctx, "reattemptCodingTest", {}, token).error, /already used your reattempt/);
+  const hod = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
+  assert.deepEqual(Array.from(hod.tests, (t) => t.status).sort(), ["graded", "replaced"]);
+});
