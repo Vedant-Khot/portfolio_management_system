@@ -1,5 +1,6 @@
 /**
- * Stage 3 GitHub test sets (one per team): 7 MCQ + 2 algorithm code tasks + 1 SQL query, made from the team's repo.
+ * Stage 3 GitHub test sets (one per team): 7 MCQ + 2 code tasks + 1 SQL query, made from the team's repo and checked
+ * against their own Stage 1 requirements and Stage 2 design (which requirement is in which file; does the code match the design).
  * The HOD can queue teams (the background grader, runVivaGrader, makes RQ_BATCH_ per run in one parallel AI call);
  * a student opening the test first makes it on the spot. Only the set is stored (one row per team).
  */
@@ -50,13 +51,29 @@ function queueRepoQuestions_(caller, payload) {
 
 var RQ_MCQ_ = 7, RQ_CODE_ = 2, RQ_CODE_MARKS_ = 4, RQ_SQL_MARKS_ = 5; // Stage 3 repo test: 7 + 4 + 4 + 5 = 20
 
+function rqStageDoc_(teamId, stage) {
+  try { return String((getStageSpecificPortfolioPayload_(teamId, stage) || {}).text || "").slice(0, 6000); } catch (e) { return ""; }
+}
+
 function rqPrompt_(teamId, repo) {
+  var req = rqStageDoc_(teamId, 1), design = rqStageDoc_(teamId, 2);
   return "You are setting the Stage 3 (Implementation) GitHub test for a 5th-semester B.E. CSE (AI) project team (" + teamId + ").\n" +
-    "Below is their repository: the file list and the main files.\n\n" + String(repo.summary || "").slice(0, 40000) + "\n\n" +
+    "The test checks whether their CODE matches what THEY WROTE: which requirement is implemented in which file, and whether the architecture/design matches the code.\n\n" +
+    "THEIR STAGE 1 REQUIREMENTS:\n" + (req || "(not written)") + "\n\n" +
+    "THEIR STAGE 2 DESIGN / ARCHITECTURE:\n" + (design || "(not written)") + "\n\n" +
+    "THEIR REPOSITORY (file list and main files):\n" + String(repo.summary || "").slice(0, 40000) + "\n\n" +
     "Make exactly:\n" +
-    "1. " + RQ_MCQ_ + " MCQs about THEIR code: what a specific function does, how data flows between files, which table/model stores what, " +
-    "why a condition or step exists, what happens on bad input. 4 options each, one correct (correctIndex 0-3), plausible wrong options. Name the file.\n" +
-    "2. " + RQ_CODE_ + " code-snippet tasks about the LOGIC THEY WROTE THEMSELVES: pick two of their own functions in the files above whose logic is their own " +
+    "1. " + RQ_MCQ_ + " MCQs, in this order, each with 'area' set to the name given:\n" +
+    "   1) area 'Structure vs design': 'Your design has <module/layer>. Which folder/file implements it?'\n" +
+    "   2) area 'Key file': 'Which requirement does <file> implement?' (options = their requirements)\n" +
+    "   3) area 'Requirement to code': 'Requirement <FR: ...> is implemented in which file/function?'\n" +
+    "   4) area 'Feature flow': 'When a user <does a feature from their requirements>, which page -> route -> function -> table chain runs?'\n" +
+    "   5) area 'Key function': 'Which function <does a task named in a requirement>?' (all 4 options are real function names from the repo)\n" +
+    "   6) area 'Data vs design': 'Your design's <entity> is stored in which table/model?' (no database: 'where does the project save <data>?')\n" +
+    "   7) area 'Design match': 'Which part of your Stage 2 design is NOT (or only partly) in the code?'; if everything is there, 'Which file matches design component <X>?'\n" +
+    "   Use only names that really appear in the repo or their documents. 4 options, one clearly correct (correctIndex 0-3). Simple English, nothing about libraries. " +
+    "If their documents are not written, ask the same kinds of questions about the code alone.\n" +
+    "2. " + RQ_CODE_ + " code-snippet tasks about the LOGIC THEY WROTE THEMSELVES for one of their requirements (say which requirement): pick two of their own functions in the files above whose logic is their own " +
     "(their conditions, loops, filtering, counting, searching, sorting, validation or data handling) and ask them to write that logic again as a small function, " +
     "e.g. 'write the function that finds free slots for a room', 'write the check that rejects a duplicate booking'. Keep it EASY (LeetCode-easy, 8-15 lines). " +
     "NEVER ask for code that a library or API does for them (e.g. generating a fingerprint/hash/token, encryption, parsing JSON, calling a model, UI or framework setup), " +
@@ -80,7 +97,7 @@ function rqPayload_(teamId, repo) {
     generationConfig: {
       responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: {
-        mcqs: { type: "ARRAY", items: { type: "OBJECT", properties: { question: { type: "STRING" }, file: { type: "STRING" },
+        mcqs: { type: "ARRAY", items: { type: "OBJECT", properties: { area: { type: "STRING" }, question: { type: "STRING" }, file: { type: "STRING" },
           options: { type: "ARRAY", items: { type: "STRING" } }, correctIndex: { type: "INTEGER" }, explanation: { type: "STRING" } },
           required: ["question", "options", "correctIndex"] } },
         codeTasks: { type: "ARRAY", items: task },
@@ -97,13 +114,13 @@ function rqNormalize_(raw) {
     var ci = Number(m && m.correctIndex);
     return m && m.question && Array.isArray(m.options) && m.options.length === 4 && ci >= 0 && ci <= 3 && Math.floor(ci) === ci;
   }).slice(0, RQ_MCQ_).map(function (m, i) {
-    return { type: "mcq", title: "MCQ " + (i + 1), prompt: String(m.question), file: String(m.file || ""), options: m.options.map(String),
+    return { type: "mcq", title: "MCQ " + (i + 1) + (m.area ? " · " + String(m.area) : ""), area: String(m.area || ""), prompt: String(m.question), file: String(m.file || ""), options: m.options.map(String),
       correctIndex: Number(m.correctIndex), explanation: String(m.explanation || ""), marks: 1 };
   });
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
-      rules: 2, // code tasks on their own logic; sets without it are rebuilt
+      rules: 3, // 3 = checked against their requirements/design; older sets are rebuilt
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: String(e.output || ""), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
@@ -119,7 +136,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 2) return saved;
+  if (saved.length === RQ_MCQ_ + RQ_CODE_ + 1 && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 3) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +

@@ -87,3 +87,23 @@ test("code tasks ask for the team's own logic, never library work; older sets ar
   ctx.getTeamRepoTestSet_("A-01");
   assert.equal(made, 1, "new set reused");
 });
+
+test("questions check the code against the team's own requirements and design; rules-2 sets are rebuilt", () => {
+  const gas = setup(), { ctx } = gas;
+  ctx.getStageSpecificPortfolioPayload_ = (t, s) => ({ text: s === 1 ? "FR-01 book a room" : "Layers: API, DB" });
+  const p = ctx.rqPrompt_("A-01", { summary: "x" });
+  assert.match(p, /FR-01 book a room/);
+  assert.match(p, /Layers: API, DB/);
+  assert.match(p, /Requirement <FR: \.\.\.> is implemented in which file/);
+  assert.match(p, /NOT \(or only partly\) in the code/);
+  ctx.ensureRepoQuestionsTable_();
+  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(7)].map(() => ({ type: "mcq" })).concat([{ type: "code", rules: 2 }, { type: "code" }, { type: "sql" }])) });
+  let made = 0;
+  ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({
+    mcqs: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ area: "Key file", question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
+    codeTasks: [{ prompt: "c1", modelAnswer: "m", rubric: ["r"], starterCode: "" }, { prompt: "c2", modelAnswer: "m", rubric: ["r"], starterCode: "" }],
+    sqlTask: { prompt: "s", modelAnswer: "S", rubric: ["r"], starterCode: "" } }) }; };
+  const set = ctx.getTeamRepoTestSet_("A-01");
+  assert.equal(made, 1);
+  assert.equal(set[0].title, "MCQ 1 · Key file");
+});
