@@ -341,6 +341,7 @@ function apiDispatcher(request) {
         if (!isAiMentorStageAllowed_(caller, targetStage)) {
           throw new Error("Stage " + targetStage + " AI Mentor is currently locked by the Head of Department.");
         }
+        if (Number(targetStage) === 3 && String(caller.role) !== "HOD") throw new Error("Stage 3 has no Stage Viva. Take the GitHub Repo Test instead.");
         scopeStudentPayload_(caller, payload);
         data = getStudentPersonaAssessment_(caller, payload);
         break;

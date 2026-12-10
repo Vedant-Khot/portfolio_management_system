@@ -658,7 +658,7 @@
 
         <!-- Stage test card -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:20px;${!hasData ? 'opacity:0.75' : ''}">
-          ${MENTOR_PERSONAS.map(p => {
+          ${(stageNum === 3 ? [] : MENTOR_PERSONAS).map(p => { // Stage 3 has only the GitHub test
             const mcqDone = hasData && isQuizCompleted(stageNum, p.id, "mcq");
             const descDone = hasData && isQuizCompleted(stageNum, p.id, "descriptive");
             const mcqBg = mcqDone ? "#16a34a" : "#ffffff";

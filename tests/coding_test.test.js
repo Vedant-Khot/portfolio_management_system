@@ -143,3 +143,8 @@ test("Stage 3 GitHub test: a new test cannot start while the HOD has Stage 3 loc
   assert.match(call(gas.ctx, "getCodingTest", {}, login(gas.ctx, LEAD_A03)).error, /Stage 3 AI Mentor is currently locked/);
   assert.equal(gas.made, 0);
 });
+
+test("Stage 3 has no Stage Viva: the server refuses it", () => {
+  const gas = setup();
+  assert.match(call(gas.ctx, "getStudentPersonaAssessment", { stage: 3, persona: "systems" }, login(gas.ctx, LEAD_A03)).error, /Stage 3 has no Stage Viva/);
+});
