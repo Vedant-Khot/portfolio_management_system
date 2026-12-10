@@ -21,7 +21,7 @@ test("persona: 'Theme-Based Knowledge' everywhere in the UI; the AI prompt keeps
   }
   assert.match(read("Mentor.js"), /persona\.promptName \|\| persona\.name/);
   assert.doesNotMatch(read("client_app.source.js"), /Persona Focus/);
-  assert.match(read("client_app.source.js"), /<th[^>]*>Persona Type<\/th>/);
+  assert.doesNotMatch(read("client_app.source.js"), /Persona Type/, "one test per stage: no persona column");
 });
 
 test("platform name: tab title, splash, loading text, header, login page and e-mails", () => {

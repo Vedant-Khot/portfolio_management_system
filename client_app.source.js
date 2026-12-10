@@ -3120,53 +3120,6 @@ window.toggleTheme = function () {
     ASSESSMENT_RESULTS_STATE.searchQuery = String(teamId || "").trim().toLowerCase();
     switchPage("assessment-results");
   };
-  // Faculty guides table (HOD): teams, students and viva progress per guide.
-  function renderFacultyGuidesCard(projects, rows) {
-    const guides = {};
-    projects.forEach(p => {
-      const f = p.faculty || {};
-      const name = f.full_name || f.name || "Unassigned";
-      const key = dashNormName(name) || "unassigned";
-      const g = guides[key] || (guides[key] = { name: name, teams: [], students: 0 });
-      g.teams.push(dashNormTeam(dashTeamId(p)));
-      g.students += (p.members || []).length;
-    });
-    const guideList = Object.keys(guides).map(k => guides[k]).sort((a, b) => a.name.localeCompare(b.name));
-    return `
-      <div class="card" style="padding:18px 24px;border-radius:12px;margin-bottom:16px">
-        <h3 style="margin:0 0 12px;font-size:1.05rem;font-weight:800">Faculty guides</h3>
-        <div class="tablewrap" style="overflow-x:auto">
-          <table style="width:100%;border-collapse:collapse;font-size:13.5px">
-            <thead>
-              <tr style="text-align:left;color:#64748b;font-size:12px;border-bottom:1.5px solid var(--line,#e2e8f0)">
-                <th style="padding:8px 10px">Guide</th>
-                <th style="padding:8px 10px">Teams</th>
-                <th style="padding:8px 10px">Students</th>
-                <th style="padding:8px 10px">AI viva</th>
-                <th style="padding:8px 10px;text-align:right">Open</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${guideList.map(g => {
-                const gRows = rows ? rows.filter(r => g.teams.includes(dashNormTeam(r.teamId))) : null;
-                return `
-                  <tr style="border-bottom:1px solid var(--line,#e2e8f0)">
-                    <td style="padding:10px;font-weight:700">${esc(dashPrettyName(g.name))}</td>
-                    <td style="padding:10px">${g.teams.length}</td>
-                    <td style="padding:10px">${g.students}</td>
-                    <td style="padding:10px">${dashVivaCell(gRows)}</td>
-                    <td style="padding:10px;text-align:right"><button class="btn secondary" style="padding:6px 12px;font-size:12.5px" onclick='openResultsForGuide(${esc(JSON.stringify(dashPrettyName(g.name)))}, ${esc(JSON.stringify(g.teams))})'>Results</button></td>
-                  </tr>`;
-              }).join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-`;
-  }
-
-  window.renderFacultyGuidesCard = renderFacultyGuidesCard;
 
   // ---------- HOD dashboard ----------
   function renderHodDashboard() {
@@ -5199,6 +5152,11 @@ window.toggleTheme = function () {
     </div>`;
   }
 
+  window.clearAssessmentFilters = function () {
+    Object.assign(ASSESSMENT_RESULTS_STATE, { filterStage: "all", filterDivision: "all", filterStatus: "all", filterPersona: "all", searchQuery: "" });
+    renderApp();
+  };
+
   window.setAssessmentStageFilter = function (stg) {
     ASSESSMENT_RESULTS_STATE.filterStage = String(stg);
     renderApp();
@@ -5408,7 +5366,7 @@ window.toggleTheme = function () {
     const isFacultyOrHod = APP.role === "Faculty" || APP.role === "HOD" || (APP.session && (APP.session.role === "Faculty" || APP.session.role === "HOD"));
     // HOD view: only headings, labels and data (no captions, no Status column)
     const hideCaptions = window.isHodRole_();
-    const roleTitle = isFacultyOrHod ? "Faculty & Guide Examination Gradebook" : "My Team Technical Viva & Assessment Results";
+    const roleTitle = isFacultyOrHod ? "Viva Results" : "My Viva Results";
     const roleSubtitle = isFacultyOrHod
       ? "Grounded viva defense scores, disjoint question allocations, and student defense audits for your assigned capstone teams."
       : "Live examination records, individual student scores, and question reviews for your capstone project team.";
@@ -5598,9 +5556,9 @@ window.toggleTheme = function () {
                 <button type="button" onclick="clearResultsTeamFilter()" style="border:none;background:none;cursor:pointer;color:#1e40af;font-weight:800">✕ Show all</button>
               </div>` : ""}
           </div>
-          <div style="display:flex;align-items:center;gap:10px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <button type="button" class="btn secondary" onclick="refreshAssessmentResults()" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #cbd5e1;background:#ffffff">
-              <span>↻ Refresh Data</span>
+              <span>↻ Refresh</span>
             </button>
             ${window.isHodRole_() ? `<button type="button" class="btn secondary" onclick="downloadResultsPdf()" title="Save the results table below (with the current filters) as a PDF" style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;border:1.5px solid #cbd5e1;background:#ffffff">
               <span>⬇ Download PDF</span>
@@ -5609,35 +5567,26 @@ window.toggleTheme = function () {
               <span>${ASSESSMENT_RESULTS_STATE.pdfLoading ? "Loading answers " + esc(ASSESSMENT_RESULTS_STATE.pdfLoading) + "…" : "⬇ PDF with answers"}</span>
             </button>` : ""}
             <button type="button" class="btn primary" onclick="switchPage('mentor')" style="display:inline-flex;align-items:center;gap:6px;padding:9px 20px;border-radius:999px;font-weight:700;font-size:13px;background:#2563eb;color:#ffffff;box-shadow:0 4px 12px rgba(37,99,235,0.25)">
-              <span>Enter AI Mentor Studio</span>
+              <span>AI Mentor</span>
               <span>→</span>
             </button>
           </div>
         </div>
 
 
-        <!-- Metric Stat Cards (4 Cards) -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:16px;margin-bottom:24px">
-          <div class="card" style="padding:20px;border-radius:14px;border:1.5px solid #e2e8f0;background:#ffffff;margin:0">
-            <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.03em">Registered Assessments</div>
-            <div style="font-size:2rem;font-weight:800;color:#0f172a;margin-top:4px">${totalCount}</div>
-            ${hideCaptions ? "" : `<div style="font-size:12px;color:#94a3b8;margin-top:2px">Across 5 Stages × 3 Personas</div>`}
-          </div>
-          <div class="card" style="padding:20px;border-radius:14px;border:1.5px solid #bbf7d0;background:#f0fdf4;margin:0">
-            <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#166534;letter-spacing:0.03em">Completed Attempts</div>
-            <div style="font-size:2rem;font-weight:800;color:#15803d;margin-top:4px">${completedCount}</div>
-            ${hideCaptions ? "" : `<div style="font-size:12px;color:#166534;margin-top:2px">${totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0}% Completion Rate</div>`}
-          </div>
-          <div class="card" style="padding:20px;border-radius:14px;border:1.5px solid #fed7aa;background:#fffbeb;margin:0">
-            <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#9a3412;letter-spacing:0.03em">Pending Assessments</div>
-            <div style="font-size:2rem;font-weight:800;color:#c2410c;margin-top:4px">${pendingCount}</div>
-            ${hideCaptions ? "" : `<div style="font-size:12px;color:#9a3412;margin-top:2px">Awaiting student defense</div>`}
-          </div>
-          <div class="card" style="padding:20px;border-radius:14px;border:1.5px solid #bfdbfe;background:#eff6ff;margin:0">
-            <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#1e40af;letter-spacing:0.03em">Average Defense Score</div>
-            <div style="font-size:2rem;font-weight:800;color:#1d4ed8;margin-top:4px">${avgScore} <span style="font-size:1.1rem;font-weight:600;color:#60a5fa">/ 10.0</span></div>
-            ${hideCaptions ? "" : `<div style="font-size:12px;color:#1e40af;margin-top:2px">${avgPct}% Class Accuracy</div>`}
-          </div>
+        <!-- Summary cards -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:14px;margin-bottom:20px">
+          ${[
+            ["Tests started", totalCount, "#334155", "#e2e8f0", ""],
+            ["Completed", completedCount, "#15803d", "#86efac", totalCount ? Math.round((completedCount / totalCount) * 100) + "% of started" : ""],
+            ["In progress", pendingCount, "#c2410c", "#fdba74", ""],
+            ["Average score", avgScore + " / 10", "#1d4ed8", "#93c5fd", completedCount ? "over " + completedCount + " completed" : ""]
+          ].map(([label, value, color, accent, note]) => `
+            <div class="card" style="margin:0;padding:16px 18px;border-radius:14px;border:1.5px solid #e2e8f0;border-top:4px solid ${accent};background:#ffffff">
+              <div style="font-size:12px;font-weight:700;color:#64748b">${label}</div>
+              <div style="font-size:1.75rem;font-weight:800;color:${color};margin-top:2px;line-height:1.2">${value}</div>
+              ${note ? `<div style="font-size:12px;color:#64748b;margin-top:2px">${note}</div>` : ""}
+            </div>`).join("")}
         </div>
 
         <!-- Filter & Search Controls Bar -->
@@ -5673,24 +5622,26 @@ window.toggleTheme = function () {
             </div>
           </div>
 
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span style="font-size:12.5px;font-weight:700;color:#64748b">Showing ${filtered.length} of ${totalCount}</span>
+            ${(ASSESSMENT_RESULTS_STATE.filterStage !== "all" || (ASSESSMENT_RESULTS_STATE.filterDivision || "all") !== "all" || ASSESSMENT_RESULTS_STATE.filterStatus !== "all" || ASSESSMENT_RESULTS_STATE.searchQuery)
+              ? `<button type="button" class="btn secondary" onclick="clearAssessmentFilters()" style="padding:6px 12px;font-size:12.5px;font-weight:700;border-radius:8px">✕ Clear filters</button>` : ""}
           <div style="min-width:260px">
-            <input type="text" id="assessmentSearchBox" placeholder="Search by student, USN, or team..." value="${esc(ASSESSMENT_RESULTS_STATE.searchQuery)}" oninput="handleAssessmentSearch(this.value)" style="width:100%;padding:7px 14px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:13px;outline:none" />
+            <input type="search" id="assessmentSearchBox" aria-label="Search by student, USN or team" placeholder="Search by student, USN or team…" value="${esc(ASSESSMENT_RESULTS_STATE.searchQuery)}" oninput="handleAssessmentSearch(this.value)" style="width:100%;padding:7px 14px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:13px" />
+          </div>
           </div>
         </div>
 
-        ${window.isHodRole_() ? window.renderFacultyGuidesCard(window.getAllProjects(), allResults) : ""}
-
         <!-- Results Table Card -->
         <div class="card" style="padding:0;border-radius:16px;border:1.5px solid #cbd5e1;background:#ffffff;overflow:hidden;box-shadow:0 4px 18px rgba(0,0,0,0.03)">
-          <div style="overflow-x:auto">
+          <div style="overflow:auto;max-height:70vh">
             <table class="table" style="width:100%;border-collapse:collapse;margin:0;font-size:13px;text-align:left">
               <thead>
-                <tr style="background:#f8fafc;border-bottom:1.5px solid #cbd5e1;color:#475569;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:0.03em">
+                <tr style="background:#f8fafc;border-bottom:1.5px solid #cbd5e1;color:#475569;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:0.03em;position:sticky;top:0;z-index:1">
                   <th style="padding:14px 18px">Team</th>
                   <th style="padding:14px 18px">Student</th>
                   <th style="padding:14px 18px">Stage</th>
-                  <th style="padding:14px 18px">Persona Type</th>
-                  <th style="padding:14px 18px">Score / 10M</th>
+                  <th style="padding:14px 18px">Score / 10</th>
                   ${hideCaptions ? "" : `<th style="padding:14px 18px">Status</th>`}
                   <th style="padding:14px 18px">Submission Time</th>
                   <th style="padding:14px 18px;text-align:right">Audit Details</th>
@@ -5699,7 +5650,7 @@ window.toggleTheme = function () {
               <tbody>
                 ${filtered.length === 0 ? `
                   <tr>
-                    <td colspan="8" style="padding:48px 24px;text-align:center;color:#64748b">
+                    <td colspan="7" style="padding:48px 24px;text-align:center;color:#64748b">
                       <div style="font-size:32px;margin-bottom:8px">📋</div>
                       <div style="font-weight:700;font-size:15px;color:#1e293b;margin-bottom:4px">No Assessment Records Found</div>
                       <div style="font-size:13px;color:#64748b;max-width:480px;margin:0 auto">
@@ -5731,13 +5682,11 @@ window.toggleTheme = function () {
                         <span class="tag gray" style="font-weight:700;font-size:11.5px">Stage ${esc(r.stage)}</span>
                       </td>
                       <td style="padding:14px 18px">
-                        <span style="font-weight:600;color:#334155">${esc(r.personaName)}</span>
-                      </td>
-                      <td style="padding:14px 18px">
                         <div style="display:flex;align-items:center;gap:8px">
-                          <strong style="font-size:14px;color:${isHigh ? '#16a34a' : '#2563eb'}">${r.score} / ${r.maxScore || 10}</strong>
+                          <strong style="font-size:14px;color:${isHigh ? '#16a34a' : pct >= 50 ? '#2563eb' : '#c2410c'}">${r.score} / ${r.maxScore || 10}</strong>
                           <span style="font-size:11.5px;color:#64748b">(${pct}%)</span>
                         </div>
+                        <div aria-hidden="true" style="width:120px;height:5px;background:#e2e8f0;border-radius:999px;margin-top:4px;overflow:hidden"><div style="width:${Math.min(100, pct)}%;height:100%;background:${isHigh ? '#16a34a' : pct >= 50 ? '#2563eb' : '#f97316'}"></div></div>
                         ${r.mcqScore !== undefined ? `
                           <div style="font-size:11.5px;color:#64748b;margin-top:2px">
                             MCQ ${r.mcqScore}/${r.mcqTotal || 5} · Desc ${r.descScore}/${r.descTotal || 5}
@@ -5757,11 +5706,11 @@ window.toggleTheme = function () {
                         ${window.isHodRole_() && r.allocationId ? `<button type="button" class="btn secondary" onclick="deleteVivaTest(${idx})" title="Delete this test so the student can take it again" style="padding:5px 10px;font-size:12px;font-weight:700;border-radius:6px;border:1.5px solid #dc2626;background:#fef2f2;color:#b91c1c;cursor:pointer;margin-right:6px">Delete test</button>` : ""}
                         ${hasAudit ? `
                           <button type="button" class="btn secondary" onclick="openAssessmentAuditModal(${idx})" style="padding:5px 12px;font-size:12px;font-weight:700;border-radius:6px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;cursor:pointer">
-                            Inspect Audit 🔍
+                            View answers
                           </button>
                         ` : `
                           <button type="button" class="btn secondary" disabled style="padding:5px 12px;font-size:12px;font-weight:600;border-radius:6px;opacity:0.4;cursor:not-allowed">
-                            Awaiting Test
+                            Not started
                           </button>
                         `}
                       </td>

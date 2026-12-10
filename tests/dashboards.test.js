@@ -73,24 +73,20 @@ test("HOD dashboard: KPIs, controls, themes; the Faculty guides table is no long
   assert.doesNotMatch(t, /Viva tests completed|Average viva score|Stages waiting/, "removed summary cards");
 });
 
-test("HOD Assessment Results: Faculty guides table with the same columns, data and Results button", () => {
+test("HOD Assessment Results: no Faculty guides table; summary cards, result count and one score column (no persona)", () => {
   const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
   const { win } = app;
-  const t = app.text();
-  assert.match(t, /Faculty guides/);
-  assert.match(t, /Guide Teams Students AI viva Open/, "same columns");
-  assert.match(t, /Ms\. Jyothi Patil 1 4 1 of 1 completed · avg 80% Results/, "same data");
-  assert.match(app.html(), /openResultsForGuide\(/);
-  win.openResultsForGuide("Ms. Jyothi Patil", jyothiTeams);
   win.ASSESSMENT_RESULTS_STATE.loaded = true;
   win.ASSESSMENT_RESULTS_STATE.data = resultsFixture();
   win.renderApp();
-  assert.equal(win.APP.page, "assessment-results");
-  const shown = win.ASSESSMENT_RESULTS_STATE.filteredResults.map(r => r.allocationId);
-  assert.deepEqual(Array.from(shown), ["a1"], "only the guide's team");
-  assert.match(app.text(), /Showing: students of Ms\. Jyothi Patil/);
-  win.clearResultsTeamFilter();
-  assert.equal(win.ASSESSMENT_RESULTS_STATE.filteredResults.length, 2);
+  const t = app.text();
+  assert.doesNotMatch(t, /Faculty guides/);
+  assert.doesNotMatch(app.html(), /openResultsForGuide\(/);
+  assert.match(t, /Viva Results/);
+  assert.match(t, /Tests started/);
+  assert.match(t, /Showing 2 of 2/);
+  assert.match(t, /Score \/ 10/);
+  assert.doesNotMatch(t, /Persona Type/);
 });
 
 test("faculty results: audit window offers Edit mark for attempted descriptive answers", async () => {
