@@ -193,8 +193,10 @@ function runCodeOnline_(language, code, input) {
   var http = res.getResponseCode(), body = parseJsonOr_(res.getContentText(), {});
   if (http === 429) return { ok: false, error: "The code runner is busy. Try again in a few seconds." };
   if (http !== 200) return { ok: false, error: "Code runner error " + http + ": " + String(body.error || body.detail || "").slice(0, 160) };
-  return { ok: true, output: String(body.output || "").slice(0, 4000), error: String(body.error || "").slice(0, 2000),
-    exitCode: Number(body.exit_code || 0), time: String(body.time || "") };
+  var exit = Number(body.exit_code || 0), err = String(body.error || "").slice(0, 2000);
+  // a timeout or crash with no message still tells the student why it failed
+  if (!err.trim() && exit !== 0) err = "Program stopped with exit code " + exit + (body.status ? " (" + body.status + ")" : "") + ".";
+  return { ok: true, output: String(body.output || "").slice(0, 4000), error: err, exitCode: exit, time: String(body.time || "") };
 }
 
 function sameOutput_(a, b) {
