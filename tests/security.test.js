@@ -31,7 +31,7 @@ test("only intended entry points are callable through google.script.run", () => 
     "authorizeMailApp", "authorizeProjectGatePermissions",
     "clearAllStudentAssessmentData", "clearDivisionBStage0", "clearDivisionBStages1And2", "regradeKeywordAnswersB", "regradeKeywordAnswersAll", "checkTeamRepos", "restoreAssignedQuestionsFromBackups", "clearQuestionBanksOnly", "migrateRosterToSheets",
     "standardizeFacultyEmails", "resetStudentPasswordsToDefault", "runVivaGrader", "prepareAllQuestionBanks", "archiveOldQuestionBanks",
-    "checkAllGeminiKeys", "migrateGeminiKeysToSheet", "removeOldGeminiKeyProperties", "pauseVivaGrading", "resumeVivaGrading"
+    "checkAllGeminiKeys", "migrateGeminiKeysToSheet", "removeOldGeminiKeyProperties", "pauseVivaGrading", "resumeVivaGrading", "checkGroqConsistency"
   ]);
   const exposed = [];
   const files = SERVER_FILES;
@@ -51,6 +51,7 @@ test("owner-only maintenance functions reject web visitors", () => {
   assert.throws(() => ctx.clearDivisionBStages1And2(), /403/);
   assert.throws(() => ctx.regradeKeywordAnswersB(), /403/);
   assert.throws(() => ctx.authorizeMailApp(), /403/);
+  assert.throws(() => ctx.checkGroqConsistency(), /403/);
 });
 
 test("session tokens: valid, tampered and expired", () => {

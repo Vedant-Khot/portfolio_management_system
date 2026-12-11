@@ -424,3 +424,40 @@ function deleteCodingTest_(caller, payload) {
     throw new Error("Coding Test not found.");
   });
 }
+
+/**
+ * Run from the Apps Script editor (Run > checkGroqConsistency): grades the same two sample answers 5 times
+ * with Groq and 5 times with Gemini and logs each score, the spread, and failed or unreadable replies.
+ */
+function checkGroqConsistency() {
+  assertOwnerContext_();
+  var tasks = [{ type: "code", language: "Python", marks: 10, prompt: "Read n, then n sorted integers, then a target. Print the index of target using binary search, or -1.",
+    modelAnswer: "n=int(input());a=list(map(int,input().split()));t=int(input())\nlo,hi=0,n-1\nwhile lo<=hi:\n m=(lo+hi)//2\n if a[m]==t: print(m);break\n if a[m]<t: lo=m+1\n else: hi=m-1\nelse: print(-1)",
+    rubric: ["halves the range each step", "prints -1 when not found", "handles 1 element"] }];
+  tasks.push(JSON.parse(JSON.stringify(tasks[0])));
+  var answers = [tasks[0].modelAnswer, // correct
+    "n=int(input());a=list(map(int,input().split()));t=int(input())\nlo,hi=0,n-1\nwhile lo<hi:\n m=(lo+hi)//2\n if a[m]==t: print(m);break\n if a[m]<t: lo=m+1\n else: hi=m-1"]; // misses last element and never prints -1
+  var orig = callGeminiApiCascade_, out = [];
+  function runs(label, viaGroq) {
+    var scores = [[], []], fails = 0;
+    for (var k = 0; k < 5; k++) {
+      try {
+        if (viaGroq) callGeminiApiCascade_ = function (payload) {
+          var results = [null]; groqFallback_([payload], [0], results, [[]], "");
+          if (!results[0] || !results[0].ok) throw new Error("Groq failed");
+          return results[0];
+        };
+        var g = callGeminiGradeCoding_(tasks, answers, geminiKeyCandidates_()[0], true);
+        scores[0].push(g[0].score); scores[1].push(g[1].score);
+      } catch (e) { fails++; Logger.log(label + " run " + (k + 1) + " failed: " + e.message); }
+      finally { callGeminiApiCascade_ = orig; }
+      Utilities.sleep(viaGroq ? 15000 : 2000); // Groq free plan: 8K tokens a minute
+    }
+    var line = function (s) { return s.length ? s.join(", ") + "  (spread " + (Math.max.apply(null, s) - Math.min.apply(null, s)) + ")" : "-"; };
+    out.push(label + "\n  correct answer:  " + line(scores[0]) + "\n  buggy answer:    " + line(scores[1]) + "\n  failed runs: " + fails + " of 5");
+  }
+  runs("GROQ (" + String(PropertiesService.getScriptProperties().getProperty("GROQ_MODEL") || GROQ_DEFAULT_MODEL_) + ")", true);
+  runs("GEMINI", false);
+  Logger.log(out.join("\n\n"));
+  return out.join("\n\n");
+}
