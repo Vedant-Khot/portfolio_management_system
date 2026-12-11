@@ -253,9 +253,22 @@ function runCodeOnline_(language, code, input) {
   return { ok: true, output: String(body.output || "").slice(0, 4000), error: err, exitCode: exit, time: String(body.time || "") };
 }
 
+/** Same answer, small format differences accepted: spaces, separators | and ,, letter case, 13000 vs 13000.0, blank lines. */
 function sameOutput_(a, b) {
-  var norm = function (s) { return String(s || "").replace(/\r/g, "").split("\n").map(function (l) { return l.replace(/\s+$/, ""); }).join("\n").trim(); };
-  return norm(a) === norm(b);
+  var lines = function (s) {
+    return String(s || "").replace(/\r/g, "").split("\n").map(function (l) { return l.trim(); }).filter(function (l) { return l; })
+      .map(function (l) { return l.split(/\s*[|,]\s*|\s+/).filter(function (t) { return t !== ""; }); });
+  };
+  var num = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+  var x = lines(a), y = lines(b);
+  if (x.length !== y.length) return false;
+  return x.every(function (row, i) {
+    return row.length === y[i].length && row.every(function (t, k) {
+      var u = y[i][k];
+      if (num.test(t) && num.test(u)) return Math.abs(Number(t) - Number(u)) <= 1e-6 * Math.max(1, Math.abs(Number(u)));
+      return t.toLowerCase() === u.toLowerCase();
+    });
+  });
 }
 
 /** The AI sometimes puts its "(Explanation: ...)" inside the expected output; it is not program output. */

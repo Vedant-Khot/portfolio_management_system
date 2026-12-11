@@ -2571,7 +2571,24 @@
   // ==================== STAGE 3 GITHUB TEST (second Stage 3 card; server: CodingTest.js + RepoQuestions.js) ====================
   // The team's set from its GitHub code: 10 MCQ + pick 1 of 3 coding questions (2 code + SQL if the project uses SQL, else 3 code; run on the examples), 20 marks. MCQs are marked on the
   // server; the AI grades the code and SQL by reading it (nothing is run). Same proctoring as the quizzes.
+  // The card shows a part's new status and marks at once (no reload); the server's copy refreshes quietly.
+  function patchCodingStatus(t) {
+    const st = RAG_STATE.codingStatus = RAG_STATE.codingStatus || { parts: {} };
+    st.parts = st.parts || {};
+    const p = t && t.part;
+    if (!p) return;
+    st.parts[p] = Object.assign({}, st.parts[p], { status: t.status, score: t.status === "graded" ? t.score : null, maxScore: t.maxScore });
+    if (p === "B" && t.status !== "in_progress" && st.parts.C) st.parts.C.locked = false;
+    RAG_STATE.codingStatusStale = true;
+  }
   function loadCodingStatus() {
+    if (RAG_STATE.codingStatusStale && RAG_STATE.codingStatus && !RAG_STATE.codingStatusLoading && !RAG_STATE.sessionActive && isProctoredRole()) {
+      RAG_STATE.codingStatusStale = false; // refresh in the background, keep showing what we have
+      RAG_STATE.codingStatusLoading = true;
+      Promise.resolve(callServer("getCodingTestStatus", {})).then(s => { if (s && s.parts) RAG_STATE.codingStatus = s; })
+        .catch(() => {}).finally(() => { RAG_STATE.codingStatusLoading = false; refreshMentorView(); });
+      return;
+    }
     if (RAG_STATE.codingStatus || RAG_STATE.codingStatusLoading || !isProctoredRole()) return;
     RAG_STATE.codingStatusLoading = true;
     Promise.resolve(callServer("getCodingTestStatus", {}))
@@ -2658,10 +2675,12 @@
       const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { part: RAG_STATE.codingPart, optKey: RAG_STATE.geminiKey || "" });
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
+      RAG_STATE.codingRuns = {}; // run logs belong to one test; another part starts clean
+      RAG_STATE.codingCmView = {};
       if (t.part) RAG_STATE.codingPart = t.part;
+      patchCodingStatus(t);
       RAG_STATE.tabSwitches = Number(t.tabSwitches || 0);
       RAG_STATE.tabSwitchLimit = Number(t.tabSwitchLimit || 3);
-      RAG_STATE.codingStatus = null; // the sidebar shows the new status
       if (t.status === "in_progress") { startCodingTimer(); }
       else {
         RAG_STATE.currentStep = "coding_report";
@@ -2744,7 +2763,7 @@
       res.answers = res.tasks.map((x, i) => (res.answers && res.answers[i]) || "");
       RAG_STATE.coding = res;
       RAG_STATE.currentStep = "coding_report";
-      RAG_STATE.codingStatus = null;
+      patchCodingStatus(res);
       if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
     } catch (err) {
       if (window.toast) window.toast("Could not submit: " + ((err && err.message) || err) + ". Your code is kept; please try again.", true);

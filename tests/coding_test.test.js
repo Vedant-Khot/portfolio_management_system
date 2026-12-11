@@ -292,3 +292,13 @@ test("Part C: the changed code is marked by the AI against the original; unchang
   assert.equal(done.score, 3.5);
   assert.match(gas.lastGradePrompt, /MODIFY code from their file[\s\S]*ORIGINAL code[\s\S]*THE STUDENT'S CHANGED CODE:\nMY CHANGED VERSION/);
 });
+
+test("Run accepts small format differences (spaces around |, 13000 vs 13000.0, case) but not a different answer", () => {
+  const { ctx } = setup();
+  assert.equal(ctx.sameOutput_("late |2|13000.0\nmatched|2|5000.0\n", "late |2|13000\nmatched | 2|5000"), true);
+  assert.equal(ctx.sameOutput_("True\n\n", "true"), true);
+  assert.equal(ctx.sameOutput_("1, 2, 3", "1 2 3"), true);
+  assert.equal(ctx.sameOutput_("late|2|13001", "late|2|13000"), false);
+  assert.equal(ctx.sameOutput_("late|2", "late|2|13000"), false);
+  assert.equal(ctx.sameOutput_("a\nb", "b\na"), false, "line order still matters");
+});
