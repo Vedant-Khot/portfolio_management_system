@@ -5085,16 +5085,17 @@ window.toggleTheme = function () {
     const status = t => t.status === "graded" ? `<b>${t.score} / ${t.maxScore}</b>` : t.status === "submitted" ? "Being graded" + (t.gradeError ? ` <span title="${esc(t.gradeError)}">⚠</span>` : "") : "In progress";
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #ddd6fe;background:#fff;margin-bottom:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (10 MCQ + 1 of 3 code questions from each team's repo, 20 marks)</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (A 10 MCQ · B 2 of 3 coding · C modify on GitHub · 40 marks)</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="btn secondary" onclick="loadCodingResults()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
         </div>
       </div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="background:#f5f3ff;text-align:left"><th style="padding:8px">Student</th><th style="padding:8px">Team</th><th style="padding:8px">Started (IST)</th><th style="padding:8px">Result</th><th style="padding:8px">Warnings</th><th style="padding:8px"></th></tr></thead>
+        <thead><tr style="background:#f5f3ff;text-align:left"><th style="padding:8px">Student</th><th style="padding:8px">Part</th><th style="padding:8px">Team</th><th style="padding:8px">Started (IST)</th><th style="padding:8px">Result</th><th style="padding:8px">Warnings</th><th style="padding:8px"></th></tr></thead>
         <tbody>${tests.length ? tests.map(t => `
           <tr style="border-top:1px solid #e2e8f0">
             <td style="padding:8px"><b>${esc(t.studentName || "")}</b><br><span style="color:#64748b">${esc(t.studentUsn)}</span></td>
+            <td style="padding:8px">${t.part ? "<b>" + esc(t.part) + "</b> · " : ""}${esc(t.partName || "")}${t.status === "replaced" ? "<br><span style=\"color:#64748b\">1st attempt (replaced)</span>" : ""}</td>
             <td style="padding:8px">${esc(t.teamId)}</td>
             <td style="padding:8px">${esc(istTime(t.startedAt))}</td>
             <td style="padding:8px">${status(t)}</td>
@@ -5104,17 +5105,21 @@ window.toggleTheme = function () {
               ${window.isHodRole_() ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px;color:#b91c1c" onclick="deleteCodingResult('${t.testId}')">Delete</button>` : ""}
             </td>
           </tr>
-          ${st.codingOpenId === t.testId ? `<tr><td colspan="6" style="padding:8px 8px 16px">${t.tasks.map((k, i) => `
+          ${st.codingOpenId === t.testId ? `<tr><td colspan="7" style="padding:8px 8px 16px">${t.tasks.map((k, i) => `
             <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
               <div style="display:flex;justify-content:space-between;font-weight:800"><span>${i + 1}. ${esc(k.title)}${k.language ? " · " + esc(k.language) : ""}${k.file ? " · " + esc(k.file) : ""}</span><span>${k.score === null ? "" : k.score + " / " + k.marks}</span></div>
               <div style="white-space:pre-wrap;margin:6px 0;color:#334155">${esc(k.prompt)}</div>
-              ${k.type === "mcq" ? renderMcqOptions(k.options, k.correctIndex, k.answer) : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              ${k.type === "mod" ? `<div style="font-size:12.5px;color:#334155">Branch <b>${esc(k.branch)}</b>${t.verify ? ` · <span style="color:${t.verify.ok && t.verify.changed ? "#15803d" : "#b91c1c"}">${esc(t.verify.message || "")}</span>` : " · not verified"}</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
+                <div><div style="font-size:11px;font-weight:800;color:#64748b">ORIGINAL SNIPPET</div><pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0;max-height:320px">${esc(k.snippet || "")}</pre></div>
+                <div><div style="font-size:11px;font-weight:800;color:#64748b">FILE ON THE STUDENT'S BRANCH</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0;max-height:320px">${esc(t.verify && t.verify.content || "(not read)")}</pre></div>
+                </div>${k.feedback ? `<div style="margin-top:6px">💬 ${esc(k.feedback)}</div>` : ""}` : k.type === "mcq" ? renderMcqOptions(k.options, k.correctIndex, k.answer) : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">STUDENT'S CODE</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.answer || "(no code)")}</pre></div>
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">REFERENCE SOLUTION</div><pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.modelAnswer || "")}</pre></div>
               </div>
               ${k.runs && k.runs.length ? `<div style="margin-top:8px;font-size:12.5px"><div style="font-weight:800;color:#64748b;margin-bottom:4px">RUN LOG (examples, run at marking)</div>${k.runs.map((r, n) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓ Passed" : r.ran ? "✗ Failed" : "⚠ Could not run"} · Example ${n + 1}</b><pre style="margin:2px 0;white-space:pre-wrap;background:#f8fafc;padding:6px 8px;border-radius:6px;font-size:12px">${r.input ? "Input: " + esc(r.input) + "\n" : ""}Expected: ${esc(r.expected)}\nOutput: ${esc(r.output)}${r.error ? "\nError: " + esc(r.error) : ""}</pre></div>`).join("")}</div>` : ""}
               ${k.feedback ? `<div style="margin-top:6px">💬 ${esc(k.feedback)}</div>` : ""}`}
-            </div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="6" style="padding:16px;text-align:center;color:#64748b">No Stage 3 GitHub tests yet.</td></tr>`}
+            </div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="7" style="padding:16px;text-align:center;color:#64748b">No Stage 3 GitHub tests yet.</td></tr>`}
         </tbody></table></div>
     </div>`;
   }
@@ -5152,7 +5157,7 @@ window.toggleTheme = function () {
       `<span style="color:#b91c1c">${esc(t.error || "error")}</span>`;
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #bae6fd;background:#fff;margin-bottom:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h3 style="margin:0;font-size:16px;font-weight:800">🧠 Stage 3 GitHub test sets (10 MCQ + 3 code choices per team, with answers)</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800">🧠 Stage 3 GitHub test sets (per team: 10 MCQ, 3 coding choices, Part C modify tasks, with answers)</h3>
         <div style="display:flex;gap:8px">
           ${hod ? `<button type="button" class="btn primary" onclick="queueRepoQuestions()" style="border-radius:999px;font-weight:700;font-size:12.5px">Generate for all teams</button>` : ""}
           <button type="button" class="btn secondary" onclick="loadRepoQuestions()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
@@ -5201,7 +5206,7 @@ window.toggleTheme = function () {
     const tabBtn = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" onclick="setGithubTab('${id}')" style="padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;border:1.5px solid ${tab === id ? "#2563eb" : "#cbd5e1"};background:${tab === id ? "#2563eb" : "#fff"};color:${tab === id ? "#fff" : "#0f172a"}">${label}</button>`;
     return `<div style="max-width:1200px;margin:0 auto;padding:24px 20px">
       <h1 style="margin:0 0 4px;font-size:1.5rem;font-weight:800">GitHub Repo Test</h1>
-      <p style="margin:0 0 16px;color:#475569">Stage 3: each team gets 10 MCQs and 3 code questions (students answer one, and can run it) from its own GitHub code (20 marks).</p>
+      <p style="margin:0 0 16px;color:#475569">Stage 3 has 3 separate parts from each team's GitHub code: A 10 MCQs (10 min, 10 marks), B 3 coding questions, answer any 2 (45 min, 20 marks), C modify a real file on their own branch and Verify (45 min, 10 marks, not proctored). Total 40.</p>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
         <div role="tablist" style="display:flex;gap:8px">${tabBtn("sets", "🧠 Test Sets")}${tabBtn("results", "💻 Student Results")}</div>
         <input id="githubSearchBox" type="search" aria-label="Search by team, student or USN" placeholder="Search team, student or USN…" value="${esc(st.ghQuery || "")}" oninput="handleGithubSearch(this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;min-width:260px;font-size:13px">

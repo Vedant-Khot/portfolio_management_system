@@ -5,6 +5,8 @@ const { createGas } = require("./gas_harness");
 const LEAD_A03 = "01FE24BCI028";
 const MEMBER_A03 = "01FE24BCI029";
 
+const REPO = "=== FILE app.py ===\ndef find(xs, t):\n    for i, x in enumerate(xs):\n        if x == t:\n            return i\n    return -1\n" +
+  "=== FILE store.py ===\ndef save(items):\n    out = []\n    for it in items:\n        out.append(it)\n    return out\n";
 const SET = {
   mcqs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ question: "What does f" + n + " do?", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: n % 4, explanation: "SECRET_EXPL" })),
   codeTasks: [
@@ -12,6 +14,11 @@ const SET = {
     { title: "Shortest path", prompt: "Dijkstra over routes", language: "Python", starterCode: "def sp():\n    pass", modelAnswer: "SECRET_code2", rubric: ["works"] },
     { title: "Free slots", prompt: "Print free slots", language: "Python", starterCode: "def fs():\n    pass", modelAnswer: "SECRET_code3", rubric: ["works"],
       examples: [{ input: "1 2", output: "3" }, { input: "2 2", output: "4" }] }
+  ],
+  modTasks: [
+    { file: "app.py", snippet: "def find(xs, t):\n    for i, x in enumerate(xs):\n        if x == t:\n            return i\n    return -1", instruction: "Use binary search instead of the linear search.", checks: ["halves the range"], hint: "xs is sorted", language: "Python" },
+    { file: "store.py", snippet: "def save(items):\n    out = []\n    for it in items:\n        out.append(it)\n    return out", instruction: "Store the items in a dict by id.", checks: ["uses a dict"], hint: "", language: "Python" },
+    { file: "ghost.py", snippet: "def made_up():\n    invented = True\n    return invented\n    # nowhere", instruction: "x", checks: [] } // not in the repo: dropped
   ]
 };
 
@@ -23,7 +30,8 @@ function setup(opts) {
   gas.made = 0;
   gas.graded = 0;
   gas.gradeFails = false;
-  ctx.readTeamRepo_ = () => ({ ok: true, url: "https://github.com/acme/shop", owner: "acme", repo: "shop", summary: "=== FILE app.py ===\ndef add(a,b): return a+b" });
+  ctx.readTeamRepo_ = () => ({ ok: true, url: "https://github.com/acme/shop", owner: "acme", repo: "shop", summary: REPO });
+  ctx.teamRepoUrl_ = () => "https://github.com/acme/shop";
   ctx.geminiKeyCandidates_ = () => ["k".repeat(39)];
   if (!opts.shuffle) { gas.realShuffle = ctx.shuffleForStudent_; ctx.shuffleForStudent_ = (t) => t; } // fixed order for the answer keys below
   ctx.callGeminiApiCascade_ = (payload) => {
@@ -47,105 +55,126 @@ function login(ctx, id) {
 }
 const call = (ctx, action, payload, token) => ctx.apiDispatcher({ action, payload: payload || {}, token });
 const ok = (res) => { assert.equal(res.success, true, res.error); return res.data; };
-// all 10 MCQs right
-const RIGHT = ["0", "1", "2", "3", "0", "1", "2", "3", "0", "1"];
+const A = { part: "A" }, B = { part: "B" }, C = { part: "C" };
+const RIGHT = ["0", "1", "2", "3", "0", "1", "2", "3", "0", "1"]; // all 10 MCQs right
+const B_STARTERS = ["def h():\n    pass", "def sp():\n    pass", "def fs():\n    pass"];
 
-test("Stage 3 GitHub test: 10 MCQ + 3 coding choices (answer one), answers hidden, MCQs marked here, the chosen one by AI, out of 20", () => {
+test("Part A: 10 MCQs, 10 minutes, proctored, marked here (no AI), out of 10, no reattempt", () => {
   const gas = setup();
   const { ctx } = gas;
   const token = login(ctx, LEAD_A03);
-  const t = ok(call(ctx, "getCodingTest", {}, token));
-  assert.deepEqual(Array.from(t.tasks, (x) => x.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "code"]);
-  assert.deepEqual(Array.from(t.tasks, (x) => x.marks), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 10, 10, 10]);
-  assert.deepEqual(Array.from(t.tasks.slice(10), (x) => x.choice), [true, true, true]);
-  assert.equal(t.maxScore, 20);
-  assert.ok(t.secondsLeft > 44 * 60);
+  const t = ok(call(ctx, "getCodingTest", A, token));
+  assert.equal(t.part, "A");
+  assert.equal(t.proctored, true);
+  assert.deepEqual(Array.from(t.tasks, (x) => x.type), Array(10).fill("mcq"));
+  assert.equal(t.maxScore, 10);
+  assert.ok(t.secondsLeft > 9 * 60 && t.secondsLeft <= 10 * 60);
   assert.doesNotMatch(JSON.stringify(t), /SECRET_|correctIndex/, "answers never reach the student");
-  ok(call(ctx, "getCodingTest", {}, token));
-  assert.equal(gas.made, 1, "reopening makes nothing new");
-  const answers = ["0", "1", "2", "0", "", "1", "2", "3", "0", "1", "", "my code 2", "my code 3"]; // 8 right, 1 wrong, 1 blank; 2 choices written
-  const done = ok(call(ctx, "submitCodingTest", { answers }, token));
+  assert.match(call(ctx, "getCodingTest", {}, token).error, /Choose Part A, B or C/);
+  const done = ok(call(ctx, "submitCodingTest", { part: "A", answers: ["0", "1", "2", "0", "", "1", "2", "3", "0", "1"] }, token));
   assert.equal(done.status, "graded");
-  assert.deepEqual(Array.from(done.grades, (g) => g.score), [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 3.5, 0], "only the first written choice is marked");
-  assert.equal(done.grades[12].feedback, "Not chosen.");
-  assert.equal(done.score, 11.5);
-  assert.match(gas.lastGradePrompt, /=== TASK 1 \(code[^\n]*out of 10\)/);
-  assert.doesNotMatch(gas.lastGradePrompt, /TASK 2/, "unchosen ones are not sent");
-  assert.doesNotMatch(gas.lastGradePrompt, /What does f0 do/, "MCQs are not sent to the AI");
+  assert.equal(done.score, 8);
+  assert.equal(gas.graded, 0);
+  assert.equal(done.reattemptsLeft, 0);
+  assert.match(call(ctx, "reattemptCodingTest", A, token).error, /no reattempt/);
 });
 
-test("Stage 3 GitHub test: teammates get the same team set (made once); the HOD's queued set is used when ready", () => {
+test("Part B: 3 coding choices, any 2 marked by the AI, the third not chosen, out of 20, 45 minutes", () => {
   const gas = setup();
   const { ctx } = gas;
-  const a = ok(call(ctx, "getCodingTest", {}, login(ctx, LEAD_A03)));
-  const b = ok(call(ctx, "getCodingTest", {}, login(ctx, MEMBER_A03)));
+  const token = login(ctx, LEAD_A03);
+  const t = ok(call(ctx, "getCodingTest", B, token));
+  assert.deepEqual(Array.from(t.tasks, (x) => x.type), ["code", "code", "code"]);
+  assert.deepEqual(Array.from(t.tasks, (x) => x.pick), [2, 2, 2]);
+  assert.equal(t.maxScore, 20);
+  assert.ok(t.secondsLeft > 44 * 60);
+  ok(call(ctx, "getCodingTest", B, token));
+  assert.equal(gas.made, 1, "reopening makes nothing new");
+  const done = ok(call(ctx, "submitCodingTest", { part: "B", answers: ["", "my code 2", "my code 3"] }, token));
+  assert.deepEqual(Array.from(done.grades, (g) => g.score), [0, 3.5, 9]);
+  assert.equal(done.grades[0].feedback, "Not chosen.");
+  assert.equal(done.score, 12.5);
+  assert.match(gas.lastGradePrompt, /=== TASK 1 \(code[^\n]*out of 10\)[\s\S]*=== TASK 2/);
+  assert.doesNotMatch(gas.lastGradePrompt, /TASK 3/, "the unchosen one is not sent");
+});
+
+test("teammates get the same team set (made once) for Parts A and B", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const a = ok(call(ctx, "getCodingTest", B, login(ctx, LEAD_A03)));
+  const b = ok(call(ctx, "getCodingTest", B, login(ctx, MEMBER_A03)));
+  ok(call(ctx, "getCodingTest", A, login(ctx, MEMBER_A03)));
   assert.equal(gas.made, 1);
   assert.equal(JSON.stringify(a.tasks), JSON.stringify(b.tasks));
 });
 
-test("Stage 3 GitHub test: no code written -> AI not called, MCQs still marked", () => {
+test("Part B: no code written -> AI not called, 0", () => {
   const gas = setup();
   const { ctx } = gas;
   const token = login(ctx, LEAD_A03);
-  const t = ok(call(ctx, "getCodingTest", {}, token));
-  const done = ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(t.tasks.slice(10).map((x) => x.starterCode)) }, token));
+  ok(call(ctx, "getCodingTest", B, token));
+  const done = ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, token));
   assert.equal(gas.graded, 0);
-  assert.equal(done.score, 10);
+  assert.equal(done.score, 0);
 });
 
-test("Stage 3 GitHub test: missing repository is explained", () => {
+test("missing repository is explained", () => {
   const gas = setup();
   gas.ctx.readTeamRepo_ = () => ({ ok: false, error: "no repository link saved" });
-  assert.match(call(gas.ctx, "getCodingTest", {}, login(gas.ctx, LEAD_A03)).error, /GitHub repository \(no repository link saved\)/);
+  assert.match(call(gas.ctx, "getCodingTest", A, login(gas.ctx, LEAD_A03)).error, /GitHub repository \(no repository link saved\)/);
 });
 
-test("Stage 3 GitHub test: failed AI grading stays submitted and the background grader finishes it", () => {
+test("Part B: failed AI grading stays submitted and the background grader finishes it", () => {
   const gas = setup();
   const { ctx } = gas;
   const token = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", {}, token));
+  ok(call(ctx, "getCodingTest", B, token));
   gas.gradeFails = true;
-  assert.equal(ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["a", "", ""]) }, token)).status, "submitted");
+  assert.equal(ok(call(ctx, "submitCodingTest", { part: "B", answers: ["a", "", ""] }, token)).status, "submitted");
   gas.gradeFails = false;
   assert.equal(ctx.gradePendingCodingTests_(Date.now() + 60000).graded, 1);
-  assert.equal(ok(call(ctx, "getCodingTest", {}, token)).score, 10 + 3.5);
+  assert.equal(ok(call(ctx, "getCodingTest", B, token)).score, 3.5);
 });
 
-test("Stage 3 GitHub test: the 3rd tab switch submits; time over submits the saved answers", () => {
+test("Part A: the 3rd tab switch submits; time over (10 min) submits the saved answers", () => {
   let gas = setup(), { ctx } = gas;
   let token = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", {}, token));
-  ok(call(ctx, "reportCodingTabSwitch", { reason: "tab" }, token));
-  ok(call(ctx, "reportCodingTabSwitch", { reason: "tab" }, token));
-  assert.equal(ok(call(ctx, "reportCodingTabSwitch", { reason: "tab" }, token)).ended, true);
-  assert.match(ok(call(ctx, "getCodingTest", {}, token)).proctorRemarks, /ended automatically/);
+  ok(call(ctx, "getCodingTest", A, token));
+  ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token));
+  ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token));
+  assert.equal(ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token)).ended, true);
+  assert.match(ok(call(ctx, "getCodingTest", A, token)).proctorRemarks, /ended automatically/);
 
   gas = setup(); ({ ctx } = gas);
   token = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", {}, token));
-  ok(call(ctx, "saveCodingAnswers", { answers: ["0"] }, token));
-  ctx.updateRow_("CodingTests", "studentUsn", LEAD_A03, { startedAt: new Date(Date.now() - 50 * 60000).toISOString() });
-  assert.equal(ok(call(ctx, "saveCodingAnswers", { answers: ["1"] }, token)).saved, false);
-  const t = ok(call(ctx, "getCodingTest", {}, token));
+  ok(call(ctx, "getCodingTest", A, token));
+  ok(call(ctx, "saveCodingAnswers", { part: "A", answers: ["0"] }, token));
+  ctx.updateRow_("CodingTests", "studentUsn", LEAD_A03, { startedAt: new Date(Date.now() - 15 * 60000).toISOString() });
+  assert.equal(ok(call(ctx, "saveCodingAnswers", { part: "A", answers: ["1"] }, token)).saved, false);
+  const t = ok(call(ctx, "getCodingTest", A, token));
   assert.equal(t.status, "graded");
   assert.equal(t.score, 1);
 });
 
-test("Stage 3 GitHub test results: HOD sees correct options and model answers; students cannot", () => {
+test("results: HOD sees each part, correct options and model answers; students cannot", () => {
   const gas = setup();
   const { ctx } = gas;
   const student = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", {}, student));
+  ok(call(ctx, "getCodingTest", A, student));
+  ok(call(ctx, "getCodingTest", B, student));
   assert.match(call(ctx, "getCodingTestResults", {}, student).error, /403|not allowed|permission/i);
   const res = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
-  assert.equal(res.tests[0].maxScore, 20);
-  assert.equal(res.tests[0].tasks[1].correctIndex, 1);
-  assert.match(res.tests[0].tasks[12].modelAnswer, /SECRET_code3/);
+  const a = res.tests.find((t) => t.part === "A"), b = res.tests.find((t) => t.part === "B");
+  assert.equal(a.maxScore, 10);
+  assert.equal(a.partName, "Code understanding");
+  assert.equal(a.tasks[1].correctIndex, 1);
+  assert.equal(b.maxScore, 20);
+  assert.match(b.tasks[2].modelAnswer, /SECRET_code3/);
 });
 
-test("Stage 3 GitHub test: a new test cannot start while the HOD has Stage 3 locked", () => {
+test("a new part cannot start while the HOD has Stage 3 locked", () => {
   const gas = setup({ scriptProperties: { FEATURE_AI_MENTOR_ENABLED: "true", FEATURE_AI_MENTOR_STAGE_LOCKS: JSON.stringify({ 3: false }) } });
-  assert.match(call(gas.ctx, "getCodingTest", {}, login(gas.ctx, LEAD_A03)).error, /Stage 3 AI Mentor is currently locked/);
+  assert.match(call(gas.ctx, "getCodingTest", A, login(gas.ctx, LEAD_A03)).error, /Stage 3 AI Mentor is currently locked/);
   assert.equal(gas.made, 0);
 });
 
@@ -154,7 +183,7 @@ test("Stage 3 has no Stage Viva: the server refuses it", () => {
   assert.match(call(gas.ctx, "getStudentPersonaAssessment", { stage: 3, persona: "systems" }, login(gas.ctx, LEAD_A03)).error, /Stage 3 has no Stage Viva/);
 });
 
-test("Stage 3 GitHub test: Run executes the student's code on the examples (onlinecompiler.io); results also go to the AI grader", () => {
+test("Part B: Run executes the student's code on the examples (onlinecompiler.io); results also go to the AI grader", () => {
   const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock_test" } });
   const { ctx } = gas;
   const sent = [];
@@ -165,20 +194,19 @@ test("Stage 3 GitHub test: Run executes the student's code on the examples (onli
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ output: out, error: "", status: "success", exit_code: 0 }) };
   };
   const token = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", {}, token));
-  const res = ok(call(ctx, "runCodingCode", { index: 12, code: "print(sum(map(int,input().split())))" }, token));
+  ok(call(ctx, "getCodingTest", B, token));
+  const res = ok(call(ctx, "runCodingCode", { part: "B", index: 2, code: "print(sum(map(int,input().split())))" }, token));
   assert.deepEqual(Array.from(res.results, (r) => r.passed), [true, false]);
   assert.equal(sent[0].url, "https://api.onlinecompiler.io/api/run-code-sync/");
   assert.equal(sent[0].opt.headers.Authorization, "ock_test");
   assert.equal(JSON.parse(sent[0].opt.payload).compiler, "python-3.14");
-  assert.match(call(ctx, "runCodingCode", { index: 0, code: "x" }, token).error, /Only code questions/);
-  ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["", "", "print(1)"]) }, token));
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: ["", "", "print(1)"] }, token));
   assert.match(gas.lastGradePrompt, /RESULT OF RUNNING IT ON THE EXAMPLES:\nExample 1: PASSED[\s\S]*Example 2: FAILED/);
-  const runs = ok(call(ctx, "getCodingTest", {}, token)).grades[12].runs;
+  const runs = ok(call(ctx, "getCodingTest", B, token)).grades[2].runs;
   assert.deepEqual(Array.from(runs, (r) => r.passed), [true, false], "run log kept for the student");
   assert.equal(runs[1].output, "5\n");
   const hod = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
-  assert.equal(hod.tests[0].tasks[12].runs.length, 2, "and for staff");
+  assert.equal(hod.tests.find((t) => t.part === "B").tasks[2].runs.length, 2, "and for staff");
 });
 
 test("an explanation the AI put in the expected output is not compared", () => {
@@ -204,21 +232,97 @@ test("each student's copy: MCQs and their A-D options shuffled, answer key follo
   assert.equal(tasks[0].options[2], "right0", "the team set is not changed");
 });
 
-test("one reattempt after grading: the old test is kept as replaced, the new one counts, no third try", () => {
+test("Part B: one reattempt after grading; the old one is kept as replaced, the new one counts, no third try", () => {
   const { ctx } = setup();
   const token = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", {}, token));
-  assert.match(call(ctx, "reattemptCodingTest", {}, token).error, /only after your test is graded/);
-  const first = ok(call(ctx, "submitCodingTest", { answers: RIGHT.concat(["print(1)", "", ""]) }, token));
+  ok(call(ctx, "getCodingTest", B, token));
+  assert.match(call(ctx, "reattemptCodingTest", B, token).error, /only after your test is graded/);
+  const first = ok(call(ctx, "submitCodingTest", { part: "B", answers: ["print(1)", "", ""] }, token));
   assert.equal(first.status, "graded");
   assert.equal(first.reattemptsLeft, 1);
-  const again = ok(call(ctx, "reattemptCodingTest", {}, token));
+  const again = ok(call(ctx, "reattemptCodingTest", B, token));
   assert.equal(again.status, "in_progress");
   assert.notEqual(again.testId, first.testId);
-  const second = ok(call(ctx, "submitCodingTest", { answers: [] }, token));
+  const second = ok(call(ctx, "submitCodingTest", { part: "B", answers: [] }, token));
   assert.equal(second.reattemptsLeft, 0);
-  assert.equal(ok(call(ctx, "getCodingTest", {}, token)).testId, again.testId, "the reattempt is the student's test now");
-  assert.match(call(ctx, "reattemptCodingTest", {}, token).error, /already used your reattempt/);
+  assert.equal(ok(call(ctx, "getCodingTest", B, token)).testId, again.testId, "the reattempt is the student's test now");
+  assert.match(call(ctx, "reattemptCodingTest", B, token).error, /already used your reattempt/);
   const hod = ctx.getCodingTestResults_({ role: "HOD", authenticated: true });
   assert.deepEqual(Array.from(hod.tests, (t) => t.status).sort(), ["graded", "replaced"]);
+});
+
+// GitHub stub for Part C: what the student's branch and main hold for the file.
+function github(ctx, state) {
+  ctx.UrlFetchApp.fetchAll = (reqs) => reqs.map((r) => {
+    const onBranch = /\?ref=/.test(r.url);
+    if (onBranch && state.branch === null) return { getResponseCode: () => 404, getContentText: () => "" };
+    const text = onBranch ? state.branch : state.main;
+    return { getResponseCode: () => 200, getContentText: () => text };
+  });
+}
+
+test("Part C: opens after Part B is submitted; not proctored; one task per student on their own branch; invented snippets are dropped", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
+  ok(call(ctx, "getCodingTest", B, lead));
+  assert.match(call(ctx, "getCodingTest", C, lead).error, /Part C opens after you submit Part B/);
+  assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.C.locked, true);
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
+  assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.C.locked, false);
+  const c = ok(call(ctx, "getCodingTest", C, lead));
+  assert.equal(c.proctored, false);
+  assert.equal(c.tasks.length, 1);
+  assert.equal(c.tasks[0].type, "mod");
+  assert.equal(c.tasks[0].branch, "stage3-" + LEAD_A03);
+  assert.equal(c.maxScore, 10);
+  assert.equal(ok(call(ctx, "reportCodingTabSwitch", { part: "C", reason: "tab" }, lead)).counted, false, "leaving the window is fine in Part C");
+  ok(call(ctx, "getCodingTest", B, member));
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, member));
+  const m = ok(call(ctx, "getCodingTest", C, member));
+  assert.notEqual(m.tasks[0].file, c.tasks[0].file, "teammates change different files");
+  assert.ok(["app.py", "store.py"].includes(m.tasks[0].file), "the invented ghost.py task is never given");
+});
+
+test("Part C: Verify reads the branch (missing, unchanged, changed); the push read at submit is marked by the AI", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const lead = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", B, lead));
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
+  const c = ok(call(ctx, "getCodingTest", C, lead));
+  const file = c.tasks[0].file, original = REPO.split("=== FILE " + file + " ===\n")[1].split("=== FILE")[0];
+  const state = { main: original, branch: null };
+  github(ctx, state);
+  let v = ok(call(ctx, "verifyModTask", C, lead));
+  assert.equal(v.ok, false);
+  assert.match(v.message, /not found on GitHub/);
+  state.branch = original + "\n";
+  v = ok(call(ctx, "verifyModTask", C, lead));
+  assert.equal(v.changed, false);
+  assert.match(v.message, /No change yet/);
+  state.branch = original.replace("return", "return  # changed\n    return");
+  v = ok(call(ctx, "verifyModTask", C, lead));
+  assert.equal(v.changed, true);
+  state.branch = "FINAL PUSHED VERSION\n" + original;
+  const done = ok(call(ctx, "submitCodingTest", { part: "C", answers: [] }, lead));
+  assert.equal(done.status, "graded");
+  assert.equal(done.score, 3.5);
+  assert.match(gas.lastGradePrompt, /MODIFY their real file[\s\S]*ORIGINAL code[\s\S]*FINAL PUSHED VERSION/, "the version read at submit is marked");
+  assert.match(done.verify.message, /Change found/);
+});
+
+test("Part C: no change on GitHub -> 0 without the AI, with the reason", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const lead = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", B, lead));
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
+  ok(call(ctx, "getCodingTest", C, lead));
+  github(ctx, { main: "same", branch: null });
+  const graded = gas.graded;
+  const done = ok(call(ctx, "submitCodingTest", { part: "C", answers: [] }, lead));
+  assert.equal(done.score, 0);
+  assert.equal(gas.graded, graded);
+  assert.match(done.grades[0].feedback, /No change found on GitHub: Branch stage3-/);
 });

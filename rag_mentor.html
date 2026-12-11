@@ -1364,7 +1364,7 @@
     const step = RAG_STATE.currentStep;
     if (step === "mcq") return !RAG_STATE.mcqSubmitted;
     if (step === "descriptive" || step === "descriptive_review") return !RAG_STATE.descSubmitted;
-    if (step === "coding") return Boolean(RAG_STATE.coding && RAG_STATE.coding.status === "in_progress");
+    if (step === "coding") return Boolean(RAG_STATE.coding && RAG_STATE.coding.status === "in_progress" && RAG_STATE.coding.proctored !== false); // Part C: not proctored
     return false;
   }
   window.isVivaTestInProgress_ = isTestInProgress;
@@ -2568,29 +2568,45 @@
     Promise.resolve(callServer("getCodingTestStatus", {}))
       .then(s => { RAG_STATE.codingStatus = s || { open: false }; })
       .catch(() => { RAG_STATE.codingStatus = { open: false }; })
-      .finally(() => { RAG_STATE.codingStatusLoading = false; if (!RAG_STATE.sessionActive && RAG_STATE.codingStatus.status) refreshMentorView(); });
+      .finally(() => { RAG_STATE.codingStatusLoading = false; if (!RAG_STATE.sessionActive && RAG_STATE.codingStatus.parts) refreshMentorView(); });
   }
 
+  // Stage 3 GitHub test: 3 separate parts (settings on the server, CT_PARTS_ in CodingTest.js).
+  const CODING_PART_INFO = {
+    A: { icon: "🧠", title: "Part A · Code understanding", badge: "10 MCQ · 10 min · 10 marks · no reattempt", text: "Questions on your team's GitHub code: its structure, files, data and design." },
+    B: { icon: "💻", title: "Part B · Repository coding", badge: "Answer any 2 of 3 · 45 min · 20 marks", text: "Write the algorithms your project uses (and a query on your tables); run them on the examples." },
+    C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks · not proctored", text: "Change a real piece of your code on your own branch, push it to GitHub and press Verify." }
+  };
+  window.startCodingPart = function (part) {
+    RAG_STATE.codingPart = part;
+    window.startAssessmentQuiz("coding", "coding");
+  };
   function renderRepoTestCard(hasData) {
     loadCodingStatus();
-    const s = RAG_STATE.codingStatus || {};
-    const done = s.status === "graded" || s.status === "submitted";
-    const label = s.status === "graded" ? `Result: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
-      : s.status === "in_progress" ? "Continue test →" : "Start GitHub Test (45 min)";
-    return `<div style="padding:22px;border:1.5px solid #ddd6fe;border-radius:14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:190px">
+    const parts = (RAG_STATE.codingStatus || {}).parts || {};
+    const graded = ["A", "B", "C"].filter(p => parts[p] && parts[p].status === "graded");
+    const total = graded.length === 3 ? `<div style="grid-column:1/-1;font-size:.9rem;font-weight:800;color:#4c1d95">GitHub test total: ${["A", "B", "C"].reduce((x, p) => x + Number(parts[p].score || 0), 0)} / 40</div>` : "";
+    return total + ["A", "B", "C"].map(p => {
+      const s = parts[p] || {}, info = CODING_PART_INFO[p];
+      const done = s.status === "graded" || s.status === "submitted";
+      const label = s.status === "graded" ? `Result: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
+        : s.status === "in_progress" ? "Continue →" : s.locked ? "🔒 Opens after you submit Part B" : `Start ${info.title.split(" · ")[0]} (${s.minutes || (p === "A" ? 10 : 45)} min)`;
+      const blocked = !s.status && s.locked;
+      return `<div style="padding:22px;border:1.5px solid #ddd6fe;border-radius:14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:190px">
       <div>
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-          <span style="font-size:1.6rem;line-height:1">💻</span>
-          <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">GitHub Repo Test</h3>
+          <span style="font-size:1.6rem;line-height:1">${info.icon}</span>
+          <h3 style="margin:0;font-size:1.1rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">${info.title}</h3>
         </div>
-        <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">10 MCQ + 1 of 3 Coding · 20 marks</span>
-        <div style="font-size:.82rem;color:#475569;margin-top:4px">Questions from your team's GitHub code: its logic, an algorithm (like hashing or shortest path) and a query on your tables.</div>
+        <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">${info.badge}</span>
+        <div style="font-size:.82rem;color:#475569;margin-top:4px">${info.text}</div>
       </div>
       <div style="padding-top:10px;border-top:1px solid #f1f5f9;margin-top:10px">
-        ${hasData ? `<button type="button" onclick="startAssessmentQuiz('coding', 'coding')" style="width:100%;padding:8px 14px;border-radius:8px;border:1.5px solid ${done ? "#16a34a" : "#7c3aed"};background:${done ? "#16a34a" : "#7c3aed"};color:#fff;font-size:.84rem;font-weight:700;cursor:pointer">${window.esc(label)}</button>`
+        ${hasData ? `<button type="button" ${blocked ? "disabled" : ""} onclick="startCodingPart('${p}')" style="width:100%;padding:8px 14px;border-radius:8px;border:1.5px solid ${blocked ? "#cbd5e1" : done ? "#16a34a" : "#7c3aed"};background:${blocked ? "#f1f5f9" : done ? "#16a34a" : "#7c3aed"};color:${blocked ? "#64748b" : "#fff"};font-size:.84rem;font-weight:700;cursor:${blocked ? "not-allowed" : "pointer"}">${window.esc(label)}</button>`
           : `<div style="text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px dashed #cbd5e1;color:#64748b;font-size:.82rem;font-weight:700">🔒 Stage Deliverables Required</div>`}
       </div>
     </div>`;
+    }).join("");
   }
 
   let codingTimer = null, codingDirty = false, codingSaving = false;
@@ -2615,7 +2631,7 @@
     const c = RAG_STATE.coding;
     if (!codingDirty || codingSaving || !c || c.status !== "in_progress") return;
     codingSaving = true; codingDirty = false;
-    try { await callServer("saveCodingAnswers", { answers: c.answers }); }
+    try { await callServer("saveCodingAnswers", { part: RAG_STATE.codingPart, answers: c.answers }); }
     catch (e) { codingDirty = true; }
     finally { codingSaving = false; }
   }
@@ -2630,9 +2646,10 @@
     refreshMentorView();
     try {
       const again = RAG_STATE.codingReattempt; RAG_STATE.codingReattempt = false;
-      const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { optKey: RAG_STATE.geminiKey || "" });
+      const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { part: RAG_STATE.codingPart, optKey: RAG_STATE.geminiKey || "" });
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
+      if (t.part) RAG_STATE.codingPart = t.part;
       RAG_STATE.tabSwitches = Number(t.tabSwitches || 0);
       RAG_STATE.tabSwitchLimit = Number(t.tabSwitchLimit || 3);
       RAG_STATE.codingStatus = null; // the sidebar shows the new status
@@ -2657,7 +2674,7 @@
 
   async function reportCodingSwitch(reason) {
     const c = RAG_STATE.coding;
-    const res = await callServer("reportCodingTabSwitch", { reason, answers: c ? c.answers : null, optKey: RAG_STATE.geminiKey || "" });
+    const res = await callServer("reportCodingTabSwitch", { part: RAG_STATE.codingPart, reason, answers: c ? c.answers : null, optKey: RAG_STATE.geminiKey || "" });
     RAG_STATE.tabSwitches = res.count;
     RAG_STATE.tabSwitchLimit = res.limit || 3;
     if (res.ended) {
@@ -2701,16 +2718,19 @@
     if (!timeOver) {
       const blank = (t, i) => !String(c.answers[i] || "").trim() || (t.type !== "mcq" && c.answers[i] === (t.starterCode || ""));
       const choices = c.tasks.map((t, i) => i).filter(i => c.tasks[i].choice);
-      const empty = c.tasks.filter((t, i) => !t.choice && blank(t, i)).length + (choices.length && choices.every(i => blank(c.tasks[i], i)) ? 1 : 0);
-      if (choices.filter(i => !blank(c.tasks[i], i)).length > 1 && !(await pgConfirm("You wrote more than one coding question. Only the FIRST one you wrote is marked. Submit anyway?", "Submit", "Keep working"))) return;
-      const ok = await pgConfirm((empty ? empty + " question(s) are not answered yet. " : "") + "Submit the GitHub test? You cannot change your answers afterwards.", "Submit", "Keep working");
+      const pick = choices.length ? Number(c.tasks[choices[0]].pick || 1) : 0, wrote = choices.filter(i => !blank(c.tasks[i], i)).length;
+      const empty = c.tasks.filter((t, i) => !t.choice && t.type !== "mod" && blank(t, i)).length + Math.max(0, pick - wrote);
+      if (wrote > pick && !(await pgConfirm(`You wrote ${wrote} coding questions. Only the FIRST ${pick} you wrote are marked. Submit anyway?`, "Submit", "Keep working"))) return;
+      const mod = c.tasks.find(t => t.type === "mod");
+      const ok = await pgConfirm((mod ? (c.verify && c.verify.changed ? "Your change was found on GitHub. When you submit, your branch is read once more and that version is marked. " : "Your change has NOT been verified on GitHub yet. ") : "") +
+        (empty ? empty + " question(s) are not answered yet. " : "") + "Submit " + (c.partName ? "Part " + c.part + " (" + c.partName + ")" : "the GitHub test") + "? You cannot change your answers afterwards.", "Submit", "Keep working");
       if (!ok) return;
     }
     RAG_STATE.codingSubmitting = true;
     stopCodingTimer();
     refreshMentorView();
     try {
-      const res = await callServer("submitCodingTest", { answers: c.answers, optKey: RAG_STATE.geminiKey || "" });
+      const res = await callServer("submitCodingTest", { part: RAG_STATE.codingPart, answers: c.answers, optKey: RAG_STATE.geminiKey || "" });
       res.answers = res.tasks.map((x, i) => (res.answers && res.answers[i]) || "");
       RAG_STATE.coding = res;
       RAG_STATE.currentStep = "coding_report";
@@ -2731,10 +2751,44 @@
   };
   window.refreshCodingResult = () => loadCodingTest(false);
   window.reattemptCodingTest = async function () {
-    if (!(await pgConfirm("Start your one reattempt of the GitHub test?\n\nYou get a new 45-minute test with the questions in a new order. The reattempt's score replaces this one.", "Start reattempt", "Cancel"))) return;
+    const c = RAG_STATE.coding || {};
+    if (!(await pgConfirm(`Start your one reattempt of Part ${c.part || ""}?\n\nYou get a new ${c.minutes || 45}-minute test. The reattempt's score replaces this one.`, "Start reattempt", "Cancel"))) return;
     RAG_STATE.codingReattempt = true;
-    window.startAssessmentQuiz("coding");
+    window.startCodingPart(c.part || RAG_STATE.codingPart);
   };
+
+  // Part C: read the student's branch on GitHub now.
+  window.codingVerify = async function () {
+    const c = RAG_STATE.coding;
+    if (!c || c.status !== "in_progress" || RAG_STATE.codingVerifying) return;
+    RAG_STATE.codingVerifying = true;
+    refreshMentorView();
+    try { c.verify = await callServer("verifyModTask", { part: "C" }); }
+    catch (e) { c.verify = { ok: false, message: String((e && e.message) || e) }; }
+    finally { RAG_STATE.codingVerifying = false; refreshMentorView(); }
+  };
+
+  function renderModTask(t) {
+    const c = RAG_STATE.coding, v = c.verify;
+    const step = (n, html) => `<div style="display:flex;gap:10px;margin-bottom:8px"><span style="flex:none;width:22px;height:22px;border-radius:999px;background:#7c3aed;color:#fff;font-size:.75rem;font-weight:800;display:flex;align-items:center;justify-content:center">${n}</span><div style="font-size:.88rem;color:#0f172a">${html}</div></div>`;
+    const code = x => `<code style="background:#0f172a;color:#e2e8f0;padding:2px 6px;border-radius:5px;font-size:.82rem">${window.esc(x)}</code>`;
+    return `<div>
+      <div style="font-size:.74rem;font-weight:800;letter-spacing:.04em;color:#64748b;margin-bottom:4px">CURRENT CODE · ${window.esc(t.file)}</div>
+      <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5;margin:0 0 12px;max-height:340px">${window.esc(t.snippet)}</pre>
+      ${t.hint ? `<div style="font-size:.84rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:12px">💡 ${window.esc(t.hint)}</div>` : ""}
+      <div style="border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#fff">
+        ${step(1, "Create your own branch: " + code("git checkout -b " + t.branch))}
+        ${step(2, "Make the change in " + code(t.file) + " in your editor.")}
+        ${step(3, "Commit and push: " + code("git commit -am \"Stage 3 Part C\"") + " then " + code("git push -u origin " + t.branch))}
+        ${step(4, "Press <b>Verify</b>. You can push again and Verify again until you submit; your branch is read once more when you submit.")}
+      </div>
+      <button type="button" class="btn primary" style="padding:8px 18px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingVerifying ? "disabled" : ""} onclick="codingVerify()">${RAG_STATE.codingVerifying ? "Reading GitHub…" : "✔ Verify on GitHub"}</button>
+      ${v ? `<div aria-live="polite" style="margin-top:10px;padding:10px 12px;border-radius:10px;font-size:.86rem;border:1px solid ${v.ok && v.changed ? "#bbf7d0" : "#fecaca"};background:${v.ok && v.changed ? "#f0fdf4" : "#fef2f2"};color:${v.ok && v.changed ? "#166534" : "#991b1b"}">
+        <b>${v.ok && v.changed ? "✓ " : "✗ "}${window.esc(v.message || "")}</b>${v.at ? `<div style="font-size:.76rem;color:#64748b;margin-top:2px">Checked ${window.esc(new Date(v.at).toLocaleTimeString())}</div>` : ""}
+        ${v.preview ? `<details style="margin-top:6px"><summary style="cursor:pointer;color:#334155">File on your branch</summary><pre style="margin:6px 0 0;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;max-height:300px;font-size:12px">${window.esc(v.preview)}</pre></details>` : ""}
+      </div>` : ""}
+    </div>`;
+  }
 
   // Problem statement extras, like LeetCode: examples and constraints.
   function renderProblemDetails(t) {
@@ -2798,7 +2852,7 @@
     RAG_STATE.codingRuns = RAG_STATE.codingRuns || {};
     refreshMentorView();
     try {
-      const res = await callServer("runCodingCode", { index: i, code: c.answers[i] || "" });
+      const res = await callServer("runCodingCode", { part: RAG_STATE.codingPart, index: i, code: c.answers[i] || "" });
       RAG_STATE.codingRuns[i] = { results: (res && res.results) || [] };
     } catch (e) {
       RAG_STATE.codingRuns[i] = { error: e.message || String(e), results: [] };
@@ -2835,30 +2889,30 @@
   function renderCodingScreen() {
     const c = RAG_STATE.coding;
     if (!c) return "";
-    setTimeout(mountCodingEditor, 0);
     const i = RAG_STATE.codingIndex || 0, t = c.tasks[i];
+    if (t.type !== "mod") setTimeout(mountCodingEditor, 0);
     const touched = k => String(c.answers[k] || "").trim() && (c.tasks[k].type === "mcq" || c.answers[k] !== (c.tasks[k].starterCode || ""));
     const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
     const isCode = t.type !== "mcq";
     return `<div style="max-width:${isCode ? 1280 : 1000}px;margin:12px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 GitHub Test · Question ${i + 1} of ${c.tasks.length}</h2>
+        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        ${c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
+        ${c.tasks.length < 2 ? "" : c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
       </div>
       <div style="${isCode ? "display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px;align-items:start" : ""}">
       <div style="${isCode ? "max-height:72vh;overflow:auto" : ""}">
       <div style="border:1.5px solid #ddd6fe;background:#faf5ff;border-radius:12px;padding:14px 16px;margin-bottom:10px">
         <div style="font-size:.78rem;font-weight:700;color:#6d28d9;margin-bottom:6px">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
-        ${t.choice ? `<div style="font-size:.82rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin-bottom:8px">Answer only ONE of the ${c.tasks.filter(x => x.choice).length} coding questions; only the first one you write is marked.</div>` : ""}
+        ${t.choice ? `<div style="font-size:.82rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin-bottom:8px">${Number(t.pick || 1) > 1 ? `Answer any ${t.pick} of these ${c.tasks.filter(x => x.choice).length} coding questions; only the first ${t.pick} you write are marked.` : `Answer only ONE of the ${c.tasks.filter(x => x.choice).length} coding questions; only the first one you write is marked.`}</div>` : ""}
         <div style="font-size:.95rem;color:#0f172a;line-height:1.6">${isCode ? formatTaskPrompt(t.prompt) : `<div style="white-space:pre-wrap">${window.esc(t.prompt)}</div>`}</div>
       </div>
-      ${t.type === "mcq" ? "" : renderProblemDetails(t)}
+      ${t.type === "mcq" || t.type === "mod" ? "" : renderProblemDetails(t)}
       </div>
       <div>
-      ${t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+      ${t.type === "mod" ? renderModTask(t) : t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
         ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:10px 14px;border-radius:10px;cursor:pointer;font-size:.92rem;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
       </div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <span style="font-size:.8rem;font-weight:800;color:#334155">&lt;/&gt; Code · ${window.esc(t.language || "")}</span>
@@ -2894,14 +2948,29 @@
     const esc = window.esc, num = x => Math.round(Number(x || 0) * 10) / 10;
     const g = i => (graded ? (c.grades[i] || {}) : {});
     const mcqs = c.tasks.map((t, i) => ({ t, i })).filter(x => x.t.type === "mcq");
-    const codes = c.tasks.map((t, i) => ({ t, i })).filter(x => x.t.type !== "mcq");
+    const codes = c.tasks.map((t, i) => ({ t, i })).filter(x => x.t.type === "code" || x.t.type === "sql");
+    const mods = c.tasks.map((t, i) => ({ t, i })).filter(x => x.t.type === "mod");
+    const pick = codes.length ? Number(codes[0].t.pick || 1) : 0;
     const written = codes.filter(x => String(c.answers[x.i] || "").trim() && c.answers[x.i] !== (x.t.starterCode || "") && g(x.i).feedback !== "Not chosen.");
-    const chosen = written.length ? written : codes.filter(x => g(x.i).feedback !== "Not chosen.").slice(0, 1);
+    const chosen = graded ? codes.filter(x => g(x.i).feedback !== "Not chosen.") : (written.length ? written : codes).slice(0, pick);
     const notChosen = codes.filter(x => chosen.indexOf(x) < 0);
     const mcqRight = mcqs.filter(x => Number(g(x.i).score) > 0).length;
     const mcqScore = mcqs.reduce((s, x) => s + Number(g(x.i).score || 0), 0);
     const codeScore = chosen.reduce((s, x) => s + Number(g(x.i).score || 0), 0);
-    const codeMax = codes.length ? Math.max(...codes.map(x => Number(x.t.marks || 0))) : 0;
+    const codeMax = codes.map(x => Number(x.t.marks || 0)).sort((a, b) => b - a).slice(0, pick).reduce((a, b) => a + b, 0);
+    const modScore = mods.reduce((s, x) => s + Number(g(x.i).score || 0), 0), modMax = mods.reduce((s, x) => s + Number(x.t.marks || 0), 0);
+    const modCard = ({ t, i }) => `<div style="${card};padding:16px 18px;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
+          <div style="font-weight:800;color:#0f172a">${esc(t.title)} <span style="font-size:.78rem;color:#64748b;font-weight:700">· branch ${esc(t.branch)}</span></div>
+          ${graded ? `<span style="font-size:1rem;font-weight:800;color:#6d28d9">${num(g(i).score)} / ${t.marks || 10}</span>` : ""}
+        </div>
+        <div style="font-size:.88rem;color:#334155;margin:6px 0;line-height:1.55">${formatTaskPrompt(t.prompt)}</div>
+        <details style="margin:6px 0"><summary style="cursor:pointer;font-size:.84rem;font-weight:700;color:#475569">Original code (${esc(t.file)})</summary>
+          <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:13px;margin:6px 0 0;max-height:300px">${esc(t.snippet)}</pre></details>
+        ${c.verify ? `<div style="margin-top:8px;padding:8px 12px;border-radius:10px;font-size:.85rem;background:${c.verify.ok && c.verify.changed ? "#f0fdf4" : "#fef2f2"};color:${c.verify.ok && c.verify.changed ? "#166534" : "#991b1b"}">${c.verify.ok && c.verify.changed ? "✓" : "✗"} ${esc(c.verify.message || "")}</div>
+          ${c.verify.preview ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:.84rem;font-weight:700;color:#475569">File on your branch (as marked)</summary><pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:12px;margin:6px 0 0;max-height:360px">${esc(c.verify.preview)}</pre></details>` : ""}` : ""}
+        ${g(i).feedback ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#f5f3ff;border:1px solid #ddd6fe;font-size:.88rem;color:#0f172a;line-height:1.5"><b style="color:#6d28d9">💬 Feedback</b><br>${esc(g(i).feedback)}</div>` : ""}
+      </div>`;
     const pct = graded && c.maxScore ? Math.round(100 * c.score / c.maxScore) : 0;
     const tone = pct >= 75 ? "#16a34a" : pct >= 50 ? "#d97706" : "#dc2626";
     const card = "background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 1px 3px rgba(15,23,42,.06)";
@@ -2946,7 +3015,7 @@
       </div>`;
     return `<div style="max-width:1000px;margin:16px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-        <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 GitHub Test result</h2>
+        <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + esc(c.partName || "") : "GitHub Test"} result</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${graded && c.reattemptsLeft > 0 ? `<button type="button" class="btn primary" style="background:#7c3aed;border-color:#7c3aed" onclick="reattemptCodingTest()">↻ Reattempt (${c.reattemptsLeft} left)</button>` : ""}
           <button type="button" class="btn secondary" onclick="closeCodingTest()">Back to AI Mentor</button>
@@ -2959,13 +3028,15 @@
         </div>
         <div style="height:8px;border-radius:999px;background:#f1f5f9;margin:12px 0 14px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${tone};border-radius:999px"></div></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
-          ${stat("MCQs", `${num(mcqScore)} / ${mcqs.length}`, `${mcqRight} of ${mcqs.length} correct`)}
+          ${mcqs.length ? stat("MCQs", `${num(mcqScore)} / ${mcqs.length}`, `${mcqRight} of ${mcqs.length} correct`) : ""}
+          ${mods.length ? stat("Modify and debug", `${num(modScore)} / ${modMax}`, c.verify && c.verify.changed ? "Change found on GitHub" : "No change found") : ""}
           ${codes.length ? stat("Coding", `${num(codeScore)} / ${codeMax}`, chosen.length ? "Answered: " + chosen.map(x => esc(x.t.title)).join(", ") : "No code written") : ""}
         </div>
       </div>` : `<div style="padding:14px 16px;border-radius:12px;background:#fef9c3;border:1px solid #fde68a;color:#713f12;margin-bottom:14px">⏳ Your answers were submitted and are being graded. Check again in a few minutes. <button type="button" class="btn secondary" style="margin-left:8px" onclick="refreshCodingResult()">Check again</button></div>`}
       ${c.proctorRemarks ? `<div style="padding:10px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;font-size:.85rem;color:#991b1b;margin-bottom:14px">⚠ ${esc(c.proctorRemarks)}</div>` : ""}
       ${codes.length ? `<h3 style="font-size:1rem;font-weight:800;color:#0f172a;margin:6px 0 10px">Coding</h3>${chosen.map(codeCard).join("")}
         ${notChosen.length ? `<div style="font-size:.84rem;color:#64748b;margin:-4px 0 16px">Not chosen: ${notChosen.map(x => esc(x.t.title)).join(", ")}</div>` : ""}` : ""}
+      ${mods.length ? mods.map(modCard).join("") : ""}
       ${mcqs.length ? `<h3 style="font-size:1rem;font-weight:800;color:#0f172a;margin:6px 0 10px">MCQs</h3>${mcqs.map(mcqCard).join("")}` : ""}
     </div>`;
   }
@@ -2973,8 +3044,9 @@
   window.startAssessmentQuiz = async function (personaId, mode) {
     leaveVivaTest();
     RAG_STATE.proctorAway = false;
-    RAG_STATE.proctorRulesOpen = !PROCTORING_PAUSED && isProctoredRole();
-    if (!PROCTORING_PAUSED && isProctoredRole()) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
+    const proctorThis = !PROCTORING_PAUSED && isProctoredRole() && !(personaId === "coding" && RAG_STATE.codingPart === "C");
+    RAG_STATE.proctorRulesOpen = proctorThis;
+    if (proctorThis) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
     if (personaId !== "coding") personaId = "systems";
 
     let projCheck = getProj();

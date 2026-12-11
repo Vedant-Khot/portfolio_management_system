@@ -2,6 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createGas } = require("./gas_harness");
 
+const REPO = "=== FILE app.py ===\ndef find(xs, t):\n    for i, x in enumerate(xs):\n        if x == t:\n            return i\n    return -1\n";
+const MOD = [{ file: "app.py", snippet: "def find(xs, t):\n    for i, x in enumerate(xs):\n        if x == t:\n            return i\n    return -1", instruction: "binary search", checks: ["sorted"], hint: "h", language: "Python" }];
+
 function setup() {
   const gas = createGas();
   const { ctx } = gas;
@@ -9,7 +12,7 @@ function setup() {
   ctx.getCohortProjects_ = () => Object.keys(links).map((id) => ({ team: { team_id: id } }));
   ctx.teamRepoUrl_ = (id) => links[ctx.resolveTeamId_(id)] || "";
   ctx.readTeamRepo_ = (id) => /private/.test(ctx.teamRepoUrl_(id)) ? { ok: false, error: "repository not found or private" }
-    : { ok: true, url: ctx.teamRepoUrl_(id), summary: "=== FILE app.py ===\ndef add(a,b): return a+b" };
+    : { ok: true, url: ctx.teamRepoUrl_(id), summary: REPO };
   ctx.geminiKeyCandidates_ = () => ["k".repeat(39)];
   ctx.ensureGraderTrigger_ = () => { gas.triggered = true; };
   gas.calls = [];
@@ -18,7 +21,7 @@ function setup() {
     gas.calls.push(payloads.length);
     return payloads.map(() => gas.fail ? { ok: false, error: "503 overloaded" } : { ok: true, text: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
       mcqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => ({ question: "Q" + n + " about add()", file: "app.py", options: ["a", "b", "c", "d"], correctIndex: 1 })),
-      codeTasks: [{ prompt: "hash", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "dijkstra", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "slots", starterCode: "", modelAnswer: "m", rubric: ["r"] }] }) }] } }] }) });
+      codeTasks: [{ prompt: "hash", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "dijkstra", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "slots", starterCode: "", modelAnswer: "m", rubric: ["r"] }], modTasks: MOD }) }] } }] }) });
   };
   return gas;
 }
@@ -36,7 +39,7 @@ test("HOD queues all teams; teams without a link are marked; one background run 
   assert.equal(r.remaining, 0);
   const byTeam = Object.fromEntries(ctx.getRepoQuestions_(HOD).teams.map((t) => [t.teamId, t]));
   assert.equal(byTeam["A-01"].status, "done");
-  assert.deepEqual(Array.from(byTeam["A-01"].questions, (q) => q.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "code"]);
+  assert.deepEqual(Array.from(byTeam["A-01"].questions, (q) => q.type), ["mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "mcq", "code", "code", "code", "mod"]);
   assert.equal(byTeam["A-01"].questions[0].file, "app.py");
   assert.equal(byTeam["B-10"].status, "error");
   assert.match(byTeam["B-10"].error, /private/);
@@ -78,7 +81,7 @@ test("code tasks ask for the team's own logic, never library work; older sets ar
   let made = 0;
   ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({
     mcqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
-    codeTasks: [{ prompt: "own logic 1", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "own logic 2", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "own logic 3", starterCode: "", modelAnswer: "m", rubric: ["r"] }] }) }; };
+    codeTasks: [{ prompt: "own logic 1", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "own logic 2", starterCode: "", modelAnswer: "m", rubric: ["r"] }, { prompt: "own logic 3", starterCode: "", modelAnswer: "m", rubric: ["r"] }], modTasks: MOD }) }; };
   const set = ctx.getTeamRepoTestSet_("A-01");
   assert.equal(made, 1, "old set rebuilt");
   assert.equal(set[10].prompt, "own logic 1");
@@ -100,7 +103,7 @@ test("questions check the code against the team's own requirements and design; r
   let made = 0;
   ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({
     mcqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ area: "Key file", question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 })),
-    codeTasks: [{ prompt: "c1", modelAnswer: "m", rubric: ["r"], starterCode: "" }, { prompt: "c2", modelAnswer: "m", rubric: ["r"], starterCode: "" }, { prompt: "c3", modelAnswer: "m", rubric: ["r"], starterCode: "" }] }) }; };
+    codeTasks: [{ prompt: "c1", modelAnswer: "m", rubric: ["r"], starterCode: "" }, { prompt: "c2", modelAnswer: "m", rubric: ["r"], starterCode: "" }, { prompt: "c3", modelAnswer: "m", rubric: ["r"], starterCode: "" }], modTasks: MOD }) }; };
   const set = ctx.getTeamRepoTestSet_("A-01");
   assert.equal(made, 1);
   assert.equal(set[0].title, "MCQ 1 · Key file");
@@ -111,10 +114,31 @@ test("project with a SQL database: 2 code + 1 SQL choice (run on SQLite); withou
   assert.match(ctx.rqPrompt_("A-01", { summary: "x" }), /ONLY IF the project uses a SQL database[\s\S]*SQLite 3[\s\S]*make 3 code tasks and NO sqlTask/);
   const mcqs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 }));
   const c = (p) => ({ prompt: p, starterCode: "", modelAnswer: "m", rubric: ["r"] });
-  const withSql = ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")], sqlTask: c("count orders") });
-  assert.deepEqual(Array.from(withSql.slice(10), (t) => t.type), ["code", "code", "sql"]);
+  const withSql = ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")], sqlTask: c("count orders"), modTasks: MOD }, REPO);
+  assert.deepEqual(Array.from(withSql.slice(10), (t) => t.type), ["code", "code", "sql", "mod"]);
   assert.equal(withSql[12].choice, true);
   assert.equal(ctx.compilerFor_(withSql[12].language), "sqlite-3");
-  assert.deepEqual(Array.from(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b"), c("c")] }).slice(10), (t) => t.type), ["code", "code", "code"]);
-  assert.equal(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")] }), null, "no SQL and only 2 code: incomplete");
+  assert.deepEqual(Array.from(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b"), c("c")], modTasks: MOD }, REPO).slice(10), (t) => t.type), ["code", "code", "code", "mod"]);
+  assert.equal(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")], modTasks: MOD }, REPO), null, "no SQL and only 2 code: incomplete");
+});
+
+test("Part C tasks: modify a real snippet; invented snippets are dropped; B tasks are 'any 2 of 3'; rules-7 sets are rebuilt", () => {
+  const gas = setup(), { ctx } = gas;
+  assert.match(ctx.rqPrompt_("A-01", { summary: "x" }), /'modTasks'[\s\S]*COPIED EXACTLY[\s\S]*binary search with a linear search/);
+  const mcqs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 }));
+  const c = (p) => ({ prompt: p, starterCode: "", modelAnswer: "m", rubric: ["r"] });
+  const set = ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b"), c("c")], modTasks: MOD }, REPO);
+  assert.equal(set[13].type, "mod");
+  assert.equal(set[13].prompt, "binary search");
+  assert.equal(set[13].snippet, MOD[0].snippet);
+  assert.equal(set[10].pick, 2);
+  const invented = [{ file: "x.py", snippet: "def nope():\n    made = 1\n    up = 2\n    return made + up", instruction: "x" }];
+  assert.equal(ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b"), c("c")], modTasks: invented }, REPO), null, "no real snippet: set incomplete");
+  ctx.ensureRepoQuestionsTable_();
+  ctx.rqSave_("A-01", { status: "done", questionsJson: JSON.stringify([...Array(10)].map(() => ({ type: "mcq" })).concat([{ type: "code", rules: 7 }, { type: "code" }, { type: "code" }])) });
+  let made = 0;
+  ctx.callGeminiApiCascade_ = () => { made++; return { text: JSON.stringify({ mcqs, codeTasks: [c("a"), c("b"), c("c")], modTasks: MOD }) }; };
+  assert.equal(ctx.getTeamRepoTestSet_("A-01").length, 14);
+  ctx.getTeamRepoTestSet_("A-01");
+  assert.equal(made, 1, "rebuilt once, then reused");
 });

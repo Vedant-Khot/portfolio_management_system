@@ -1,6 +1,7 @@
 /**
- * Stage 3 GitHub test sets (one per team): 10 MCQ + 3 coding choices, the student answers ONE (run on onlinecompiler.io):
- * 2 code + 1 SQL when the project uses a SQL database, else 3 code., made from the team's repo and checked
+ * Stage 3 GitHub test sets (one per team), used by the 3 parts in CodingTest.js: A = 10 MCQ; B = 3 coding choices, the student
+ * answers any 2 (run on onlinecompiler.io; 2 code + 1 SQL when the project uses a SQL database, else 3 code); C = 4 'modify this real
+ * snippet' tasks (one per student). Made from the team's repo and checked
  * against their own Stage 1 requirements and Stage 2 design (which requirement is in which file; does the code match the design).
  * The HOD can queue teams (the background grader, runVivaGrader, makes RQ_BATCH_ per run in one parallel AI call);
  * a student opening the test first makes it on the spot. Only the set is stored (one row per team).
@@ -50,13 +51,14 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10; // 10 MCQ x 1 + ONE chosen code question x 10 = 20
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 8; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
+// RQ_RULES_: bump when the set's shape changes, so saved sets are rebuilt
 
 function rqStageDoc_(teamId, stage) {
   try { return String((getStageSpecificPortfolioPayload_(teamId, stage) || {}).text || "").slice(0, 6000); } catch (e) { return ""; }
 }
 
-function rqPrompt_(teamId, repo, avoid) {
+function rqPrompt_(teamId, repo) {
   var req = rqStageDoc_(teamId, 1), design = rqStageDoc_(teamId, 2);
   return "You are setting the Stage 3 (Implementation) GitHub test for a 5th-semester B.E. CSE (AI) project team (" + teamId + ").\n" +
     "The test checks whether their CODE matches what THEY WROTE: which requirement is implemented in which file, and whether the architecture/design matches the code.\n\n" +
@@ -95,19 +97,23 @@ function rqPrompt_(teamId, repo, avoid) {
     "(a filter, join, group by or count). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
     "+ a comment '-- write your query below'; 'examples' = 1 example with input '' and 'output' = EXACTLY what SQLite prints for the correct query (columns separated by |, one row per line, no header); " +
     "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
-    "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English." +
-    (avoid ? "\n\nThis set is for ANOTHER student of the same team. Teammates already got the questions below: make EVERY question and code task DIFFERENT " +
-      "(other files, other functions, other requirements, other algorithms; same 10 areas and rules):\n" + String(avoid).slice(0, 6000) : "");
+    "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.\n" +
+    "4. " + RQ_MOD_ + " 'modTasks' (each student gets one and changes THEIR REAL FILE on GitHub), each on a DIFFERENT file or function: 'file' = the exact path shown above; " +
+    "'snippet' = 10-30 lines COPIED EXACTLY, character for character, from that file in the repository text above (no edits, no '...'); " +
+    "'instruction' = ONE simple change to that code, e.g. replace the binary search with a linear search (or the reverse), change the sort to another sort, " +
+    "store the items in a dict/map instead of a list, change a value's data type (int to float, string to date), add a missing check or edge case, " +
+    "or fix a bug you describe; it must be doable in 15-20 minutes and must not need new libraries; " +
+    "'checks' = 2-3 short points the changed code must meet; 'hint' = one short hint; 'language' = the file's language.";
 }
 
-function rqPayload_(teamId, repo, avoid) {
+function rqPayload_(teamId, repo) {
   var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
     starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
     examples: { type: "ARRAY", items: { type: "OBJECT", properties: { input: { type: "STRING" }, output: { type: "STRING" }, explanation: { type: "STRING" } } } },
     constraints: { type: "ARRAY", items: { type: "STRING" } } },
     required: ["prompt", "starterCode", "modelAnswer", "rubric"] };
   return {
-    contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo, avoid) }] }],
+    contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo) }] }],
     generationConfig: {
       responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: {
@@ -115,14 +121,24 @@ function rqPayload_(teamId, repo, avoid) {
           options: { type: "ARRAY", items: { type: "STRING" } }, correctIndex: { type: "INTEGER" }, explanation: { type: "STRING" } },
           required: ["question", "options", "correctIndex"] } },
         codeTasks: { type: "ARRAY", items: task },
-        sqlTask: task
-      }, required: ["mcqs", "codeTasks"] }
+        sqlTask: task,
+        modTasks: { type: "ARRAY", items: { type: "OBJECT", properties: { file: { type: "STRING" }, snippet: { type: "STRING" }, instruction: { type: "STRING" },
+          checks: { type: "ARRAY", items: { type: "STRING" } }, hint: { type: "STRING" }, language: { type: "STRING" } }, required: ["file", "snippet", "instruction"] } }
+      }, required: ["mcqs", "codeTasks", "modTasks"] }
     }
   };
 }
 
-/** AI reply -> the 10 test items (7 mcq, 2 code, 1 sql), or null when anything is missing. */
-function rqNormalize_(raw) {
+/** A Part C snippet must really be in the repository text (80% of its lines), so students change code that exists. */
+function rqSnippetInRepo_(snippet, repoText) {
+  var hay = String(repoText || "").replace(/\s+/g, " ");
+  var lines = String(snippet || "").split("\n").map(function (l) { return l.replace(/\s+/g, " ").trim(); }).filter(function (l) { return l.length > 3; });
+  if (lines.length < 3) return false;
+  return lines.filter(function (l) { return hay.indexOf(l) !== -1; }).length >= 0.8 * lines.length;
+}
+
+/** AI reply -> 10 mcq + 3 code/sql (pick 2) + 1-4 mod tasks, or null when anything is missing. */
+function rqNormalize_(raw, repoText) {
   raw = raw || {};
   var mcqs = (raw.mcqs || []).filter(function (m) {
     var ci = Number(m && m.correctIndex);
@@ -134,32 +150,30 @@ function rqNormalize_(raw) {
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
       starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
-      rules: 7, choice: true, // 7 = algorithm-focused code tasks; 10 MCQ + pick 1 of 3 runnable (code, or 2 code + SQL); older sets are rebuilt
+      rules: RQ_RULES_, choice: true, pick: RQ_PICK_,
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: expectedOutput_(e.output), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
   var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
   var sql = raw.sqlTask && raw.sqlTask.prompt ? task(raw.sqlTask, "sql", "SQL query", RQ_CODE_MARKS_) : null;
   if (sql) codes = codes.slice(0, RQ_CODE_ - 1).concat([sql]); // project uses SQL: 2 code + 1 SQL
-  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; })) return null;
-  return mcqs.concat(codes);
+  var mods = (raw.modTasks || []).filter(function (m) {
+    return m && m.file && m.instruction && rqSnippetInRepo_(m.snippet, repoText);
+  }).slice(0, RQ_MOD_).map(function (m) {
+    return { type: "mod", title: "Modify " + String(m.file).split("/").pop(), file: String(m.file), snippet: String(m.snippet), prompt: String(m.instruction),
+      rubric: (m.checks || []).map(String).slice(0, 4), hint: String(m.hint || ""), language: String(m.language || ""), marks: RQ_CODE_MARKS_, rules: RQ_RULES_ };
+  });
+  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || !mods.length) return null;
+  return mcqs.concat(codes, mods);
 }
 
 /** The team's Stage 3 test set: the saved one, or made now (a student opening the test before the HOD queued it). */
-/** Short list of a set's questions, so the next teammate's set can avoid them. */
-function rqSummary_(items) {
-  return (items || []).map(function (q) { return "- " + String(q.title || "") + ": " + String(q.prompt || "").slice(0, 160).replace(/\s+/g, " "); }).join("\n");
-}
-
-/** avoid: questions teammates already got. Then a new set is made for this student (not saved for the team). */
-function getTeamRepoTestSet_(teamId, optKey, avoid) {
+function getTeamRepoTestSet_(teamId, optKey) {
   ensureRepoQuestionsTable_();
   var tid = resolveTeamId_(teamId);
   var row = rqRow_(tid);
   var saved = row && row.status === "done" ? parseJsonOr_(row.questionsJson, []) : [];
-  var savedOk = saved.length === RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === 7;
-  if (savedOk && !avoid) return saved;
-  if (savedOk) avoid = rqSummary_(saved) + "\n" + avoid;
+  if (saved.length > RQ_MCQ_ + RQ_CODE_ && saved[0].type === "mcq" && saved[RQ_MCQ_].rules === RQ_RULES_) return saved;
   var repo = readTeamRepo_(tid);
   if (!repo.ok) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +
@@ -168,10 +182,9 @@ function getTeamRepoTestSet_(teamId, optKey, avoid) {
   var keys = geminiKeyCandidates_(optKey, tid, true), lastErr = "no Gemini API key available";
   for (var k = 0; k < keys.length && k < 4; k++) {
     try {
-      var res = callGeminiApiCascade_(rqPayload_(tid, repo, avoid), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
-      var items = rqNormalize_(parseGeminiJson_(res.text));
+      var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
+      var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary);
       if (items) {
-        if (avoid) return items;
         rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
         return items;
       }
@@ -199,7 +212,7 @@ function processRepoQuestionQueue_(deadline) {
       ready.map(function () { return { ok: false, error: "no Gemini API key available" }; });
     ready.forEach(function (x, i) {
       var res = results[i], items = null;
-      try { if (res.ok) items = rqNormalize_(parseGeminiJson_(res.text)); } catch (e) {}
+      try { if (res.ok) items = rqNormalize_(parseGeminiJson_(res.text), x.repo.summary); } catch (e) {}
       if (items) {
         rqSave_(x.teamId, { status: "done", error: "", attempts: x.attempts, repoUrl: x.repo.url, questionsJson: JSON.stringify(items) });
         done++;
