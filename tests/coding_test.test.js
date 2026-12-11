@@ -261,12 +261,12 @@ test("Part C: opens after Part B is submitted; not proctored; one task per stude
   ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
   assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.C.locked, false);
   const c = ok(call(ctx, "getCodingTest", C, lead));
-  assert.equal(c.proctored, false);
+  assert.equal(c.proctored, true);
   assert.equal(c.tasks.length, 1);
   assert.equal(c.tasks[0].type, "mod");
   assert.equal(c.tasks[0].starterCode, c.tasks[0].snippet, "the student edits the real snippet");
   assert.equal(c.maxScore, 10);
-  assert.equal(ok(call(ctx, "reportCodingTabSwitch", { part: "C", reason: "tab" }, lead)).counted, false, "leaving the window is fine in Part C");
+  assert.equal(ok(call(ctx, "reportCodingTabSwitch", { part: "C", reason: "tab" }, lead)).counted, true, "Part C is proctored too");
   assert.match(call(ctx, "runCodingCode", { part: "C", index: 0, code: "x" }, lead).error, /Only code questions/);
   ok(call(ctx, "getCodingTest", B, member));
   ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, member));

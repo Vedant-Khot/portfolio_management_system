@@ -5205,7 +5205,7 @@ window.toggleTheme = function () {
     const tabBtn = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" onclick="setGithubTab('${id}')" style="padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;border:1.5px solid ${tab === id ? "#2563eb" : "#cbd5e1"};background:${tab === id ? "#2563eb" : "#fff"};color:${tab === id ? "#fff" : "#0f172a"}">${label}</button>`;
     return `<div style="max-width:1200px;margin:0 auto;padding:24px 20px">
       <h1 style="margin:0 0 4px;font-size:1.5rem;font-weight:800">GitHub Repo Test</h1>
-      <p style="margin:0 0 16px;color:#475569">Stage 3 has 3 separate parts from each team's GitHub code: A 10 MCQs (10 min, 10 marks), B 3 coding questions, answer any 2 (45 min, 20 marks), C change a real snippet of their code in the test editor, checked by AI (45 min, 10 marks, not proctored). Total 40.</p>
+      <p style="margin:0 0 16px;color:#475569">Stage 3 has 3 separate parts from each team's GitHub code: A 10 MCQs (10 min, 10 marks), B 3 coding questions, answer any 2 (45 min, 20 marks), C change a real snippet of their code in the test editor, checked by AI (45 min, 10 marks). Total 40.</p>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
         <div role="tablist" style="display:flex;gap:8px">${tabBtn("sets", "🧠 Test Sets")}${tabBtn("results", "💻 Student Results")}</div>
         <input id="githubSearchBox" type="search" aria-label="Search by team, student or USN" placeholder="Search team, student or USN…" value="${esc(st.ghQuery || "")}" oninput="handleGithubSearch(this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;min-width:260px;font-size:13px">

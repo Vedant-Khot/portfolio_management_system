@@ -1364,7 +1364,7 @@
     const step = RAG_STATE.currentStep;
     if (step === "mcq") return !RAG_STATE.mcqSubmitted;
     if (step === "descriptive" || step === "descriptive_review") return !RAG_STATE.descSubmitted;
-    if (step === "coding") return Boolean(RAG_STATE.coding && RAG_STATE.coding.status === "in_progress" && RAG_STATE.coding.proctored !== false); // Part C: not proctored
+    if (step === "coding") return Boolean(RAG_STATE.coding && RAG_STATE.coding.status === "in_progress" && RAG_STATE.coding.proctored !== false); // a part set to proctored:false in CT_PARTS_
     return false;
   }
   window.isVivaTestInProgress_ = isTestInProgress;
@@ -2584,7 +2584,7 @@
   const CODING_PART_INFO = {
     A: { icon: "🧠", title: "Part A · Code understanding", badge: "10 MCQ · 10 min · 10 marks · no reattempt", text: "Questions on your team's GitHub code: its structure, files, data and design." },
     B: { icon: "💻", title: "Part B · Repository coding", badge: "Answer any 2 of 3 · 45 min · 20 marks", text: "Write the algorithms your project uses (and a query on your tables); run them on the examples." },
-    C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks · not proctored", text: "Change a real piece of your project's code in the editor: a different algorithm, data type or a fix." }
+    C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks", text: "Change a real piece of your project's code in the editor: a different algorithm, data type or a fix." }
   };
   window.startCodingPart = function (part) {
     RAG_STATE.codingPart = part;
@@ -3046,7 +3046,7 @@
   window.startAssessmentQuiz = async function (personaId, mode) {
     leaveVivaTest();
     RAG_STATE.proctorAway = false;
-    const proctorThis = !PROCTORING_PAUSED && isProctoredRole() && !(personaId === "coding" && RAG_STATE.codingPart === "C");
+    const proctorThis = !PROCTORING_PAUSED && isProctoredRole();
     RAG_STATE.proctorRulesOpen = proctorThis;
     if (proctorThis) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
     if (personaId !== "coding") personaId = "systems";

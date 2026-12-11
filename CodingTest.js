@@ -14,7 +14,7 @@ var CT_MINUTES_ = 45;                      // old combined tests (no part)
 var CT_PARTS_ = {
   A: { name: "Code understanding", minutes: 10, proctored: true, attempts: 1 },
   B: { name: "Repository coding", minutes: 45, proctored: true, attempts: 2 },
-  C: { name: "Modify and debug", minutes: 45, proctored: false, attempts: 2 }
+  C: { name: "Modify and debug", minutes: 45, proctored: true, attempts: 2 }
 };
 function ctPart_(p) { p = String(p || "").trim().toUpperCase(); return CT_PARTS_[p] ? p : ""; }
 function partCfg_(row) { return CT_PARTS_[row && row.part] || { name: "Old combined test", minutes: CT_MINUTES_, proctored: true, attempts: 2 }; }

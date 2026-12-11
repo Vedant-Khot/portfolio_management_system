@@ -151,7 +151,7 @@ test("the rules banner is shown on the MCQ, descriptive and review screens", () 
   assert.match(MENTOR_SRC, /proctored\(\(\) => renderSequentialDescriptiveScreen/);
   assert.match(MENTOR_SRC, /proctored\(\(\) => renderDescriptiveReviewScreen/);
   assert.match(MENTOR_SRC, /Warnings: \$\{n\} \/ \$\{limit\}/);
-  assert.match(MENTOR_SRC, /const proctorThis = !PROCTORING_PAUSED && isProctoredRole\(\) && !\(personaId === "coding" && RAG_STATE\.codingPart === "C"\);\s*RAG_STATE\.proctorRulesOpen = proctorThis;/, "the rules popup opens when a quiz starts (not for Part C)");
+  assert.match(MENTOR_SRC, /const proctorThis = !PROCTORING_PAUSED && isProctoredRole\(\);\s*RAG_STATE\.proctorRulesOpen = proctorThis;/, "the rules popup opens when a quiz starts");
   assert.match(MENTOR_SRC, /RAG_STATE\.proctorRulesOpen \? proctorRulesPopup\(\)/);
   assert.doesNotMatch(MENTOR_SRC, /<b>🔒 Test rules:<\/b>/, "the long rules line is no longer in the header");
 });
