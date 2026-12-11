@@ -251,17 +251,7 @@ test("Part B: one reattempt after grading; the old one is kept as replaced, the 
   assert.deepEqual(Array.from(hod.tests, (t) => t.status).sort(), ["graded", "replaced"]);
 });
 
-// GitHub stub for Part C: what the student's branch and main hold for the file.
-function github(ctx, state) {
-  ctx.UrlFetchApp.fetchAll = (reqs) => reqs.map((r) => {
-    const onBranch = /\?ref=/.test(r.url);
-    if (onBranch && state.branch === null) return { getResponseCode: () => 404, getContentText: () => "" };
-    const text = onBranch ? state.branch : state.main;
-    return { getResponseCode: () => 200, getContentText: () => text };
-  });
-}
-
-test("Part C: opens after Part B is submitted; not proctored; one task per student on their own branch; invented snippets are dropped", () => {
+test("Part C: opens after Part B is submitted; not proctored; one task per student, the editor starts with the real snippet; invented snippets are dropped", () => {
   const gas = setup();
   const { ctx } = gas;
   const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
@@ -274,55 +264,31 @@ test("Part C: opens after Part B is submitted; not proctored; one task per stude
   assert.equal(c.proctored, false);
   assert.equal(c.tasks.length, 1);
   assert.equal(c.tasks[0].type, "mod");
-  assert.equal(c.tasks[0].branch, "stage3-" + LEAD_A03);
+  assert.equal(c.tasks[0].starterCode, c.tasks[0].snippet, "the student edits the real snippet");
   assert.equal(c.maxScore, 10);
   assert.equal(ok(call(ctx, "reportCodingTabSwitch", { part: "C", reason: "tab" }, lead)).counted, false, "leaving the window is fine in Part C");
+  assert.match(call(ctx, "runCodingCode", { part: "C", index: 0, code: "x" }, lead).error, /Only code questions/);
   ok(call(ctx, "getCodingTest", B, member));
   ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, member));
   const m = ok(call(ctx, "getCodingTest", C, member));
-  assert.notEqual(m.tasks[0].file, c.tasks[0].file, "teammates change different files");
+  assert.notEqual(m.tasks[0].file, c.tasks[0].file, "teammates change different code");
   assert.ok(["app.py", "store.py"].includes(m.tasks[0].file), "the invented ghost.py task is never given");
 });
 
-test("Part C: Verify reads the branch (missing, unchanged, changed); the push read at submit is marked by the AI", () => {
+test("Part C: the changed code is marked by the AI against the original; unchanged code gets 0 without the AI", () => {
   const gas = setup();
   const { ctx } = gas;
   const lead = login(ctx, LEAD_A03);
   ok(call(ctx, "getCodingTest", B, lead));
   ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
   const c = ok(call(ctx, "getCodingTest", C, lead));
-  const file = c.tasks[0].file, original = REPO.split("=== FILE " + file + " ===\n")[1].split("=== FILE")[0];
-  const state = { main: original, branch: null };
-  github(ctx, state);
-  let v = ok(call(ctx, "verifyModTask", C, lead));
-  assert.equal(v.ok, false);
-  assert.match(v.message, /not found on GitHub/);
-  state.branch = original + "\n";
-  v = ok(call(ctx, "verifyModTask", C, lead));
-  assert.equal(v.changed, false);
-  assert.match(v.message, /No change yet/);
-  state.branch = original.replace("return", "return  # changed\n    return");
-  v = ok(call(ctx, "verifyModTask", C, lead));
-  assert.equal(v.changed, true);
-  state.branch = "FINAL PUSHED VERSION\n" + original;
-  const done = ok(call(ctx, "submitCodingTest", { part: "C", answers: [] }, lead));
-  assert.equal(done.status, "graded");
-  assert.equal(done.score, 3.5);
-  assert.match(gas.lastGradePrompt, /MODIFY their real file[\s\S]*ORIGINAL code[\s\S]*FINAL PUSHED VERSION/, "the version read at submit is marked");
-  assert.match(done.verify.message, /Change found/);
-});
-
-test("Part C: no change on GitHub -> 0 without the AI, with the reason", () => {
-  const gas = setup();
-  const { ctx } = gas;
-  const lead = login(ctx, LEAD_A03);
-  ok(call(ctx, "getCodingTest", B, lead));
-  ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
-  ok(call(ctx, "getCodingTest", C, lead));
-  github(ctx, { main: "same", branch: null });
   const graded = gas.graded;
-  const done = ok(call(ctx, "submitCodingTest", { part: "C", answers: [] }, lead));
+  let done = ok(call(ctx, "submitCodingTest", { part: "C", answers: [c.tasks[0].snippet.replace(/\n/g, "\n  ")] }, lead));
   assert.equal(done.score, 0);
-  assert.equal(gas.graded, graded);
-  assert.match(done.grades[0].feedback, /No change found on GitHub: Branch stage3-/);
+  assert.equal(gas.graded, graded, "unchanged (spaces only): no AI call");
+  assert.equal(done.grades[0].feedback, "The code was not changed.");
+  done = ok(call(ctx, "reattemptCodingTest", C, lead));
+  done = ok(call(ctx, "submitCodingTest", { part: "C", answers: ["MY CHANGED VERSION\n" + done.tasks[0].snippet] }, lead));
+  assert.equal(done.score, 3.5);
+  assert.match(gas.lastGradePrompt, /MODIFY code from their file[\s\S]*ORIGINAL code[\s\S]*THE STUDENT'S CHANGED CODE:\nMY CHANGED VERSION/);
 });

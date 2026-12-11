@@ -2584,7 +2584,7 @@
   const CODING_PART_INFO = {
     A: { icon: "🧠", title: "Part A · Code understanding", badge: "10 MCQ · 10 min · 10 marks · no reattempt", text: "Questions on your team's GitHub code: its structure, files, data and design." },
     B: { icon: "💻", title: "Part B · Repository coding", badge: "Answer any 2 of 3 · 45 min · 20 marks", text: "Write the algorithms your project uses (and a query on your tables); run them on the examples." },
-    C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks · not proctored", text: "Change a real piece of your code on your own branch, push it to GitHub and press Verify." }
+    C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks · not proctored", text: "Change a real piece of your project's code in the editor: a different algorithm, data type or a fix." }
   };
   window.startCodingPart = function (part) {
     RAG_STATE.codingPart = part;
@@ -2731,7 +2731,8 @@
       const empty = c.tasks.filter((t, i) => !t.choice && t.type !== "mod" && blank(t, i)).length + Math.max(0, pick - wrote);
       if (wrote > pick && !(await pgConfirm(`You wrote ${wrote} coding questions. Only the FIRST ${pick} you wrote are marked. Submit anyway?`, "Submit", "Keep working"))) return;
       const mod = c.tasks.find(t => t.type === "mod");
-      const ok = await pgConfirm((mod ? (c.verify && c.verify.changed ? "Your change was found on GitHub. When you submit, your branch is read once more and that version is marked. " : "Your change has NOT been verified on GitHub yet. ") : "") +
+      const unchanged = mod && String(c.answers[0] || "").replace(/\s+/g, "") === String(mod.snippet || "").replace(/\s+/g, "");
+      const ok = await pgConfirm((unchanged ? "You have not changed the code yet. " : "") +
         (empty ? empty + " question(s) are not answered yet. " : "") + "Submit " + (c.partName ? "Part " + c.part + " (" + c.partName + ")" : "the GitHub test") + "? You cannot change your answers afterwards.", "Submit", "Keep working");
       if (!ok) return;
     }
@@ -2765,39 +2766,6 @@
     RAG_STATE.codingReattempt = true;
     window.startCodingPart(c.part || RAG_STATE.codingPart);
   };
-
-  // Part C: read the student's branch on GitHub now.
-  window.codingVerify = async function () {
-    const c = RAG_STATE.coding;
-    if (!c || c.status !== "in_progress" || RAG_STATE.codingVerifying) return;
-    RAG_STATE.codingVerifying = true;
-    refreshMentorView();
-    try { c.verify = await callServer("verifyModTask", { part: "C" }); }
-    catch (e) { c.verify = { ok: false, message: String((e && e.message) || e) }; }
-    finally { RAG_STATE.codingVerifying = false; refreshMentorView(); }
-  };
-
-  function renderModTask(t) {
-    const c = RAG_STATE.coding, v = c.verify;
-    const step = (n, html) => `<div style="display:flex;gap:10px;margin-bottom:8px"><span style="flex:none;width:22px;height:22px;border-radius:999px;background:#7c3aed;color:#fff;font-size:.75rem;font-weight:800;display:flex;align-items:center;justify-content:center">${n}</span><div style="font-size:.88rem;color:#0f172a">${html}</div></div>`;
-    const code = x => `<code style="background:#0f172a;color:#e2e8f0;padding:2px 6px;border-radius:5px;font-size:.82rem">${window.esc(x)}</code>`;
-    return `<div>
-      <div style="font-size:.74rem;font-weight:800;letter-spacing:.04em;color:#64748b;margin-bottom:4px">CURRENT CODE · ${window.esc(t.file)}</div>
-      <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5;margin:0 0 12px;max-height:340px">${window.esc(t.snippet)}</pre>
-      ${t.hint ? `<div style="font-size:.84rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:12px">💡 ${window.esc(t.hint)}</div>` : ""}
-      <div style="border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#fff">
-        ${step(1, "Create your own branch: " + code("git checkout -b " + t.branch))}
-        ${step(2, "Make the change in " + code(t.file) + " in your editor.")}
-        ${step(3, "Commit and push: " + code("git commit -am \"Stage 3 Part C\"") + " then " + code("git push -u origin " + t.branch))}
-        ${step(4, "Press <b>Verify</b>. You can push again and Verify again until you submit; your branch is read once more when you submit.")}
-      </div>
-      <button type="button" class="btn primary" style="padding:8px 18px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingVerifying ? "disabled" : ""} onclick="codingVerify()">${RAG_STATE.codingVerifying ? "Reading GitHub…" : "✔ Verify on GitHub"}</button>
-      ${v ? `<div aria-live="polite" style="margin-top:10px;padding:10px 12px;border-radius:10px;font-size:.86rem;border:1px solid ${v.ok && v.changed ? "#bbf7d0" : "#fecaca"};background:${v.ok && v.changed ? "#f0fdf4" : "#fef2f2"};color:${v.ok && v.changed ? "#166534" : "#991b1b"}">
-        <b>${v.ok && v.changed ? "✓ " : "✗ "}${window.esc(v.message || "")}</b>${v.at ? `<div style="font-size:.76rem;color:#64748b;margin-top:2px">Checked ${window.esc(new Date(v.at).toLocaleTimeString())}</div>` : ""}
-        ${v.preview ? `<details style="margin-top:6px"><summary style="cursor:pointer;color:#334155">File on your branch</summary><pre style="margin:6px 0 0;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;max-height:300px;font-size:12px">${window.esc(v.preview)}</pre></details>` : ""}
-      </div>` : ""}
-    </div>`;
-  }
 
   // Problem statement extras, like LeetCode: examples and constraints.
   function renderProblemDetails(t) {
@@ -2869,7 +2837,7 @@
   }
   window.codingRun = async function () {
     const c = RAG_STATE.coding, i = RAG_STATE.codingIndex || 0;
-    if (!c || RAG_STATE.codingRunning) return;
+    if (!c || RAG_STATE.codingRunning || !c.tasks[i] || c.tasks[i].type === "mod") return; // Part C is not run
     RAG_STATE.codingRunning = true;
     RAG_STATE.codingRuns = RAG_STATE.codingRuns || {};
     refreshMentorView();
@@ -2917,11 +2885,11 @@
     const c = RAG_STATE.coding;
     if (!c) return "";
     const i = RAG_STATE.codingIndex || 0, t = c.tasks[i];
-    if (t.type !== "mod") setTimeout(mountCodingEditor, 0);
+    if (t.type !== "mcq") setTimeout(mountCodingEditor, 0);
     const touched = k => String(c.answers[k] || "").trim() && (c.tasks[k].type === "mcq" || c.answers[k] !== (c.tasks[k].starterCode || ""));
     const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
     const isCode = t.type !== "mcq";
-    const folded = isCode && t.type !== "mod" && RAG_STATE.codingQFolded; // question hidden: editor takes the full width
+    const folded = isCode && RAG_STATE.codingQFolded; // question hidden: editor takes the full width
     return `<div style="max-width:${isCode ? 1440 : 960}px;margin:16px auto 32px;padding:0 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0">
         <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
@@ -2938,10 +2906,11 @@
         ${t.choice ? `<div style="font-size:.82rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin-bottom:8px">${Number(t.pick || 1) > 1 ? `Answer any ${t.pick} of these ${c.tasks.filter(x => x.choice).length} coding questions; only the first ${t.pick} you write are marked.` : `Answer only ONE of the ${c.tasks.filter(x => x.choice).length} coding questions; only the first one you write is marked.`}</div>` : ""}
         <div style="font-size:1rem;color:#0f172a;line-height:1.75">${isCode ? formatTaskPrompt(t.prompt) : `<div style="white-space:pre-wrap">${window.esc(t.prompt)}</div>`}</div>
       </div>
+      ${t.type === "mod" && t.hint ? `<div style="font-size:.9rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;margin-bottom:16px">💡 ${window.esc(t.hint)}</div>` : ""}
       ${t.type === "mcq" || t.type === "mod" ? "" : renderProblemDetails(t)}
       </div>
       <div>
-      ${t.type === "mod" ? renderModTask(t) : t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:12px;margin:4px 0 20px">
+      ${t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:12px;margin:4px 0 20px">
         ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:14px 18px;border-radius:12px;cursor:pointer;font-size:.97rem;line-height:1.5;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
       </div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <span style="font-size:.8rem;font-weight:800;color:#334155">&lt;/&gt; Code · ${window.esc(t.language || "")}</span>
@@ -2954,8 +2923,9 @@
         style="width:100%;box-sizing:border-box;min-height:340px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:1.5;padding:12px;border-radius:10px;border:1.5px solid #94a3b8;background:#0f172a;color:#e2e8f0;tab-size:4"
         aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0">
-        <span style="font-size:.78rem;color:#64748b">Saved automatically. <b>Ctrl+Enter</b> runs it on the examples · <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents. Any correct approach gets full marks.</span>
-        <button type="button" class="btn primary" style="padding:6px 16px;font-size:13px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run"}</button>
+        ${t.type === "mod" ? `<span style="font-size:.78rem;color:#64748b">Saved automatically. Change the code above as asked; it is checked by the AI (not run). <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents.</span>`
+          : `<span style="font-size:.78rem;color:#64748b">Saved automatically. <b>Ctrl+Enter</b> runs it on the examples · <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents. Any correct approach gets full marks.</span>
+        <button type="button" class="btn primary" style="padding:6px 16px;font-size:13px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run"}</button>`}
       </div>
       ${(RAG_STATE.codingRuns || {})[i] ? `<div aria-live="polite" style="border:1.5px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:.85rem">
         ${RAG_STATE.codingRuns[i].error ? `<div style="color:#b91c1c">${window.esc(RAG_STATE.codingRuns[i].error)}</div>` : RAG_STATE.codingRuns[i].results.map((r, k) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓" : "✗"} Example ${k + 1}</b>
@@ -2993,14 +2963,14 @@
     const modScore = mods.reduce((s, x) => s + Number(g(x.i).score || 0), 0), modMax = mods.reduce((s, x) => s + Number(x.t.marks || 0), 0);
     const modCard = ({ t, i }) => `<div style="${card};padding:16px 18px;margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
-          <div style="font-weight:800;color:#0f172a">${esc(t.title)} <span style="font-size:.78rem;color:#64748b;font-weight:700">· branch ${esc(t.branch)}</span></div>
+          <div style="font-weight:800;color:#0f172a">${esc(t.title)}</div>
           ${graded ? `<span style="font-size:1rem;font-weight:800;color:#6d28d9">${num(g(i).score)} / ${t.marks || 10}</span>` : ""}
         </div>
         <div style="font-size:.88rem;color:#334155;margin:6px 0;line-height:1.55">${formatTaskPrompt(t.prompt)}</div>
         <details style="margin:6px 0"><summary style="cursor:pointer;font-size:.84rem;font-weight:700;color:#475569">Original code (${esc(t.file)})</summary>
-          <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:13px;margin:6px 0 0;max-height:300px">${esc(t.snippet)}</pre></details>
-        ${c.verify ? `<div style="margin-top:8px;padding:8px 12px;border-radius:10px;font-size:.85rem;background:${c.verify.ok && c.verify.changed ? "#f0fdf4" : "#fef2f2"};color:${c.verify.ok && c.verify.changed ? "#166534" : "#991b1b"}">${c.verify.ok && c.verify.changed ? "✓" : "✗"} ${esc(c.verify.message || "")}</div>
-          ${c.verify.preview ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:.84rem;font-weight:700;color:#475569">File on your branch (as marked)</summary><pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:12px;margin:6px 0 0;max-height:360px">${esc(c.verify.preview)}</pre></details>` : ""}` : ""}
+          <pre style="background:#f1f5f9;padding:12px;border-radius:10px;overflow:auto;font-size:13px;margin:6px 0 0;max-height:300px">${esc(t.snippet)}</pre></details>
+        <div style="font-size:.74rem;font-weight:800;letter-spacing:.04em;color:#64748b;margin:10px 0 4px">YOUR CHANGED CODE</div>
+        <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5;margin:0;max-height:360px">${esc(c.answers[i] || "(no code)")}</pre>
         ${g(i).feedback ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#f5f3ff;border:1px solid #ddd6fe;font-size:.88rem;color:#0f172a;line-height:1.5"><b style="color:#6d28d9">💬 Feedback</b><br>${esc(g(i).feedback)}</div>` : ""}
       </div>`;
     const pct = graded && c.maxScore ? Math.round(100 * c.score / c.maxScore) : 0;
@@ -3061,7 +3031,7 @@
         <div style="height:8px;border-radius:999px;background:#f1f5f9;margin:12px 0 14px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${tone};border-radius:999px"></div></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           ${mcqs.length ? stat("MCQs", `${num(mcqScore)} / ${mcqs.length}`, `${mcqRight} of ${mcqs.length} correct`) : ""}
-          ${mods.length ? stat("Modify and debug", `${num(modScore)} / ${modMax}`, c.verify && c.verify.changed ? "Change found on GitHub" : "No change found") : ""}
+          ${mods.length ? stat("Modify and debug", `${num(modScore)} / ${modMax}`, "") : ""}
           ${codes.length ? stat("Coding", `${num(codeScore)} / ${codeMax}`, chosen.length ? "Answered: " + chosen.map(x => esc(x.t.title)).join(", ") : "No code written") : ""}
         </div>
       </div>` : `<div style="padding:14px 16px;border-radius:12px;background:#fef9c3;border:1px solid #fde68a;color:#713f12;margin-bottom:14px">⏳ Your answers were submitted and are being graded. Check again in a few minutes. <button type="button" class="btn secondary" style="margin-left:8px" onclick="refreshCodingResult()">Check again</button></div>`}

@@ -98,7 +98,7 @@ function rqPrompt_(teamId, repo) {
     "+ a comment '-- write your query below'; 'examples' = 1 example with input '' and 'output' = EXACTLY what SQLite prints for the correct query (columns separated by |, one row per line, no header); " +
     "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
     "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.\n" +
-    "4. " + RQ_MOD_ + " 'modTasks' (each student gets one and changes THEIR REAL FILE on GitHub), each on a DIFFERENT file or function: 'file' = the exact path shown above; " +
+    "4. " + RQ_MOD_ + " 'modTasks' (each student gets one and changes that real code in the test editor), each on a DIFFERENT file or function: 'file' = the exact path shown above; " +
     "'snippet' = 10-30 lines COPIED EXACTLY, character for character, from that file in the repository text above (no edits, no '...'); " +
     "'instruction' = ONE simple change to that code, e.g. replace the binary search with a linear search (or the reverse), change the sort to another sort, " +
     "store the items in a dict/map instead of a list, change a value's data type (int to float, string to date), add a missing check or edge case, " +

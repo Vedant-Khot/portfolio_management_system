@@ -5085,7 +5085,7 @@ window.toggleTheme = function () {
     const status = t => t.status === "graded" ? `<b>${t.score} / ${t.maxScore}</b>` : t.status === "submitted" ? "Being graded" + (t.gradeError ? ` <span title="${esc(t.gradeError)}">⚠</span>` : "") : "In progress";
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #ddd6fe;background:#fff;margin-bottom:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (A 10 MCQ · B 2 of 3 coding · C modify on GitHub · 40 marks)</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (A 10 MCQ · B 2 of 3 coding · C modify code · 40 marks)</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="btn secondary" onclick="loadCodingResults()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
         </div>
@@ -5109,10 +5109,9 @@ window.toggleTheme = function () {
             <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
               <div style="display:flex;justify-content:space-between;font-weight:800"><span>${i + 1}. ${esc(k.title)}${k.language ? " · " + esc(k.language) : ""}${k.file ? " · " + esc(k.file) : ""}</span><span>${k.score === null ? "" : k.score + " / " + k.marks}</span></div>
               <div style="white-space:pre-wrap;margin:6px 0;color:#334155">${esc(k.prompt)}</div>
-              ${k.type === "mod" ? `<div style="font-size:12.5px;color:#334155">Branch <b>${esc(k.branch)}</b>${t.verify ? ` · <span style="color:${t.verify.ok && t.verify.changed ? "#15803d" : "#b91c1c"}">${esc(t.verify.message || "")}</span>` : " · not verified"}</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
+              ${k.type === "mod" ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">ORIGINAL SNIPPET</div><pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0;max-height:320px">${esc(k.snippet || "")}</pre></div>
-                <div><div style="font-size:11px;font-weight:800;color:#64748b">FILE ON THE STUDENT'S BRANCH</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0;max-height:320px">${esc(t.verify && t.verify.content || "(not read)")}</pre></div>
+                <div><div style="font-size:11px;font-weight:800;color:#64748b">STUDENT'S CHANGED CODE</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0;max-height:320px">${esc(k.answer || "(no code)")}</pre></div>
                 </div>${k.feedback ? `<div style="margin-top:6px">💬 ${esc(k.feedback)}</div>` : ""}` : k.type === "mcq" ? renderMcqOptions(k.options, k.correctIndex, k.answer) : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">STUDENT'S CODE</div><pre style="background:#0f172a;color:#e2e8f0;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.answer || "(no code)")}</pre></div>
                 <div><div style="font-size:11px;font-weight:800;color:#64748b">REFERENCE SOLUTION</div><pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:2px 0">${esc(k.modelAnswer || "")}</pre></div>
@@ -5206,7 +5205,7 @@ window.toggleTheme = function () {
     const tabBtn = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" onclick="setGithubTab('${id}')" style="padding:9px 18px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;border:1.5px solid ${tab === id ? "#2563eb" : "#cbd5e1"};background:${tab === id ? "#2563eb" : "#fff"};color:${tab === id ? "#fff" : "#0f172a"}">${label}</button>`;
     return `<div style="max-width:1200px;margin:0 auto;padding:24px 20px">
       <h1 style="margin:0 0 4px;font-size:1.5rem;font-weight:800">GitHub Repo Test</h1>
-      <p style="margin:0 0 16px;color:#475569">Stage 3 has 3 separate parts from each team's GitHub code: A 10 MCQs (10 min, 10 marks), B 3 coding questions, answer any 2 (45 min, 20 marks), C modify a real file on their own branch and Verify (45 min, 10 marks, not proctored). Total 40.</p>
+      <p style="margin:0 0 16px;color:#475569">Stage 3 has 3 separate parts from each team's GitHub code: A 10 MCQs (10 min, 10 marks), B 3 coding questions, answer any 2 (45 min, 20 marks), C change a real snippet of their code in the test editor, checked by AI (45 min, 10 marks, not proctored). Total 40.</p>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
         <div role="tablist" style="display:flex;gap:8px">${tabBtn("sets", "🧠 Test Sets")}${tabBtn("results", "💻 Student Results")}</div>
         <input id="githubSearchBox" type="search" aria-label="Search by team, student or USN" placeholder="Search team, student or USN…" value="${esc(st.ghQuery || "")}" oninput="handleGithubSearch(this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;min-width:260px;font-size:13px">

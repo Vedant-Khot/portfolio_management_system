@@ -1,7 +1,7 @@
 /**
  * Stage 3 GitHub test (AI Mentor Stage 3) in 3 separate parts from the team's set (RepoQuestions.js), 40 marks:
  * A = 10 MCQs (marked here), B = 3 code/SQL choices, the student answers any 2 (10 each), C = modify a real file of their repo on
- * branch stage3-<USN>, push, Verify (fetched from GitHub, AI-marked). Each part is its own row with its own time, proctoring and attempts (CT_PARTS_). Students can run their code on the
+ * C = change a real snippet of their code in the test editor (AI-marked, nothing is run). Each part is its own row with its own time, proctoring and attempts (CT_PARTS_). Students can run their code on the
  * examples (onlinecompiler.io, key in Script Property ONLINE_COMPILER_KEY); at grading the examples are run and the results go to the AI. Proctored editor; the AI grades the
  * code and SQL by reading it (nothing is run). Correct options and model answers never reach the student.
  */
@@ -86,7 +86,7 @@ function codingView_(row) {
   var tasks = parseJsonOr_(row.tasksJson, []);
   var grades = parseJsonOr_(row.gradesJson, []);
   var done = row.status !== "in_progress";
-  var cfg = partCfg_(row), v = parseJsonOr_(row.verifyJson, null);
+  var cfg = partCfg_(row);
   return {
     success: true,
     open: true,
@@ -100,9 +100,8 @@ function codingView_(row) {
     tasks: tasks.map(function (t) {
       return { type: t.type, title: t.type === "mcq" ? String(t.title || "").replace(/\s*·.*$/, "") : t.title, file: t.type === "mcq" ? "" : t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
         options: t.options, marks: taskMarks_(t), choice: Boolean(t.choice), pick: Number(t.pick || 1), examples: t.examples || [], constraints: t.constraints || [],
-        snippet: t.snippet || "", branch: t.branch || "", hint: t.hint || "" };
+        snippet: t.snippet || "", hint: t.hint || "" };
     }),
-    verify: v ? { ok: v.ok, changed: v.changed, message: v.message, at: v.at, preview: String(v.content || "").slice(0, 3000) } : null,
     answers: parseJsonOr_(row.answersJson, []),
     grades: row.status === "graded" ? grades : [],
     score: row.status === "graded" ? Number(row.score || 0) : null,
@@ -136,7 +135,7 @@ function partBSubmitted_(usn) {
   });
 }
 
-/** The part's tasks from the team set. C: one task per student (teammates differ), on their own branch. */
+/** The part's tasks from the team set. C: one task per student (teammates differ); the editor starts with the real snippet. */
 function partTasks_(set, part, teamId, usn) {
   if (part === "A") return shuffleForStudent_(set.filter(function (t) { return t.type === "mcq"; }));
   if (part === "B") return set.filter(function (t) { return t.type === "code" || t.type === "sql"; });
@@ -147,7 +146,7 @@ function partTasks_(set, part, teamId, usn) {
   var pos = usns.indexOf(usn);
   if (pos < 0) pos = usn.split("").reduce(function (h, ch) { return h + ch.charCodeAt(0); }, 0);
   var t = JSON.parse(JSON.stringify(mods[pos % mods.length]));
-  t.branch = "stage3-" + usn;
+  t.starterCode = t.snippet;
   return [t];
 }
 
@@ -195,31 +194,6 @@ function shuffleForStudent_(tasks) {
     return copy;
   });
   return mcqs.concat(tasks.filter(function (t) { return t.type !== "mcq"; }));
-}
-
-/** Part C: the task's file on the student's branch and on the default branch. {ok, changed, message, content, at}. */
-function fetchModFile_(teamId, t) {
-  var gh = parseGithubRepo_(teamRepoUrl_(teamId));
-  if (!gh) return { ok: false, message: "Your team's GitHub link is not saved." };
-  var path = "/repos/" + gh.owner + "/" + gh.repo + "/contents/" + String(t.file || "").split("/").map(encodeURIComponent).join("/");
-  var res = UrlFetchApp.fetchAll([githubRequest_(path + "?ref=" + encodeURIComponent(t.branch), true), githubRequest_(path, true)]);
-  var code = res[0].getResponseCode(), at = new Date().toISOString();
-  if (code === 404) return { ok: false, message: "Branch " + t.branch + " or file " + t.file + " not found on GitHub. Create the branch, commit and push it first.", at: at };
-  if (code !== 200) return { ok: false, message: "Could not read GitHub: " + githubError_(code) + ".", at: at };
-  var content = res[0].getContentText() || "", main = res[1].getResponseCode() === 200 ? res[1].getContentText() || "" : "";
-  var squash = function (x) { return String(x).replace(/\s+/g, ""); };
-  var changed = squash(content) !== squash(main);
-  return { ok: true, changed: changed, at: at, content: content.slice(0, 12000),
-    message: changed ? "Change found in " + t.file + " on " + t.branch + "." : "No change yet: " + t.file + " on " + t.branch + " is the same as on the main branch. Commit and push your change." };
-}
-
-/** Student (Part C, running): read their branch now and keep the result. */
-function verifyModTask_(caller, payload) {
-  var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase(), "C");
-  if (!row || row.status !== "in_progress" || Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("Part C is not running.");
-  var v = fetchModFile_(row.teamId, parseJsonOr_(row.tasksJson, [])[0]);
-  if (v.ok) updateRow_(CT_SHEET_, "testId", row.testId, { verifyJson: JSON.stringify(v) });
-  return { success: true, ok: v.ok, changed: Boolean(v.changed), message: v.message, at: v.at, preview: String(v.content || "").slice(0, 3000) };
 }
 
 function codingRowById_(testId) {
@@ -320,15 +294,10 @@ function submitCodingTest_(caller, payload) {
 
 /** answers null: keep the saved ones. Then grades it (a failed grading stays "submitted" and is retried). */
 function submitCodingRow_(testId, answers, remark, optKey) {
-  var before = codingRowById_(testId), finalFetch = null;
-  if (before && before.status === "in_progress" && before.part === "C") { // the last push counts
-    try { finalFetch = fetchModFile_(before.teamId, parseJsonOr_(before.tasksJson, [])[0]); } catch (e) {}
-  }
   withLock_(function () {
     var row = codingRowById_(testId);
     if (!row || row.status !== "in_progress") return;
     var update = { status: "submitted", submittedAt: new Date().toISOString() };
-    if (finalFetch && (finalFetch.ok || !row.verifyJson)) update.verifyJson = JSON.stringify(finalFetch); // a failed read keeps an earlier good Verify
     if (answers) update.answersJson = JSON.stringify(cleanCodingAnswers_(answers));
     if (remark) update.proctorRemarks = (row.proctorRemarks ? row.proctorRemarks + " || " : "") + remark;
     updateRow_(CT_SHEET_, "testId", testId, update);
@@ -368,12 +337,10 @@ function gradeCodingRow_(testId, optKey) {
     var a = String(answers[i] || "").trim(), right = a !== "" && Number(a) === Number(t.correctIndex);
     return { score: right ? taskMarks_(t) : 0, feedback: a === "" ? "Not answered." : right ? "Correct." : "Not correct." };
   });
-  // Part C: the student's code is the file fetched from their branch; nothing changed = 0 without the AI.
-  var verify = parseJsonOr_(row.verifyJson, null);
+  // Part C: the code left exactly as given (spaces ignored) = 0 without the AI.
+  var squash = function (x) { return String(x || "").replace(/\s+/g, ""); };
   tasks.forEach(function (t, i) {
-    if (t.type !== "mod") return;
-    if (verify && verify.ok && verify.changed) answers[i] = String(verify.content || "");
-    else { answers[i] = ""; grades[i] = { score: 0, feedback: "No change found on GitHub: " + (verify ? verify.message : "Verify was never pressed and the branch could not be read.") }; }
+    if (t.type === "mod" && squash(answers[i]) === squash(t.snippet)) grades[i] = { score: 0, feedback: "The code was not changed." };
   });
   var aiIdx = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].type !== "mcq" && !grades[i]; });
   var written = aiIdx.filter(function (i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(tasks[i].starterCode || "").trim(); });
@@ -445,10 +412,10 @@ function roundHalf_(n, max) {
 
 function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
   var parts = tasks.map(function (t, i) {
-    if (t.type === "mod") return "=== TASK " + (i + 1) + " (MODIFY their real file " + t.file + ", out of " + taskMarks_(t) + ") ===\n" +
+    if (t.type === "mod") return "=== TASK " + (i + 1) + " (MODIFY code from their file " + t.file + ", out of " + taskMarks_(t) + ") ===\n" +
       "Change asked for:\n" + t.prompt + "\nORIGINAL code from their repository:\n" + (t.snippet || "") + "\n" +
       "What the changed code must do:\n- " + (t.rubric || []).join("\n- ") + "\n" +
-      "THE WHOLE FILE NOW ON THEIR BRANCH " + (t.branch || "") + ":\n" + String(answers[i] || "").slice(0, 12000);
+      "THE STUDENT'S CHANGED CODE:\n" + String(answers[i] || "").slice(0, CT_MAX_CODE_CHARS_);
     return "=== TASK " + (i + 1) + " (" + t.type + ", " + (t.language || "") + ", file " + (t.file || "-") + ", out of " + taskMarks_(t) + ") ===\n" +
       "Task given to the student:\n" + t.prompt + "\n" +
       (t.starterCode ? "Code shown to the student:\n" + t.starterCode + "\n" : "") +
@@ -467,7 +434,7 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
     "- 0: empty, unrelated, only the given code copied back, or only comments.\n" +
     "Any correct approach counts, not only the reference solution. When run results are given, use them: all examples passed and the logic is general = full marks; " +
     "a compile or runtime error loses marks unless it is a tiny slip.\n" +
-    "For a MODIFY task: find the original code in the file; full marks if exactly the asked change was made there and the code still works; less if only partly changed or it broke something; 0 if the asked change is not there.\n" +
+    "For a MODIFY task: compare the changed code with the original; full marks if exactly the asked change was made and the code still works; less if only partly changed or it broke something; 0 if the asked change is not there.\n" +
     "Feedback: one or two plain sentences to the student: what was right and what was missing.\n\n" + parts.join("\n\n");
   var payload = {
     contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -501,10 +468,9 @@ function getCodingTestResults_(caller) {
         testId: r.testId, part: String(r.part || ""), partName: partCfg_(r).name, teamId: r.teamId, studentUsn: r.studentUsn, studentName: r.studentName || lookupStudentNameByUsn_(r.studentUsn),
         maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" || r.status === "replaced" ? Number(r.score || 0) : null,
         tabSwitches: Number(r.tabSwitches || 0), proctorRemarks: String(r.proctorRemarks || ""), gradeError: String(r.gradeError || ""),
-        verify: parseJsonOr_(r.verifyJson, null),
         tasks: tasks.map(function (t, i) {
           return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
-            options: t.options, correctIndex: t.correctIndex, marks: taskMarks_(t), snippet: t.snippet || "", branch: t.branch || "",
+            options: t.options, correctIndex: t.correctIndex, marks: taskMarks_(t), snippet: t.snippet || "",
             modelAnswer: t.modelAnswer, answer: answers[i] || "", score: grades[i] ? grades[i].score : null, feedback: grades[i] ? grades[i].feedback : "", runs: grades[i] && grades[i].runs || [] };
         })
       };
