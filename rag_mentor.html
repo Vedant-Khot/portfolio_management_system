@@ -1377,6 +1377,15 @@
   // Proctoring (full screen, warnings, no copy/paste) is paused; set to false to turn it back on.
   const PROCTORING_PAUSED = window.PG_PROCTORING_ON !== true; // paused; set to false to turn proctoring back on
 
+  // Sidebar hidden on every open test screen (proctored or not, e.g. Part C), back on results and menus.
+  function syncTestFocus() {
+    const step = RAG_STATE.currentStep;
+    const on = Boolean(RAG_STATE.sessionActive && (step === "mcq" || step === "descriptive" || step === "descriptive_review" ||
+      (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress")));
+    document.documentElement.classList.toggle("pg-test-focus", on);
+  }
+  window.syncTestFocus_ = syncTestFocus;
+
   function proctored(screen) {
     if (PROCTORING_PAUSED || !isTestInProgress()) return screen();
     return proctorBanner() + (RAG_STATE.proctorAway ? proctorAwayScreen() : screen()) + (RAG_STATE.proctorRulesOpen ? proctorRulesPopup() : "");
@@ -1502,7 +1511,7 @@
     document.addEventListener("fullscreenchange", () => checkProctor());
     ["resize", "blur", "focus"].forEach(ev => window.addEventListener(ev, () => checkProctor()));
     // During a test the app sidebar is hidden so the test uses the whole width.
-    setInterval(() => { document.documentElement.classList.toggle("pg-test-focus", isTestInProgress()); checkProctor(true); }, 1000);
+    setInterval(() => { syncTestFocus(); checkProctor(true); }, 1000);
     // Chrome closes full screen while the page's own alert/confirm box is open: that is not leaving the test.
     ["alert", "confirm"].forEach(name => {
       const orig = window[name];
@@ -2795,9 +2804,9 @@
     const ex = (t.examples || []).filter(e => e && (e.input || e.output));
     const cons = t.constraints || [];
     if (!ex.length && !cons.length) return "";
-    return `<div style="border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 16px;margin-bottom:10px;background:#fff;font-size:.9rem">
-      ${ex.map((e, k) => `<div style="margin-bottom:8px"><b>Example ${k + 1}:</b>
-        <pre style="background:#f8fafc;border-left:3px solid #cbd5e1;padding:8px 10px;margin:4px 0;white-space:pre-wrap;font-size:13px">${e.input ? "<b>Input:</b> " + window.esc(e.input) + "\n" : ""}<b>Output:</b> ${window.esc(e.output)}${e.explanation ? "\n<b>Explanation:</b> " + window.esc(e.explanation) : ""}</pre></div>`).join("")}
+    return `<div style="border:1px solid #e2e8f0;border-radius:14px;padding:18px 22px;margin-bottom:16px;background:#fff;font-size:.93rem;line-height:1.6">
+      ${ex.map((e, k) => `<div style="margin-bottom:14px"><b>Example ${k + 1}:</b>
+        <pre style="background:#f8fafc;border-left:3px solid #a78bfa;padding:10px 14px;margin:6px 0 0;white-space:pre-wrap;font-size:13.5px;line-height:1.55;border-radius:0 8px 8px 0">${e.input ? "<b>Input:</b> " + window.esc(e.input) + "\n" : ""}<b>Output:</b> ${window.esc(e.output)}${e.explanation ? "\n<b>Explanation:</b> " + window.esc(e.explanation) : ""}</pre></div>`).join("")}
       ${cons.length ? `<b>Constraints:</b><ul style="margin:4px 0 0;padding-left:20px">${cons.map(x => `<li><code>${window.esc(x)}</code></li>`).join("")}</ul>` : ""}
     </div>`;
   }
@@ -2895,7 +2904,7 @@
         sent = sent.trim();
         const m = sent.match(/^(.*?:)\s*([\w]+\s*=\s*[^=]+?)\.?$/) || sent.match(/^()([\w]+\s*=\s*[^=]+?)\.?$/);
         if (m && /[+*\/-]/.test(m[2])) return (m[1] ? `<p style="margin:0 0 4px">${code(window.esc(m[1]))}</p>` : "") + formula(m[2]);
-        return `<p style="margin:0 0 8px">${code(window.esc(sent))}</p>`;
+        return `<p style="margin:0 0 12px">${code(window.esc(sent))}</p>`;
       }).join("")).join("");
   }
 
@@ -2907,26 +2916,26 @@
     const touched = k => String(c.answers[k] || "").trim() && (c.tasks[k].type === "mcq" || c.answers[k] !== (c.tasks[k].starterCode || ""));
     const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
     const isCode = t.type !== "mcq";
-    return `<div style="max-width:${isCode ? 1280 : 1000}px;margin:12px auto;padding:0 16px">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+    return `<div style="max-width:${isCode ? 1440 : 960}px;margin:16px auto 32px;padding:0 24px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0">
         <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
         ${c.tasks.length < 2 ? "" : c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
       </div>
-      <div style="${isCode ? "display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px;align-items:start" : ""}">
-      <div style="${isCode ? "max-height:72vh;overflow:auto" : ""}">
-      <div style="border:1.5px solid #ddd6fe;background:#faf5ff;border-radius:12px;padding:14px 16px;margin-bottom:10px">
-        <div style="font-size:.78rem;font-weight:700;color:#6d28d9;margin-bottom:6px">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
+      <div style="${isCode ? "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:28px;align-items:start" : ""}">
+      <div style="${isCode ? "max-height:74vh;overflow:auto;padding-right:6px" : ""}">
+      <div style="border:1px solid #e9d5ff;background:#fdfbff;border-radius:14px;padding:22px 24px;margin-bottom:16px">
+        <div style="font-size:.8rem;font-weight:800;color:#6d28d9;margin-bottom:12px;letter-spacing:.02em">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
         ${t.choice ? `<div style="font-size:.82rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin-bottom:8px">${Number(t.pick || 1) > 1 ? `Answer any ${t.pick} of these ${c.tasks.filter(x => x.choice).length} coding questions; only the first ${t.pick} you write are marked.` : `Answer only ONE of the ${c.tasks.filter(x => x.choice).length} coding questions; only the first one you write is marked.`}</div>` : ""}
-        <div style="font-size:.95rem;color:#0f172a;line-height:1.6">${isCode ? formatTaskPrompt(t.prompt) : `<div style="white-space:pre-wrap">${window.esc(t.prompt)}</div>`}</div>
+        <div style="font-size:1rem;color:#0f172a;line-height:1.75">${isCode ? formatTaskPrompt(t.prompt) : `<div style="white-space:pre-wrap">${window.esc(t.prompt)}</div>`}</div>
       </div>
       ${t.type === "mcq" || t.type === "mod" ? "" : renderProblemDetails(t)}
       </div>
       <div>
-      ${t.type === "mod" ? renderModTask(t) : t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
-        ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:10px 14px;border-radius:10px;cursor:pointer;font-size:.92rem;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
+      ${t.type === "mod" ? renderModTask(t) : t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:12px;margin:4px 0 20px">
+        ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:14px 18px;border-radius:12px;cursor:pointer;font-size:.97rem;line-height:1.5;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
       </div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <span style="font-size:.8rem;font-weight:800;color:#334155">&lt;/&gt; Code · ${window.esc(t.language || "")}</span>
         <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="codingResetTemplate()">↺ Reset to template</button>
@@ -3432,6 +3441,7 @@
 
 
   function refreshMentorView() {
+    try { syncTestFocus(); } catch (e) {}
     if (window.APP && window.APP.mentorSplitOpen) {
       const pane = document.getElementById("mentor-split-pane");
       if (pane) pane.innerHTML = renderMentorInnerHtml();

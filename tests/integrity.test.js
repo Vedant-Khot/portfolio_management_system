@@ -769,7 +769,7 @@ test("Stage 3 GitHub test: code questions get a LeetCode-style screen (examples,
   assert.match(html, /Constraints:/);
   assert.match(html, /id="coding-editor" data-lang="Python"/);
   assert.match(html, /Reset to template/);
-  assert.match(html, /grid-template-columns:minmax\(0,5fr\) minmax\(0,7fr\)/, "problem left, editor right");
+  assert.match(html, /grid-template-columns:minmax\(0,1fr\) minmax\(0,1.25fr\)/, "problem left, editor right");
   m.state.codingIndex = 0;
   html = m.win.renderMentorStudioPage();
   assert.match(html, /role="radio"/);
