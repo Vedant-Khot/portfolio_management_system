@@ -2812,10 +2812,13 @@
     const css = document.createElement("link");
     css.rel = "stylesheet"; css.href = CM_BASE + "codemirror.min.css";
     document.head.appendChild(css);
+    const theme = document.createElement("link");
+    theme.rel = "stylesheet"; theme.href = CM_BASE + "theme/material-darker.min.css";
+    document.head.appendChild(theme);
     const js = src => new Promise((ok, bad) => { const s = document.createElement("script"); s.src = CM_BASE + src; s.onload = ok; s.onerror = bad; document.head.appendChild(s); });
     cmLoading = js("codemirror.min.js")
       .then(() => Promise.all(["mode/python/python.min.js", "mode/clike/clike.min.js", "mode/javascript/javascript.min.js", "mode/sql/sql.min.js",
-        "addon/edit/matchbrackets.min.js", "addon/edit/closebrackets.min.js"].map(js)))
+        "addon/edit/matchbrackets.min.js", "addon/edit/closebrackets.min.js", "addon/selection/active-line.min.js", "addon/comment/comment.min.js"].map(js)))
       .catch(() => { cmLoading = null; });
     return cmLoading;
   }
@@ -2836,12 +2839,22 @@
     loadCodeMirror().then(() => {
       if (!window.CodeMirror || !document.body.contains(ta) || ta.dataset.cm) return;
       ta.dataset.cm = "1";
-      const cm = window.CodeMirror.fromTextArea(ta, { mode: cmMode(ta.dataset.lang), lineNumbers: true, indentUnit: 4, tabSize: 4,
-        matchBrackets: true, autoCloseBrackets: true, theme: "default",
-        extraKeys: { Tab: e => e.replaceSelection("    ") } });
-      cm.setSize("100%", 380);
-      cm.getWrapperElement().style.cssText += ";border:1.5px solid #94a3b8;border-radius:10px;font-size:14px";
+      const cm = window.CodeMirror.fromTextArea(ta, { mode: cmMode(ta.dataset.lang), lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false,
+        smartIndent: true, matchBrackets: true, autoCloseBrackets: true, styleActiveLine: true, theme: "material-darker", lineWrapping: false,
+        extraKeys: {
+          Tab: e => e.somethingSelected() ? e.indentSelection("add") : e.replaceSelection("    "),
+          "Shift-Tab": e => e.indentSelection("subtract"),
+          "Ctrl-/": e => e.toggleComment && e.toggleComment(), "Cmd-/": e => e.toggleComment && e.toggleComment(),
+          "Ctrl-Enter": () => window.codingRun(), "Cmd-Enter": () => window.codingRun()
+        } });
+      cm.setSize("100%", "max(380px, 58vh)");
+      cm.getWrapperElement().style.cssText += ";border:1.5px solid #334155;border-radius:10px;font-size:14.5px;line-height:1.55;font-family:Consolas,'Cascadia Code',Menlo,monospace";
       cm.on("change", () => { ta.value = cm.getValue(); window.codingInput(ta); });
+      // keep the cursor and scroll position when the screen is redrawn (Run, saving, switching back)
+      const view = (RAG_STATE.codingCmView || {})[RAG_STATE.codingIndex || 0];
+      if (view) { cm.setCursor(view.cursor); cm.scrollTo(view.left, view.top); cm.focus(); }
+      const keep = () => { RAG_STATE.codingCmView = RAG_STATE.codingCmView || {}; const sc = cm.getScrollInfo(); RAG_STATE.codingCmView[RAG_STATE.codingIndex || 0] = { cursor: cm.getCursor(), left: sc.left, top: sc.top }; };
+      cm.on("cursorActivity", keep); cm.on("scroll", keep);
       RAG_STATE.codingCm = cm;
     });
   }
@@ -2922,7 +2935,7 @@
         style="width:100%;box-sizing:border-box;min-height:340px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:1.5;padding:12px;border-radius:10px;border:1.5px solid #94a3b8;background:#0f172a;color:#e2e8f0;tab-size:4"
         aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0">
-        <span style="font-size:.78rem;color:#64748b">Saved automatically. Run checks your code on the examples; any correct approach gets full marks.</span>
+        <span style="font-size:.78rem;color:#64748b">Saved automatically. <b>Ctrl+Enter</b> runs it on the examples · <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents. Any correct approach gets full marks.</span>
         <button type="button" class="btn primary" style="padding:6px 16px;font-size:13px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run"}</button>
       </div>
       ${(RAG_STATE.codingRuns || {})[i] ? `<div aria-live="polite" style="border:1.5px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:.85rem">

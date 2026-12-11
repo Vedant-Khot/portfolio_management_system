@@ -226,7 +226,7 @@ test("each student's copy: MCQs and their A-D options shuffled, answer key follo
     assert.equal(out[3].type, "code");
     out.slice(0, 3).forEach((t, n) => {
       assert.match(t.options[t.correctIndex], /^right/);
-      assert.equal(t.title, "MCQ " + (n + 1) + " · " + t.area);
+      assert.equal(t.title, "MCQ " + (n + 1), "the question type is not shown");
     });
   }
   assert.equal(tasks[0].options[2], "right0", "the team set is not changed");

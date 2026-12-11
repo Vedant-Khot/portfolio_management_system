@@ -98,7 +98,7 @@ function codingView_(row) {
     minutes: cfg.minutes,
     secondsLeft: done ? 0 : Math.max(0, Math.round((codingDeadline_(row) - Date.now()) / 1000)),
     tasks: tasks.map(function (t) {
-      return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
+      return { type: t.type, title: t.type === "mcq" ? String(t.title || "").replace(/\s*·.*$/, "") : t.title, file: t.type === "mcq" ? "" : t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
         options: t.options, marks: taskMarks_(t), choice: Boolean(t.choice), pick: Number(t.pick || 1), examples: t.examples || [], constraints: t.constraints || [],
         snippet: t.snippet || "", branch: t.branch || "", hint: t.hint || "" };
     }),
@@ -191,7 +191,7 @@ function shuffleForStudent_(tasks) {
     var copy = JSON.parse(JSON.stringify(t));
     copy.options = order.map(function (k) { return t.options[k]; });
     copy.correctIndex = order.indexOf(Number(t.correctIndex));
-    copy.title = "MCQ " + (n + 1) + (t.area ? " · " + t.area : "");
+    copy.title = "MCQ " + (n + 1); // the question type (area) is not shown to students
     return copy;
   });
   return mcqs.concat(tasks.filter(function (t) { return t.type !== "mcq"; }));
