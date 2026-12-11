@@ -1187,7 +1187,7 @@ function callGeminiParallel_(payloads, apiKey, opts) {
   return results;
 }
 
-var GROQ_DEFAULT_MODEL_ = "llama-3.3-70b-versatile";
+var GROQ_DEFAULT_MODEL_ = "openai/gpt-oss-120b"; // free plan; Llama 3.3 70B became Enterprise-only
 
 /** Groq (OpenAI-style API), used only after every Gemini model failed. Key: see groqKeyFor_ (Database.js). */
 function groqFallback_(payloads, idxs, results, tried, geminiKey) {
@@ -1206,6 +1206,15 @@ function groqFallback_(payloads, idxs, results, tried, geminiKey) {
   } catch (e) { Logger.log("Groq network error: " + e.message); return; }
   responses.forEach(function (res, k) {
     var i = todo[k].i, code = res.getResponseCode(), text = res.getContentText() || "";
+    if (code === 400 && todo[k].body.response_format && todo[k].body.response_format.type === "json_schema") {
+      // best-effort schema refused: same request in plain JSON mode
+      todo[k].body.response_format = { type: "json_object" };
+      try {
+        res = UrlFetchApp.fetch("https://api.groq.com/openai/v1/chat/completions", { method: "post", contentType: "application/json",
+          headers: { Authorization: "Bearer " + key }, payload: JSON.stringify(todo[k].body), muteHttpExceptions: true });
+        code = res.getResponseCode(); text = res.getContentText() || "";
+      } catch (e) {}
+    }
     if (code === 200) {
       try {
         var content = JSON.parse(text).choices[0].message.content;
@@ -1238,12 +1247,29 @@ function geminiToGroqBody_(p, model) {
   var gc = p.generationConfig || {}, body = { model: model, messages: messages };
   if (gc.temperature !== undefined) body.temperature = gc.temperature;
   if (gc.maxOutputTokens) body.max_tokens = gc.maxOutputTokens;
+  if (/gpt-oss/.test(model)) body.reasoning_effort = "low"; // its thinking counts toward max_tokens
   if (gc.responseMimeType === "application/json") {
-    body.response_format = { type: "json_object" };
+    body.response_format = gc.responseSchema && /gpt-oss|qwen/.test(model)
+      ? { type: "json_schema", json_schema: { name: "reply", strict: false, schema: geminiSchemaToJson_(gc.responseSchema) } }
+      : { type: "json_object" };
     messages.push({ role: "system", content: "Reply with only one JSON object" +
       (gc.responseSchema ? " matching this schema (Gemini schema format): " + JSON.stringify(gc.responseSchema) : "") + "." });
   }
   return body;
+}
+
+/** Gemini schema (type "OBJECT", "ARRAY"...) -> standard JSON Schema (lower-case types). */
+function geminiSchemaToJson_(g) {
+  if (!g || typeof g !== "object") return g;
+  var out = {};
+  Object.keys(g).forEach(function (k) {
+    var v = g[k];
+    if (k === "type") out.type = String(v).toLowerCase();
+    else if (k === "properties") { out.properties = {}; Object.keys(v).forEach(function (n) { out.properties[n] = geminiSchemaToJson_(v[n]); }); }
+    else if (k === "items") out.items = geminiSchemaToJson_(v);
+    else if (k !== "nullable" && k !== "propertyOrdering") out[k] = v;
+  });
+  return out;
 }
 
 function parseGeminiJson_(text) {
