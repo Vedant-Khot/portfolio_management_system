@@ -174,8 +174,14 @@ function clearDivisionStageAttempts_(division, stage) { // stage: a number or a 
     }
   });
   var report = work.map(function (w) {
-    w.sheet.deleteRows(2, w.sheet.getLastRow() - 1);
-    if (w.keep.length > 1) w.sheet.getRange(2, 1, w.keep.length - 1, w.width).setValues(w.keep.slice(1));
+    // Clear and rewrite (deleteRows fails when it would remove every unfrozen row of the sheet)
+    var last = w.sheet.getLastRow();
+    if (w.keep.length > 1) {
+      w.sheet.getRange(2, 1, w.keep.length - 1, w.width).setValues(w.keep.slice(1));
+      if (last > w.keep.length) w.sheet.deleteRows(w.keep.length + 1, last - w.keep.length); // rows stay above, so allowed
+    } else if (last > 1) {
+      w.sheet.getRange(2, 1, last - 1, w.width).clearContent(); // nothing left: clear, deleting them all is refused
+    }
     return { table: w.sheet.getName(), rowsRemoved: w.removed };
   });
   try { clearTableMemo_(); } catch (me) {}

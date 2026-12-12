@@ -41,3 +41,15 @@ test("restoreAssignedQuestionsFromBackups_ copies back only the questions tests 
   g.ctx.clearTableMemo_();
   assert.deepEqual(Array.from(g.ctx.getSheetRows_("QuestionBanks"), q => q.questionId), ["Q1", "Q2"]);
 });
+
+test("clearDivisionStageAttempts_ empties a sheet whose every row matches, without deleteRows (Sheets refuses that)", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const sh = ss.getSheetByName("StudentAllocations") || ss.insertSheet("StudentAllocations");
+  sh.clearContents();
+  [["allocationId", "teamId", "stage"], ["A1", "A-01", 1], ["A2", "A-02", 1]].forEach(r => sh.appendRow(r));
+  sh.deleteRows = () => { throw new Error("Sorry, it is not possible to delete all non-frozen rows."); };
+  g.ctx.clearDivisionStageAttempts_("A", 1);
+  assert.deepEqual(sh.getDataRange().getValues().slice(1).map(x => x[0]).filter(Boolean), []);
+  assert.equal(sh.getDataRange().getValues()[0][0], "allocationId", "header kept");
+});

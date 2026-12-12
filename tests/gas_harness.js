@@ -52,6 +52,7 @@ class FakeRange {
     values.forEach((vals, r) => vals.forEach((v, c) => this.sheet._set(this.row + r, this.col + c, v)));
     return this;
   }
+  clearContent() { for (let r = 0; r < this.numRows; r++) for (let c = 0; c < this.numCols; c++) this.sheet._set(this.row + r, this.col + c, ""); return this; }
   setValue(v) { STATS.calls++; STATS.writes++; this.sheet._set(this.row, this.col, v); return this; }
   getValues() {
     STATS.calls++; STATS.reads++;
