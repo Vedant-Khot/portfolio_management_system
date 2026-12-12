@@ -302,3 +302,28 @@ test("Run accepts small format differences (spaces around |, 13000 vs 13000.0, c
   assert.equal(ctx.sameOutput_("late|2", "late|2|13000"), false);
   assert.equal(ctx.sameOutput_("a\nb", "b\na"), false, "line order still matters");
 });
+
+test("team code runner key: saved once per team, used for Run; busy (429) falls back to the department key", () => {
+  const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock_department" } });
+  const { ctx } = gas;
+  const auth = [];
+  let busy = false;
+  ctx.UrlFetchApp.fetch = (url, opt) => {
+    auth.push(opt.headers.Authorization);
+    if (busy && opt.headers.Authorization === "teamkey_A03_0123456789") return { getResponseCode: () => 429, getContentText: () => "{}" };
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ output: "3\n", error: "", exit_code: 0 }) };
+  };
+  const token = login(ctx, LEAD_A03);
+  assert.equal(ok(call(ctx, "checkMyGeminiKey", {}, token)).hasCompilerKey, false);
+  ok(call(ctx, "saveCompilerKey", { key: "teamkey_A03_0123456789" }, token));
+  assert.equal(ok(call(ctx, "checkMyGeminiKey", {}, token)).hasCompilerKey, true);
+  ok(call(ctx, "getCodingTest", B, token));
+  auth.length = 0;
+  ok(call(ctx, "runCodingCode", { part: "B", index: 2, code: "print(3)" }, token));
+  assert.ok(auth.length && auth.every(a => a === "teamkey_A03_0123456789"), "the team's key runs it");
+  busy = true; auth.length = 0;
+  const res = ok(call(ctx, "runCodingCode", { part: "B", index: 2, code: "print(3)" }, token));
+  assert.deepEqual(auth.slice(0, 2), ["teamkey_A03_0123456789", "ock_department"]);
+  assert.ok(res.results.every(r => r.ran), "still ran on the department key");
+  assert.throws(() => ok(call(ctx, "saveCompilerKey", { key: "x" }, token)), /does not look like/);
+});

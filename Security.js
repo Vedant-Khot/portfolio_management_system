@@ -204,6 +204,7 @@ var ACTION_POLICY_ = {
   "getTeamApiKeys": "auth",
   "saveTeamApiKey": "auth",
   "saveGroqKey": "auth",
+  "saveCompilerKey": STUDENT_ROLES_,
   "checkMyGeminiKey": "auth",
   "getAssessmentResults": "auth",
   "parseStageDocToFields": "auth",

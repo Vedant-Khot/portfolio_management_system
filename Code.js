@@ -480,10 +480,15 @@ function apiDispatcher(request) {
       case "checkMyGeminiKey":
         data = checkStudentGeminiKey_(caller.usn || "");
         data.hasGroqKey = Boolean(studentGroqKey_(caller.usn || ""));
+        try { data.hasCompilerKey = Boolean(teamCompilerKey_(caller.teamId)); } catch (ce) { data.hasCompilerKey = true; } // never block a test on this check
         break;
 
       case "saveGroqKey":
         data = saveGroqKey_(caller, payload);
+        break;
+
+      case "saveCompilerKey":
+        data = saveCompilerKey_(caller, payload);
         break;
 
       case "saveTeamApiKey":

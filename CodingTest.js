@@ -235,8 +235,9 @@ function compilerFor_(language) {
 }
 
 /** Runs code once on onlinecompiler.io. Returns {ok, output, error, exitCode, time} (ok false: could not run). */
-function runCodeOnline_(language, code, input) {
-  var key = PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY");
+function runCodeOnline_(language, code, input, teamKey, onlyThisKey) {
+  var spare = PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY") || "";
+  var key = teamKey || spare;
   if (!key) return { ok: false, error: "Code running is not set up (no ONLINE_COMPILER_KEY)." };
   var compiler = compilerFor_(language);
   if (!compiler) return { ok: false, error: "Running " + language + " is not supported." };
@@ -245,6 +246,8 @@ function runCodeOnline_(language, code, input) {
     payload: JSON.stringify({ compiler: compiler, code: String(code || ""), input: String(input || ""), time_limit: 5 })
   });
   var http = res.getResponseCode(), body = parseJsonOr_(res.getContentText(), {});
+  // the team's key is busy (4 at once) or not working: try the department's key once
+  if (teamKey && !onlyThisKey && spare && spare !== teamKey && (http === 429 || http === 401 || http === 403 || http === 402)) return runCodeOnline_(language, code, input, spare, true);
   if (http === 429) return { ok: false, error: "The code runner is busy. Try again in a few seconds." };
   if (http !== 200) return { ok: false, error: "Code runner error " + http + ": " + String(body.error || body.detail || "").slice(0, 160) };
   var exit = Number(body.exit_code || 0), err = String(body.error || "").slice(0, 2000);
@@ -277,9 +280,11 @@ function expectedOutput_(out) {
 }
 
 /** Runs the code on each example of a task: [{input, expected, ran, output, error, passed}]. */
-function runTaskExamples_(task, code) {
+function runTaskExamples_(task, code, teamId) {
+  var teamKey = "";
+  try { teamKey = teamCompilerKey_(teamId); } catch (e) {}
   return (task.examples || []).slice(0, 3).map(function (e) {
-    var r = runCodeOnline_(task.language, code, e.input);
+    var r = runCodeOnline_(task.language, code, e.input, teamKey);
     var expected = expectedOutput_(e.output);
     return { input: e.input, expected: expected, ran: r.ok, output: r.output || "", error: r.error || "",
       passed: r.ok && r.exitCode === 0 && sameOutput_(r.output, expected) };
@@ -296,7 +301,7 @@ function runCodingCode_(caller, payload) {
   if (!t || t.type === "mcq" || t.type === "mod") throw new Error("Only code questions can be run.");
   var code = String(payload && payload.code || "").slice(0, CT_MAX_CODE_CHARS_);
   if (!code.trim()) throw new Error("Write some code first.");
-  return { success: true, results: runTaskExamples_(t, code) };
+  return { success: true, results: runTaskExamples_(t, code, row.teamId) };
 }
 
 /** Student: final submit (then graded by the AI). */
@@ -378,7 +383,7 @@ function gradeCodingRow_(testId, optKey) {
     var aiTasks = aiIdx.map(function (i) {
       var t = tasks[i];
       if (t.type === "mcq" || t.type === "mod" || !compilerFor_(t.language) || String(answers[i] || "").trim() === String(t.starterCode || "").trim()) return t;
-      try { return Object.assign({}, t, { runs: runTaskExamples_(t, answers[i]) }); } catch (e) { return t; } // run results help the AI; never block grading
+      try { return Object.assign({}, t, { runs: runTaskExamples_(t, answers[i], row.teamId) }); } catch (e) { return t; } // run results help the AI; never block grading
     }), aiAnswers = aiIdx.map(function (i) { return answers[i]; });
     for (var k = 0; k < keys.length && k < 4 && !aiGrades; k++) {
       try { aiGrades = callGeminiGradeCoding_(aiTasks, aiAnswers, keys[k], k < Math.min(keys.length, 4) - 1); } catch (e) { error = String(e.message || e).slice(0, 200); }

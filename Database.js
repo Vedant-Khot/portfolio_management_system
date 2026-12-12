@@ -1239,6 +1239,39 @@ function saveGroqKey_(caller, payload) {
   return { success: true };
 }
 
+/**
+ * Code runner keys (onlinecompiler.io, 4 runs at once per key): CompilerKeys tab, one key per team, given once by
+ * any member before Part B. Runs use the team's key; the Script Property ONLINE_COMPILER_KEY is the backup.
+ */
+var COMPILER_KEYS_SHEET_ = "CompilerKeys";
+var COMPILER_KEY_COLUMNS_ = ["key", "teamId", "addedBy", "addedAt"];
+
+function teamCompilerKey_(teamId) {
+  var team = teamId ? String(resolveTeamId_(teamId)).toUpperCase() : "";
+  if (!team || !getMasterSpreadsheet_().getSheetByName(COMPILER_KEYS_SHEET_)) return "";
+  var hit = (getSheetRows_(COMPILER_KEYS_SHEET_) || []).filter(function (r) {
+    return String(r.teamId || "").trim().toUpperCase() === team && String(r.key || "").trim();
+  }).pop(); // newest
+  return hit ? String(hit.key).trim() : "";
+}
+
+/** Student: save the team's onlinecompiler.io key after a tiny test run with it works. */
+function saveCompilerKey_(caller, payload) {
+  var key = String((payload && payload.key) || "").trim();
+  if (!/^[A-Za-z0-9_\-]{16,128}$/.test(key)) throw new Error("That does not look like an onlinecompiler.io API key.");
+  var team = caller.teamId ? String(resolveTeamId_(caller.teamId)).toUpperCase() : "";
+  if (!team) throw new Error("Your team was not found.");
+  var r = runCodeOnline_("python", "print(6*7)", "", key, true);
+  if (!r.ok && /\b(401|403)\b/.test(r.error)) throw new Error("onlinecompiler.io rejected this key. Please check it and try again.");
+  var ss = getMasterSpreadsheet_();
+  var sheet = ss.getSheetByName(COMPILER_KEYS_SHEET_) || ss.insertSheet(COMPILER_KEYS_SHEET_);
+  if (sheet.getLastRow() === 0) { sheet.getRange(1, 1, 1, COMPILER_KEY_COLUMNS_.length).setValues([COMPILER_KEY_COLUMNS_]); sheet.setFrozenRows(1); invalidateTable_(COMPILER_KEYS_SHEET_); }
+  withLock_(function () {
+    if (teamCompilerKey_(team) !== key) appendRow_(COMPILER_KEYS_SHEET_, { key: key, teamId: team, addedBy: String(caller.usn || caller.name || ""), addedAt: new Date().toISOString() });
+  });
+  return { success: true };
+}
+
 /** Script Properties that held keys before the ApiKeys tab: { name: [keys] } (unreadable JSON -> null). */
 function oldGeminiKeyProperties_() {
   var all = PropertiesService.getScriptProperties().getProperties(), out = {};
