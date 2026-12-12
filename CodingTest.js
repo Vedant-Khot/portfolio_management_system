@@ -289,7 +289,9 @@ function runTaskExamples_(task, code) {
 /** Student: run their code for one task on its examples (test must be in progress). */
 function runCodingCode_(caller, payload) {
   var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase(), ctPart_(payload && payload.part));
-  if (!row || row.status !== "in_progress" || Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("The test is not running.");
+  if (!row) throw new Error("This test is no longer saved. Go back and open it again.");
+  if (row.status !== "in_progress") throw new Error("This part is already submitted, so code can no longer be run. Go back to see your result.");
+  if (Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("Time is over for this part, so code can no longer be run. Press Submit to save your answers.");
   var tasks = parseJsonOr_(row.tasksJson, []), t = tasks[Number(payload && payload.index)];
   if (!t || t.type === "mcq" || t.type === "mod") throw new Error("Only code questions can be run.");
   var code = String(payload && payload.code || "").slice(0, CT_MAX_CODE_CHARS_);

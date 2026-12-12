@@ -1417,7 +1417,9 @@
     const step = RAG_STATE.currentStep;
     const on = Boolean(RAG_STATE.sessionActive && (step === "mcq" || step === "descriptive" || step === "descriptive_review" ||
       (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress")));
+    const changed = document.documentElement.classList.contains("pg-test-focus") !== on;
     document.documentElement.classList.toggle("pg-test-focus", on);
+    if (changed) setTimeout(() => { try { RAG_STATE.codingCm && RAG_STATE.codingCm.refresh(); } catch (e) {} }, 60); // width changed: redraw the editor (line numbers were scrambled)
     // Inline !important as well: beats every stylesheet rule (the class alone still left the sidebar on some screens)
     const sb = document.getElementById("app-sidebar") || document.querySelector(".sidebar");
     const shell = document.getElementById("app-shell") || document.querySelector(".shell");
@@ -1550,7 +1552,7 @@
       if (PROCTORING_PAUSED || !isTestInProgress()) return;
       try { localStorage.setItem(vivaStoreKey() + "_left", String(Date.now())); } catch (e) {}
     });
-    document.addEventListener("fullscreenchange", () => checkProctor());
+    document.addEventListener("fullscreenchange", () => checkProctor()); ["fullscreenchange", "resize"].forEach(ev => (ev === "resize" ? window : document).addEventListener(ev, () => setTimeout(() => { try { RAG_STATE.codingCm && RAG_STATE.codingCm.refresh(); } catch (e) {} }, 80)));
     ["resize", "blur", "focus"].forEach(ev => window.addEventListener(ev, () => checkProctor()));
     // During a test the app sidebar is hidden so the test uses the whole width.
     setInterval(() => { syncTestFocus(); checkProctor(true); }, 1000);
@@ -2913,6 +2915,7 @@
       const keep = () => { RAG_STATE.codingCmView = RAG_STATE.codingCmView || {}; const sc = cm.getScrollInfo(); RAG_STATE.codingCmView[RAG_STATE.codingIndex || 0] = { cursor: cm.getCursor(), left: sc.left, top: sc.top }; };
       cm.on("cursorActivity", keep); cm.on("scroll", keep);
       RAG_STATE.codingCm = cm;
+      setTimeout(() => { try { cm.refresh(); } catch (e) {} }, 60); // measured after the layout settles
     });
   }
   window.codingRun = async function () {
@@ -2922,7 +2925,7 @@
     RAG_STATE.codingRuns = RAG_STATE.codingRuns || {};
     refreshMentorView();
     try {
-      const res = await callServer("runCodingCode", { part: RAG_STATE.codingPart, index: i, code: c.answers[i] || "" });
+      const res = await callServer("runCodingCode", { part: c.part || RAG_STATE.codingPart, index: i, code: c.answers[i] || "" });
       RAG_STATE.codingRuns[i] = { results: (res && res.results) || [] };
     } catch (e) {
       RAG_STATE.codingRuns[i] = { error: e.message || String(e), results: [] };
