@@ -225,6 +225,7 @@ var ACTION_POLICY_ = {
   "reviewStudentDescriptive": STUDENT_ROLES_,
   "prepareQuestionBank": STUDENT_ROLES_,
   "getMentorHistory": STUDENT_ROLES_,
+  "getMentorStatus": STUDENT_ROLES_,
   "getSessionDetail": STUDENT_ROLES_,
   "reportVivaTabSwitch": STUDENT_ROLES_,
   "reportVivaNoFullscreen": STUDENT_ROLES_,

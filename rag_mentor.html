@@ -420,7 +420,34 @@
     const k = Number(stageNum || 0) + "|" + normalizePersonaKey(personaId);
     const entry = RAG_STATE.completedQuizzes[k] || (RAG_STATE.completedQuizzes[k] = { mcq: false, desc: false });
     entry[mode === "descriptive" ? "desc" : "mcq"] = Boolean(done);
+    saveStatusCache();
   }
+
+  // Card states are kept on this device (cleared at logout), so the cards draw right at once; the server's
+  // answer replaces them quietly. Without a copy the buttons show "Checking…" instead of a wrong default.
+  function statusUsn() {
+    const s = (window.APP && window.APP.session) || {};
+    return String(s.usn || s.identifier || s.email || "").trim().toUpperCase();
+  }
+  function saveStatusCache() {
+    const u = statusUsn(); if (!u) return;
+    try { localStorage.setItem("pg_status_" + u, JSON.stringify({ q: RAG_STATE.completedQuizzes || {}, c: RAG_STATE.codingStatus || null, d: RAG_STATE.stageHasData || {} })); } catch (e) {}
+  }
+  function readStatusCache() {
+    const u = statusUsn();
+    if (!u || RAG_STATE.statusCacheFor === u) return;
+    RAG_STATE.statusCacheFor = u;
+    try {
+      const c = JSON.parse(localStorage.getItem("pg_status_" + u) || "null");
+      if (!c) return;
+      RAG_STATE.completedQuizzes = Object.assign({}, c.q, RAG_STATE.completedQuizzes);
+      if (!RAG_STATE.codingStatus && c.c && c.c.parts) RAG_STATE.codingStatus = c.c;
+      RAG_STATE.stageHasData = Object.assign({}, c.d, RAG_STATE.stageHasData);
+      RAG_STATE.statusFromCache = true;
+    } catch (e) {}
+  }
+  function statusKnown() { readStatusCache(); return Boolean(RAG_STATE.completionLoadedFor || RAG_STATE.statusFromCache); }
+  window.prefetchMentorStatus_ = function () { readStatusCache(); loadCompletedQuizzes(getProj()); };
 
   function isQuizCompleted(stageNum, personaId, mode) {
     const k = Number(stageNum || 0) + "|" + normalizePersonaKey(personaId);
@@ -446,14 +473,17 @@
     if (RAG_STATE.completionLoadedFor === key || RAG_STATE.completionLoadingFor === key) return;
     RAG_STATE.completionLoadingFor = key;
     setTimeout(() => {
-      callServer("getMentorHistory", { teamId: tid, studentUsn: userUsn })
-        .then(res => {
+      callServer("getMentorStatus", { teamId: tid, studentUsn: userUsn })
+        .then(all => {
+          const res = all && all.history;
+          if (all && all.coding && all.coding.parts && !RAG_STATE.codingStatusStale) RAG_STATE.codingStatus = all.coding;
           const list = Array.isArray(res) ? res : (res && res.sessions ? res.sessions : (res && res.attempts ? res.attempts : []));
           syncCompletedQuizzesFromHistory(list);
           RAG_STATE.completionLoadedFor = key;
+          saveStatusCache();
           if (!RAG_STATE.sessionActive) refreshMentorView();
         })
-        .catch(err => console.warn("[AI Mentor] completion status:", err && err.message))
+        .catch(err => { console.warn("[AI Mentor] completion status:", err && err.message); RAG_STATE.completionLoadedFor = key; setTimeout(refreshMentorView, 0); }) // never stuck on "Checking…"
         .finally(() => { if (RAG_STATE.completionLoadingFor === key) RAG_STATE.completionLoadingFor = ""; });
     }, 0);
   }
@@ -589,7 +619,12 @@
     const stageNum = Number(RAG_STATE.mentorStage || 0);
     const isStageUnlocked = getStageLockStatus(stageNum);
     const isHod = window.APP && window.APP.session && window.APP.session.role === "HOD" || (window.parent && window.parent.APP && window.parent.APP.session && window.parent.APP.session.role === "HOD");
-    const hasData = isStageUnlocked && checkStageHasDeliverables(proj, stageNum);
+    readStatusCache();
+    let hasData = isStageUnlocked && checkStageHasDeliverables(proj, stageNum);
+    RAG_STATE.stageHasData = RAG_STATE.stageHasData || {};
+    if (proj && proj._portfolioSyncedAt) { if (RAG_STATE.stageHasData[stageNum] !== hasData) { RAG_STATE.stageHasData[stageNum] = hasData; saveStatusCache(); } }
+    else if (isStageUnlocked && RAG_STATE.stageHasData[stageNum]) hasData = true; // portfolio still loading: last known answer
+    const known = statusKnown();
     const stageLabel = (STAGE_NAV_ITEMS.find(s => Number(s.stage) === stageNum) || {}).label || ("Stage " + stageNum);
 
     return `
@@ -679,7 +714,7 @@
                 
               </div>
               <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid #f1f5f9">
-                ${hasData ? `
+                ${hasData && !known ? `<div style="width:100%;text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b;font-size:.82rem;font-weight:700">Checking…</div>` : hasData ? `
                   <button type="button" data-quiz-done="${mcqDone ? '1' : '0'}" style="flex:1;padding:8px 14px;border-radius:8px;border:1.5px solid ${mcqBorder};background:${mcqBg};color:${mcqColor};font-size:.84rem;font-weight:700;cursor:pointer;transition:all .15s ease;text-align:center" onmouseover="this.style.background='${mcqHover}'" onmouseout="this.style.background='${mcqBg}'" onclick="startAssessmentQuiz('${p.id}', 'mcq')">
                     MCQ (5 Qs · 5M)
                   </button>
@@ -2597,19 +2632,22 @@
     st.parts[p] = Object.assign({}, st.parts[p], { status: t.status, score: t.status === "graded" ? t.score : null, maxScore: t.maxScore });
     if (p === "B" && t.status !== "in_progress" && st.parts.C) st.parts.C.locked = false;
     RAG_STATE.codingStatusStale = true;
+    saveStatusCache();
   }
   function loadCodingStatus() {
     if (RAG_STATE.codingStatusStale && RAG_STATE.codingStatus && !RAG_STATE.codingStatusLoading && !RAG_STATE.sessionActive && isProctoredRole()) {
       RAG_STATE.codingStatusStale = false; // refresh in the background, keep showing what we have
       RAG_STATE.codingStatusLoading = true;
-      Promise.resolve(callServer("getCodingTestStatus", {})).then(s => { if (s && s.parts) RAG_STATE.codingStatus = s; })
+      Promise.resolve(callServer("getCodingTestStatus", {})).then(s => { if (s && s.parts) { RAG_STATE.codingStatus = s; saveStatusCache(); } })
         .catch(() => {}).finally(() => { RAG_STATE.codingStatusLoading = false; refreshMentorView(); });
       return;
     }
+    readStatusCache();
     if (RAG_STATE.codingStatus || RAG_STATE.codingStatusLoading || !isProctoredRole()) return;
+    if (RAG_STATE.completionLoadingFor) return; // the combined status call is on its way and brings these too
     RAG_STATE.codingStatusLoading = true;
     Promise.resolve(callServer("getCodingTestStatus", {}))
-      .then(s => { RAG_STATE.codingStatus = s || { open: false }; })
+      .then(s => { RAG_STATE.codingStatus = s || { open: false }; saveStatusCache(); })
       .catch(() => { RAG_STATE.codingStatus = { open: false }; })
       .finally(() => { RAG_STATE.codingStatusLoading = false; if (!RAG_STATE.sessionActive && RAG_STATE.codingStatus.parts) refreshMentorView(); });
   }
@@ -2645,7 +2683,8 @@
         <div style="font-size:.82rem;color:#475569;margin-top:4px">${info.text}</div>
       </div>
       <div style="padding-top:10px;border-top:1px solid #f1f5f9;margin-top:10px">
-        ${hasData ? `<button type="button" ${blocked ? "disabled" : ""} onclick="startCodingPart('${p}')" style="width:100%;padding:8px 14px;border-radius:8px;border:1.5px solid ${blocked ? "#cbd5e1" : done ? "#16a34a" : "#7c3aed"};background:${blocked ? "#f1f5f9" : done ? "#16a34a" : "#7c3aed"};color:${blocked ? "#64748b" : "#fff"};font-size:.84rem;font-weight:700;cursor:${blocked ? "not-allowed" : "pointer"}">${window.esc(label)}</button>`
+        ${hasData && !RAG_STATE.codingStatus && isProctoredRole() ? `<div style="text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b;font-size:.82rem;font-weight:700">Checking…</div>`
+          : hasData ? `<button type="button" ${blocked ? "disabled" : ""} onclick="startCodingPart('${p}')" style="width:100%;padding:8px 14px;border-radius:8px;border:1.5px solid ${blocked ? "#cbd5e1" : done ? "#16a34a" : "#7c3aed"};background:${blocked ? "#f1f5f9" : done ? "#16a34a" : "#7c3aed"};color:${blocked ? "#64748b" : "#fff"};font-size:.84rem;font-weight:700;cursor:${blocked ? "not-allowed" : "pointer"}">${window.esc(label)}</button>`
           : `<div style="text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px dashed #cbd5e1;color:#64748b;font-size:.82rem;font-weight:700">🔒 Stage Deliverables Required</div>`}
       </div>
     </div>`;
@@ -2917,6 +2956,29 @@
       }).join("")).join("");
   }
 
+  // Live Run results: a console-style panel, a pass count on top, each example with input / expected / output.
+  function runPanel(run) {
+    const box = (label, text, col) => `<div style="min-width:0"><div style="font-size:.68rem;font-weight:800;letter-spacing:.05em;color:#94a3b8;margin-bottom:3px">${label}</div><pre style="margin:0;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #1e293b;color:${col || "#e2e8f0"};padding:8px 10px;border-radius:6px;font-size:12.5px;font-family:ui-monospace,Consolas,monospace;max-height:180px;overflow:auto">${text}</pre></div>`;
+    const rs = run.results || [], ok = rs.filter(r => r.passed).length, all = rs.length && ok === rs.length;
+    return `<div aria-live="polite" style="background:#0f172a;border-radius:12px;margin-bottom:12px;overflow:hidden;border:1px solid #1e293b">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#111827;border-bottom:1px solid #1e293b;font-size:.8rem;font-weight:800">
+        <span style="color:#94a3b8">▶ OUTPUT</span>
+        ${run.error ? `<span style="color:#f87171">Run failed</span>` : `<span style="color:${all ? "#4ade80" : ok ? "#fbbf24" : "#f87171"}">${ok} / ${rs.length} examples passed</span>`}
+      </div>
+      <div style="padding:10px 14px">
+      ${run.error ? `<pre style="margin:0;white-space:pre-wrap;color:#f87171;font-size:12.5px;font-family:ui-monospace,Consolas,monospace">${window.esc(run.error)}</pre>`
+        : rs.map((r, k) => `<div style="margin-bottom:${k < rs.length - 1 ? "12px" : "0"}">
+          <div style="font-size:.82rem;font-weight:800;margin-bottom:6px;color:${r.passed ? "#4ade80" : r.ran === false ? "#fbbf24" : "#f87171"}">${r.passed ? "✓ Passed" : r.ran === false ? "⚠ Could not run" : "✗ Failed"} · Example ${k + 1}</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+            ${r.input ? box("INPUT", window.esc(r.input)) : ""}
+            ${box("EXPECTED", window.esc(r.expected))}
+            ${box("YOUR OUTPUT", window.esc(r.output) || '<span style="color:#64748b">(nothing printed)</span>', r.passed ? "#bbf7d0" : "#fecaca")}
+          </div>
+          ${r.error ? `<div style="margin-top:6px">${box("ERROR", window.esc(r.error), "#f87171")}</div>` : ""}
+        </div>`).join("")}
+      </div></div>`;
+  }
+
   function renderCodingScreen() {
     const c = RAG_STATE.coding;
     if (!c) return "";
@@ -2963,10 +3025,7 @@
           : `<span style="font-size:.78rem;color:#64748b">Saved automatically. <b>Ctrl+Enter</b> runs it on the examples · <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents. Any correct approach gets full marks.</span>
         <button type="button" class="btn primary" style="padding:6px 16px;font-size:13px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run"}</button>`}
       </div>
-      ${(RAG_STATE.codingRuns || {})[i] ? `<div aria-live="polite" style="border:1.5px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:.85rem">
-        ${RAG_STATE.codingRuns[i].error ? `<div style="color:#b91c1c">${window.esc(RAG_STATE.codingRuns[i].error)}</div>` : RAG_STATE.codingRuns[i].results.map((r, k) => `<div style="margin-bottom:6px"><b style="color:${r.passed ? "#15803d" : "#b91c1c"}">${r.passed ? "✓" : "✗"} Example ${k + 1}</b>
-          <pre style="margin:3px 0;white-space:pre-wrap;font-size:12px;background:#f8fafc;padding:6px 8px;border-radius:6px">Expected: ${window.esc(r.expected)}\nYour output: ${window.esc(r.output)}${r.error ? "\nError: " + window.esc(r.error) : ""}</pre></div>`).join("")}
-      </div>` : ""}`}
+      ${(RAG_STATE.codingRuns || {})[i] ? runPanel(RAG_STATE.codingRuns[i]) : ""}`}
       </div>
       </div>
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">

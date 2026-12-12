@@ -2408,6 +2408,7 @@ window.toggleTheme = function () {
       const hit = getProjects().find(p => (p.team && String(p.team.team_id).toUpperCase() === String(sess.teamId).toUpperCase()) || (p.owner_id && String(p.owner_id).toUpperCase() === String(sess.teamId).toUpperCase()));
       if (hit) APP.selectedProjectId = hit.project_id;
     }
+    setTimeout(() => { if (window.prefetchMentorStatus_) window.prefetchMentorStatus_(); }, 0); // card states load while the student is still on the dashboard
     const fid = sess.faculty_id || sess.facultyId;
     if (fid) {
       APP.selectedFacultyId = fid;

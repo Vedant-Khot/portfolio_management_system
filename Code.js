@@ -467,6 +467,11 @@ function apiDispatcher(request) {
         data = getMentorHistory_(caller, payload);
         break;
 
+      case "getMentorStatus": // one call for every card state (quiz attempts + GitHub test parts)
+        scopeStudentPayload_(caller, payload);
+        data = { history: getMentorHistory_(caller, payload), coding: getCodingTestStatus_(caller) };
+        break;
+
       case "getSessionDetail":
         scopeStudentPayload_(caller, payload);
         data = getSessionDetail_(caller, payload);

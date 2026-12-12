@@ -4635,5 +4635,9 @@ html.sidebar-mobile-open .mobile-sidebar-backdrop {
   50% { box-shadow: 0 0 30px rgba(37, 99, 235, 0.55); }
 }
 
+/* During a test the sidebar is gone completely; beats the later collapsed-sidebar rules (they left a 70px gap) */
+html.pg-test-focus body .sidebar, html.pg-test-focus body .mobile-hamburger-btn, html.pg-test-focus body .mobile-sidebar-backdrop { display: none !important; }
+html.pg-test-focus body .shell, html.pg-test-focus body .shell.sidebar-collapsed, html.pg-test-focus body .shell:not(.sidebar-collapsed) { padding-left: 0 !important; margin-left: 0 !important; transition: none !important; }
+
 
 </style>

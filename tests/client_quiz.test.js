@@ -1060,11 +1060,11 @@ test("the device record is kept while answers are still queued (test ended by ta
 
 test("launchpad greens completed MCQ / descriptive buttons without changing their text to Completed", async () => {
   const client = loadClient((action) => {
-    if (action === "getMentorHistory") {
-      return Promise.resolve([
+    if (action === "getMentorStatus") {
+      return Promise.resolve({ history: [
         { stage: 0, personaId: "systems", mcqSubmitted: true, descSubmitted: false },
         { stage: 0, personaId: "core_cs", mcqSubmitted: false, descSubmitted: true }
-      ]);
+      ] });
     }
     return Promise.resolve({});
   });
