@@ -190,6 +190,12 @@ function clearDivisionBStage0() {
   return withLock_(function () { return clearDivisionStageAttempts_("B", 0); });
 }
 
+/** Editor (Run menu): remove all Division A attempts of stage 1. */
+function clearDivisionAStage1() {
+  assertOwnerContext_();
+  return withLock_(function () { return clearDivisionStageAttempts_("A", 1); });
+}
+
 /** Editor (Run menu): remove all Division B attempts of stages 1 and 2. */
 function clearDivisionBStages1And2() {
   assertOwnerContext_();
