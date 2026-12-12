@@ -791,3 +791,31 @@ test("warnings stop at the limit: after 3 a further leave is not counted and the
   assert.equal(t.reports.length, 0, "no 4th report");
   assert.doesNotMatch(t.m.pane.innerHTML, /4 \/ 3|Warning 4 of 3/);
 });
+
+test("sidebar: hidden while a test runs (quiz or GitHub part), back after submit / leaving, collapsed choice kept", () => {
+  const m = loadMentor(() => Promise.resolve({}));
+  const cls = new Set();
+  m.doc.documentElement.classList = { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) };
+  const mkEl = () => { const st = {}; return { style: { setProperty: (k, v) => { st[k] = v; }, removeProperty: k => { delete st[k]; } }, st }; };
+  const sb = mkEl(), shell = mkEl();
+  m.doc.getElementById = id => (id === "app-sidebar" ? sb : id === "app-shell" ? shell : null);
+  cls.add("sidebar-collapsed"); // the student's own collapsed choice
+  const sync = () => m.win.syncTestFocus_();
+  const hidden = () => cls.has("pg-test-focus") && sb.st.display === "none" && shell.st["padding-left"] === "0px";
+  const shown = () => !cls.has("pg-test-focus") && sb.st.display === undefined && shell.st["padding-left"] === undefined;
+
+  startMcq(m.state); sync();
+  assert.ok(hidden(), "hidden during the MCQ quiz");
+  m.state.mcqSubmitted = true; sync();
+  assert.ok(shown(), "back on the quiz result");
+  Object.assign(m.state, { sessionActive: false, currentStep: null }); sync();
+  assert.ok(shown(), "back on the menu");
+
+  Object.assign(m.state, { sessionActive: true, currentStep: "coding", coding: { status: "in_progress", part: "C", proctored: true } }); sync();
+  assert.ok(hidden(), "hidden during a GitHub part");
+  m.state.coding.status = "graded"; sync();
+  assert.ok(shown(), "back after the part is submitted");
+  Object.assign(m.state, { currentStep: "coding_report" }); sync();
+  assert.ok(shown(), "back on the report");
+  assert.ok(cls.has("sidebar-collapsed"), "the collapsed choice is untouched");
+});

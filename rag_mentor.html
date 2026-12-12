@@ -1415,8 +1415,9 @@
   // Sidebar hidden on every open test screen (proctored or not, e.g. Part C), back on results and menus.
   function syncTestFocus() {
     const step = RAG_STATE.currentStep;
-    const on = Boolean(RAG_STATE.sessionActive && (step === "mcq" || step === "descriptive" || step === "descriptive_review" ||
-      (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress")));
+    const on = Boolean(RAG_STATE.sessionActive && !RAG_STATE.proctorEnded && ((step === "mcq" && !RAG_STATE.mcqSubmitted) ||
+      ((step === "descriptive" || step === "descriptive_review") && !RAG_STATE.descSubmitted) ||
+      (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress"))); // submitted: results show with the sidebar
     const changed = document.documentElement.classList.contains("pg-test-focus") !== on;
     document.documentElement.classList.toggle("pg-test-focus", on);
     if (changed) setTimeout(() => { try { RAG_STATE.codingCm && RAG_STATE.codingCm.refresh(); } catch (e) {} }, 60); // width changed: redraw the editor (line numbers were scrambled)
