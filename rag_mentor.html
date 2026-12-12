@@ -1418,6 +1418,11 @@
     const on = Boolean(RAG_STATE.sessionActive && (step === "mcq" || step === "descriptive" || step === "descriptive_review" ||
       (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress")));
     document.documentElement.classList.toggle("pg-test-focus", on);
+    // Inline !important as well: beats every stylesheet rule (the class alone still left the sidebar on some screens)
+    const sb = document.getElementById("app-sidebar") || document.querySelector(".sidebar");
+    const shell = document.getElementById("app-shell") || document.querySelector(".shell");
+    if (sb) { if (on) sb.style.setProperty("display", "none", "important"); else sb.style.removeProperty("display"); }
+    if (shell) ["padding-left", "margin-left"].forEach(k => { if (on) shell.style.setProperty(k, "0px", "important"); else shell.style.removeProperty(k); });
   }
   window.syncTestFocus_ = syncTestFocus;
 
