@@ -514,6 +514,22 @@ function deleteCodingTest_(caller, payload) {
  * Run from the Apps Script editor (Run > checkGroqConsistency): grades the same two sample answers 5 times
  * with Groq and 5 times with Gemini and logs each score, the spread, and failed or unreadable replies.
  */
+/** Owner, from the editor: why does Run fail? Runs a tiny program per language and logs the answer. */
+function checkCodeRunner() {
+  assertOwnerContext_();
+  var key = PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY");
+  Logger.log("ONLINE_COMPILER_KEY: " + (key ? "set (" + key.length + " characters)" : "MISSING - add it in Project Settings > Script Properties"));
+  var tries = [["python", "print(int(input()) * 2)", "21"], ["java", "import java.util.*;\npublic class Main { public static void main(String[] a) { System.out.println(new Scanner(System.in).nextInt() * 2); } }", "21"],
+    ["sql", "CREATE TABLE t(x INT); INSERT INTO t VALUES (42); SELECT x FROM t;", ""]];
+  var out = tries.map(function (t) {
+    var r; try { r = runCodeOnline_(t[0], t[1], t[2]); } catch (e) { r = { ok: false, error: "Exception: " + e.message }; }
+    var line = t[0] + ": " + (r.ok ? "ran, exit " + r.exitCode + ", output " + JSON.stringify(r.output) + (r.error ? ", error " + r.error : "") : "FAILED - " + r.error);
+    Logger.log(line);
+    return line;
+  });
+  return out;
+}
+
 function checkGroqConsistency() {
   assertOwnerContext_();
   var tasks = [{ type: "code", language: "Python", marks: 10, prompt: "Read n, then n sorted integers, then a target. Print the index of target using binary search, or -1.",
