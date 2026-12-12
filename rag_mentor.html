@@ -1392,8 +1392,8 @@
   }
 
   function proctorAwayScreen() {
-    const n = Number(RAG_STATE.tabSwitches || 0) + (proctorReporting ? 1 : 0);
     const limit = Number(RAG_STATE.tabSwitchLimit || 3);
+    const n = Math.min(limit, Number(RAG_STATE.tabSwitches || 0));
     const counted = RAG_STATE.proctorAwayCounted !== false;
     // A popup over the whole page (in-page: a browser alert would close full screen again).
     return `<div style="position:fixed;inset:0;background:rgba(127,29,29,0.85);z-index:99998;display:flex;align-items:center;justify-content:center;padding:16px">
@@ -1438,8 +1438,8 @@
   };
 
   function proctorBanner() {
-    const n = Number(RAG_STATE.tabSwitches || 0);
     const limit = Number(RAG_STATE.tabSwitchLimit || 3);
+    const n = Math.min(limit, Number(RAG_STATE.tabSwitches || 0));
     return `<div style="max-width:920px;margin:8px auto 0;text-align:right;font-size:.8rem;font-weight:800;${n ? "color:#991b1b" : "color:#64748b"}" title="Leaving full screen, split screen or switching tabs counts as a warning">
       🔒 Warnings: ${n} / ${limit}${RAG_STATE.noFullscreen ? " · keep this window maximised" : ""}
     </div>`;
@@ -1448,6 +1448,8 @@
   let proctorReporting = false, proctorQueued = [];
   async function reportTabSwitch(reason) {
     if (PROCTORING_PAUSED || !isTestInProgress()) return;
+    const limit = Number(RAG_STATE.tabSwitchLimit || 3);
+    if (Number(RAG_STATE.tabSwitches || 0) + proctorQueued.length >= limit) return; // the 3rd already ends the test: no 4 / 3
     // A leave while the previous one is still being sent is queued, not dropped (quick Alt+Tabs were lost).
     if (proctorReporting) { proctorQueued.push(reason); return; }
     proctorReporting = true;
@@ -2371,7 +2373,7 @@
 
   // ==================== IN-QUIZ GEMINI API KEY MODAL (NO OFFLINE BANK) ====================
 
-  window.openQuizApiKeyPromptModal = function (personaId, mode, notice) {
+  window.openQuizApiKeyPromptModal = function (personaId, mode, notice, needGroq) {
     let modal = document.getElementById("quiz-api-key-modal");
     if (!modal) {
       modal = document.createElement("div");
@@ -2427,6 +2429,11 @@
           </div>
         </div>
 
+        ${needGroq ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:16px;">
+          <label for="quiz-groq-key-input" style="display:block;font-size:12.5px;font-weight:700;color:var(--ink,#0f172a);margin-bottom:6px;">Groq API Key <span style="font-weight:600;color:#64748b">(backup when Gemini is busy)</span></label>
+          <input type="password" id="quiz-groq-key-input" placeholder="gsk_..." autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;font-family:monospace;background:#ffffff;color:#0f172a;">
+          <div style="margin-top:8px"><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#2563eb;font-weight:700;text-decoration:underline;">Get a free Groq key ↗</a></div>
+        </div>` : ""}
         <div id="quiz-key-modal-status" style="margin-bottom:14px;">${notice ? `<div style="padding:8px 12px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:600">❌ ${window.esc(notice)}</div>` : ""}</div>
 
         <div style="display:flex;gap:10px;justify-content:flex-end;">
@@ -2526,6 +2533,12 @@
       }
       return;
     }
+    const groqInp = document.getElementById("quiz-groq-key-input");
+    const groqRaw = groqInp ? String(groqInp.value || "").trim() : "";
+    if (groqInp && !/^gsk_[A-Za-z0-9]{20,}$/.test(groqRaw)) {
+      if (statusEl) statusEl.innerHTML = `<div style="padding:8px 12px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:600">⚠️ Please enter a valid Groq key too (it starts with gsk_).</div>`;
+      return;
+    }
 
     if (btn) { btn.disabled = true; btn.textContent = "Validating Key... ⏳"; }
     if (statusEl) {
@@ -2548,6 +2561,10 @@
       }
       if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = true;
       RAG_STATE.geminiKey = raw;
+      if (groqInp) {
+        try { await window.callServer("saveGroqKey", { key: groqRaw }); }
+        catch (gErr) { throw new Error("Gemini key saved. The Groq key was not accepted (" + ((gErr && gErr.message) || gErr) + ")."); }
+      }
 
       if (statusEl) {
         statusEl.innerHTML = check.status === "busy"
@@ -3065,9 +3082,9 @@
   window.startAssessmentQuiz = async function (personaId, mode) {
     leaveVivaTest();
     RAG_STATE.proctorAway = false;
+    // Order: API keys first (no full screen yet), then the rules popup; its button enters full screen.
     const proctorThis = !PROCTORING_PAUSED && isProctoredRole();
-    RAG_STATE.proctorRulesOpen = proctorThis;
-    if (proctorThis) { proctorHoldUntil = Date.now() + 8000; requestTestFullscreen(); } // needs the click itself
+    RAG_STATE.proctorRulesOpen = false;
     if (personaId !== "coding") personaId = "systems";
 
     let projCheck = getProj();
@@ -3090,25 +3107,27 @@
     // or a key Google rejects (deleted / expired), opens the key box; a rejected key is reported there.
     let keyCheck = null;
     try { keyCheck = await callServer("checkMyGeminiKey", {}); } catch (e) { keyCheck = null; }
+    const needGroq = isProctoredRole() && Boolean(keyCheck && keyCheck.hasGroqKey === false);
     if (keyCheck && (keyCheck.hasKey === false || keyCheck.ok === false)) {
       if (window.APP && window.APP.bootstrap) window.APP.bootstrap.hasGeminiKey = false;
       RAG_STATE.geminiKey = "";
       openQuizApiKeyPromptModal(personaId, mode, keyCheck.hasKey
         ? "Your saved Gemini API key is not working (" + (keyCheck.reason || "rejected by Google") + "). It may have been deleted or expired. Please enter a new key."
-        : "");
+        : "", needGroq); // both missing keys in one box
       return;
     }
     // Check not possible (network, or no answer from it): fall back to what the app already knows.
     if (!(keyCheck && keyCheck.ok === true) && !((typeof window.hasUserGeminiApiKey === "function" && window.hasUserGeminiApiKey()) || RAG_STATE.geminiKey)) {
-      openQuizApiKeyPromptModal(personaId, mode);
+      openQuizApiKeyPromptModal(personaId, mode, "", needGroq);
       return;
     }
 
     // Every student also gives a Groq key once (backup AI when Gemini fails), saved in the GroqKeys sheet.
-    if (isProctoredRole() && keyCheck && keyCheck.hasGroqKey === false) {
+    if (needGroq) {
       openGroqKeyModal(personaId, mode);
       return;
     }
+    RAG_STATE.proctorRulesOpen = proctorThis; // keys are fine: the rules come up over the test, then full screen
 
     if (personaId === "coding") return loadCodingTest(true);
 

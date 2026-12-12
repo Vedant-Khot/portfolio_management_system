@@ -151,7 +151,7 @@ test("the rules banner is shown on the MCQ, descriptive and review screens", () 
   assert.match(MENTOR_SRC, /proctored\(\(\) => renderSequentialDescriptiveScreen/);
   assert.match(MENTOR_SRC, /proctored\(\(\) => renderDescriptiveReviewScreen/);
   assert.match(MENTOR_SRC, /Warnings: \$\{n\} \/ \$\{limit\}/);
-  assert.match(MENTOR_SRC, /const proctorThis = !PROCTORING_PAUSED && isProctoredRole\(\);\s*RAG_STATE\.proctorRulesOpen = proctorThis;/, "the rules popup opens when a quiz starts");
+  assert.match(MENTOR_SRC, /RAG_STATE\.proctorRulesOpen = proctorThis; \/\/ keys are fine/, "the rules popup opens once the keys are fine");
   assert.match(MENTOR_SRC, /RAG_STATE\.proctorRulesOpen \? proctorRulesPopup\(\)/);
   assert.doesNotMatch(MENTOR_SRC, /<b>🔒 Test rules:<\/b>/, "the long rules line is no longer in the header");
 });
@@ -327,14 +327,19 @@ function proctorMentor(opts) {
   return { m, reports, others, check: tick => m.win.__pgProctorCheck(tick), fs: () => fsCalls, exits: () => exits };
 }
 
-test("start requests full screen for a student, not for HOD", () => {
-  const t = proctorMentor();
-  t.m.win.startAssessmentQuiz("systems", "mcq");
+test("start: keys first and no full screen; the rules popup's click enters full screen (students only)", async () => {
+  const mcq = { questionId: "M1", questionText: "Q1", options: ["a", "b", "c", "d"] };
+  const t = proctorMentor({ load: { success: true, mcqs: [mcq], descriptives: [] } });
+  await t.m.win.startAssessmentQuiz("systems", "mcq"); await flush();
+  assert.equal(t.fs(), 0, "no full screen before the rules");
+  assert.equal(t.m.state.proctorRulesOpen, true);
+  t.m.win.closeProctorRules(); await flush();
   assert.equal(t.fs(), 1);
-  const h = proctorMentor();
+  const h = proctorMentor({ load: { success: true, mcqs: [mcq], descriptives: [] } });
   h.m.win.APP.role = "HOD"; h.m.win.APP.session.role = "HOD";
-  h.m.win.startAssessmentQuiz("systems", "mcq");
+  await h.m.win.startAssessmentQuiz("systems", "mcq"); await flush();
   assert.equal(h.fs(), 0);
+  assert.equal(h.m.state.proctorRulesOpen, false);
 });
 
 test("leaving full screen is a warning and hides the questions until back", async () => {
@@ -401,6 +406,7 @@ test("no full screen: reported once the test opens, not when it opens on results
   const mcq = { questionId: "M1", questionText: "Q1", options: ["a", "b", "c", "d"] };
   const t = proctorMentor({ fsRejects: true, load: { success: true, mcqs: [mcq], descriptives: [] } });
   await t.m.win.startAssessmentQuiz("systems", "mcq"); await flush();
+  t.m.win.closeProctorRules(); await flush(); // the rules' start click asks for full screen; this device refuses
   assert.equal(t.m.state.noFullscreen, true);
   assert.ok(t.others.includes("reportVivaNoFullscreen"));
   const done = proctorMentor({ fsRejects: true, load: { success: true, mcqs: [mcq], descriptives: [], mcqSubmitted: true } });
@@ -641,7 +647,6 @@ test("start rules: the questions are hidden, and 'I understand, start' (a real c
   const t = proctorMentor({ fsRejects: true, load: { success: true, allocationId: "ALLOC_R", mcqs: [mcq], descriptives: [] } });
   await t.m.win.startAssessmentQuiz("systems", "mcq"); await flush();
   assert.equal(t.m.state.proctorRulesOpen, true);
-  assert.equal(t.m.state.noFullscreen, true);
   assert.match(t.m.pane.innerHTML, /background:#0f172a;z-index:9999/, "rules cover the questions");
   t.check(true); t.check(true); await flush();
   assert.equal(t.reports.length, 0, "nothing counted before the start click");
@@ -774,4 +779,15 @@ test("Stage 3 GitHub test: code questions get a LeetCode-style screen (examples,
   html = m.win.renderMentorStudioPage();
   assert.match(html, /role="radio"/);
   assert.doesNotMatch(html, /coding-editor/);
+});
+
+test("warnings stop at the limit: after 3 a further leave is not counted and the banner never shows 4 / 3", async () => {
+  const t = proctorMentor();
+  startMcq(t.m.state);
+  t.m.state.fsByTest = true; t.m.doc.fullscreenElement = {};
+  t.m.state.tabSwitches = 3; t.m.state.tabSwitchLimit = 3;
+  t.m.doc.fullscreenElement = null;
+  t.check(true); t.check(true); await flush();
+  assert.equal(t.reports.length, 0, "no 4th report");
+  assert.doesNotMatch(t.m.pane.innerHTML, /4 \/ 3|Warning 4 of 3/);
 });
