@@ -8,7 +8,7 @@
 
 var CT_SHEET_ = "CodingTests";
 var CT_COLUMNS_ = ["testId", "teamId", "studentUsn", "studentName", "startedAt", "tasksJson", "answersJson",
-  "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError", "part", "verifyJson"];
+  "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError", "part", "verifyJson", "language"];
 var CT_MINUTES_ = 45;                      // old combined tests (no part)
 // Each Stage 3 part: its own test. Change times, proctoring or attempts (first try + reattempts) here.
 var CT_PARTS_ = {
@@ -27,15 +27,16 @@ function codingAttempts_(usn, part) {
 
 /** Student: after a graded part, start it once more (the old one stays for staff as "replaced"; the latest score counts). */
 function reattemptCodingTest_(caller, payload) {
-  var usn = String(caller.usn || "").trim().toUpperCase(), part = ctPart_(payload && payload.part);
+  var usn = String(caller.usn || "").trim().toUpperCase(), part = ctPart_(payload && payload.part), keepLang = "";
   withLock_(function () {
     var row = findCodingTest_(usn, part);
     if (!row || row.status !== "graded") throw new Error("You can reattempt only after your test is graded.");
     if (partCfg_(row).attempts < 2) throw new Error("This part has no reattempt.");
     if (codingAttempts_(usn, part) >= partCfg_(row).attempts) throw new Error("You have already used your reattempt.");
     updateRow_(CT_SHEET_, "testId", row.testId, { status: "replaced" });
+    keepLang = String(row.language || "");
   });
-  return getCodingTest_(caller, payload);
+  return getCodingTest_(caller, Object.assign({}, payload, { language: (payload && payload.language) || keepLang })); // same language again
 }
 
 function ensureCodingTestTable_() {
@@ -93,6 +94,7 @@ function codingView_(row) {
     testId: row.testId,
     part: String(row.part || ""),
     partName: cfg.name,
+    language: String(row.language || ""),
     proctored: cfg.proctored,
     status: row.status,
     minutes: cfg.minutes,
@@ -126,6 +128,11 @@ function getCodingTestStatus_(caller) {
       maxScore: row ? maxCodingScore_(parseJsonOr_(row.tasksJson, [])) : CT_PART_MAX_[p] };
   });
   parts.C.locked = !partBSubmitted_(usn);
+  try { // the saved team set only (never made here): which languages Part B offers
+    var rq = rqRow_(caller.teamId || "");
+    parts.B.languages = rqLanguages_(rq && rq.status === "done" ? parseJsonOr_(rq.questionsJson, []) : []);
+  } catch (e) { parts.B.languages = []; }
+  if (!parts.B.languages.length) parts.B.languages = RQ_LANGS_.slice(); // set not made yet: it will offer all
   return { success: true, open: true, parts: parts };
 }
 
@@ -136,9 +143,14 @@ function partBSubmitted_(usn) {
 }
 
 /** The part's tasks from the team set. C: one task per student (teammates differ); the editor starts with the real snippet. */
-function partTasks_(set, part, teamId, usn) {
+function partTasks_(set, part, teamId, usn, language) {
   if (part === "A") return shuffleForStudent_(set.filter(function (t) { return t.type === "mcq"; }));
-  if (part === "B") return set.filter(function (t) { return t.type === "code" || t.type === "sql"; });
+  if (part === "B") return set.filter(function (t) { return t.type === "code" || t.type === "sql"; }).map(function (t) {
+    t = JSON.parse(JSON.stringify(t));
+    if (t.type === "code" && language && t.starters && t.starters[language]) { t.language = language; t.starterCode = t.starters[language]; }
+    delete t.starters; // only the chosen language is kept with the test
+    return t;
+  });
   var mods = set.filter(function (t) { return t.type === "mod"; });
   if (!mods.length) throw new Error("Your team's Part C task is not ready. Ask your HOD to generate the GitHub test again.");
   var usns = [];
@@ -162,14 +174,17 @@ function getCodingTest_(caller, payload) {
     if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
     if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
     if (part === "C" && !partBSubmitted_(usn)) throw new Error("Part C opens after you submit Part B.");
-    var tasks = partTasks_(getTeamRepoTestSet_(tid, payload && payload.optKey), part, tid, usn);
+    var set = getTeamRepoTestSet_(tid, payload && payload.optKey), langs = part === "B" ? rqLanguages_(set) : [];
+    var language = String(payload && payload.language || "").trim();
+    if (langs.length && langs.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + langs.join(", ") + ").");
+    var tasks = partTasks_(set, part, tid, usn, langs.length ? language : "");
     row = withLock_(function () {
       var raced = findCodingTest_(usn, part);
       if (raced) return raced;
       var fresh = { testId: "CT_" + Utilities.getUuid().replace(/-/g, "").slice(0, 12), teamId: tid, studentUsn: usn,
         studentName: String(caller.name || caller.studentName || ""), startedAt: new Date().toISOString(),
         tasksJson: JSON.stringify(tasks), answersJson: "[]", gradesJson: "[]", score: "", status: "in_progress",
-        submittedAt: "", gradedAt: "", tabSwitches: 0, proctorRemarks: "", gradeError: "", part: part, verifyJson: "" };
+        submittedAt: "", gradedAt: "", tabSwitches: 0, proctorRemarks: "", gradeError: "", part: part, verifyJson: "", language: langs.length ? language : "" };
       appendRow_(CT_SHEET_, fresh);
       return fresh;
     });
@@ -439,7 +454,7 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
     return "=== TASK " + (i + 1) + " (" + t.type + ", " + (t.language || "") + ", file " + (t.file || "-") + ", out of " + taskMarks_(t) + ") ===\n" +
       "Task given to the student:\n" + t.prompt + "\n" +
       (t.starterCode ? "Code shown to the student:\n" + t.starterCode + "\n" : "") +
-      "Reference solution:\n" + (t.modelAnswer || "") + "\n" +
+      "Reference solution (may be in another language; judge the student's code in " + (t.language || "its language") + "):\n" + (t.modelAnswer || "") + "\n" +
       "What a correct answer must do:\n- " + (t.rubric || []).join("\n- ") + "\n" +
       "STUDENT'S CODE:\n" + (String(answers[i] || "").trim() || "(nothing written)") +
       (t.runs && t.runs.some(function (r) { return r.ran; }) ? "\nRESULT OF RUNNING IT ON THE EXAMPLES:\n" + t.runs.map(function (r, k) {

@@ -1546,7 +1546,23 @@
       const k = String(e.key || "").toLowerCase();
       if ((e.ctrlKey || e.metaKey) && (k === "c" || k === "v" || k === "x" || k === "insert")) block(e);
       if (e.shiftKey && k === "insert") block(e);
+      // print, save, view source, developer tools: ways to copy the questions out
+      if (k === "f12" || ((e.ctrlKey || e.metaKey) && (k === "p" || k === "s" || k === "u" || (e.shiftKey && (k === "i" || k === "j" || k === "c"))))) {
+        e.preventDefault(); if (e.stopPropagation) e.stopPropagation();
+      }
     }, true);
+    // Text put in without a paste event (phone keyboard clipboard, drop, autofill of a long text): refused.
+    // Typing, and the keyboard's word suggestions (short), still work.
+    document.addEventListener("beforeinput", (e) => {
+      if (PROCTORING_PAUSED || !isTestInProgress()) return;
+      const t = String(e.inputType || "");
+      if (/^insertFrom(Paste|Drop|Yank|PasteAsQuotation)$/.test(t) || (e.data && e.data.length > PASTE_LIMIT_)) block(e);
+    }, true);
+    // A window switch is counted at once (a quick Alt+Tab to another browser used to fall between the 1 s checks);
+    // the short wait skips focus moving inside the page and the app's own dialogs.
+    window.addEventListener("blur", () => setTimeout(() => {
+      if (!PROCTORING_PAUSED && !pgDialogOpen && Date.now() > ownDialogUntil && !(document.hasFocus && document.hasFocus())) checkProctor(false, true);
+    }, 150));
     document.addEventListener("visibilitychange", () => checkProctor());
     // Reloading or closing the page during a quiz also leaves it: noted on the device, counted when the quiz reopens.
     window.addEventListener("pagehide", () => {
@@ -1569,7 +1585,8 @@
 
   // Browser alert/confirm boxes close full screen (Chrome always; Safari then may refuse to re-enter,
   // WebKit bugs 239071 / 255142), so while in full screen the test asks with an in-page box instead.
-  let pgDialogOpen = false;
+  var pgDialogOpen = false; // var: read by the blur check bound earlier
+  var PASTE_LIMIT_ = 30;    // characters put in at once that cannot be typing
   function pgConfirm(message, okLabel, cancelLabel) {
     if (!document.fullscreenElement) return Promise.resolve(cancelLabel === null ? (alert(message), true) : confirm(message));
     if (pgDialogOpen) return Promise.resolve(false);
@@ -1643,7 +1660,7 @@
   }
   // tick: the 1 s timer. A tab switch counts at once; anything else only if it is still true on 2 timer
   // checks in a row, so a redraw or a browser's momentary wrong reading (seen on Linux/Mac) is not a warning.
-  function checkProctor(tick) {
+  function checkProctor(tick, blurNow) {
     if (PROCTORING_PAUSED) return;
     if (Date.now() < proctorHoldUntil) return; // the test is still opening
     if (RAG_STATE.proctorRulesOpen && isTestInProgress()) return; // not started yet: the start click enters full screen
@@ -1660,7 +1677,7 @@
       return;
     }
     const focused = typeof document.hasFocus !== "function" || document.hasFocus();
-    const immediate = document.hidden ? "tab switched or minimised" : "";
+    const immediate = document.hidden ? "tab switched or minimised" : (blurNow && !focused) ? "left the test window" : "";
     const lasting = immediate ? ""
       : (RAG_STATE.fsByTest && !document.fullscreenElement) ? "left full screen"
       : (!document.fullscreenElement && isSplitScreen()) ? "split screen" // in real full screen the window covers the screen
@@ -2179,7 +2196,7 @@
         RAG_STATE.descChecking = { done: qs.filter(q => q.status !== "evaluating").length, total: qs.length, slow: Date.now() - started > 180000, error: res.aiError || "" };
       }
       refreshMentorView();
-      await new Promise(r => setTimeout(r, 10000));
+      await new Promise(r => setTimeout(r, 4000));
       if (!here()) return null;
     }
   }
@@ -2711,16 +2728,35 @@
     B: { icon: "💻", title: "Part B · Repository coding", badge: "Answer any 2 of 3 · 45 min · 20 marks", text: "Write the algorithms your project uses (and a query on your tables); run them on the examples." },
     C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks", text: "Change a real piece of your project's code in the editor: a different algorithm, data type or a fix." }
   };
-  window.startCodingPart = function (part) {
+  window.startCodingPart = function (part, lang) {
+    const st = (((RAG_STATE.codingStatus || {}).parts || {})[part]) || {};
+    // Part B, first start: the student picks the language once (fixed for the test; the server keeps it)
+    if (part === "B" && !lang && !st.status) { RAG_STATE.codingLangPicker = true; refreshMentorView(); return; }
+    RAG_STATE.codingLangPicker = false;
+    RAG_STATE.codingLang = lang || "";
     RAG_STATE.codingPart = part;
     window.startAssessmentQuiz("coding", "coding");
   };
+  window.closeCodingLangPicker = function () { RAG_STATE.codingLangPicker = false; refreshMentorView(); };
+  function codingLangPicker() {
+    if (!RAG_STATE.codingLangPicker) return "";
+    const langs = ((((RAG_STATE.codingStatus || {}).parts || {}).B || {}).languages) || ["Python", "Java", "C++", "C", "JavaScript"];
+    return `<div style="position:fixed;inset:0;background:rgba(15,23,42,.7);z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px">
+      <div role="dialog" aria-modal="true" aria-labelledby="pg-lang-title" style="max-width:460px;width:100%;background:#fff;border-radius:16px;padding:24px">
+        <h3 id="pg-lang-title" style="margin:0 0 6px;font-size:1.1rem;font-weight:800;color:#0f172a">Choose your language for Part B</h3>
+        <p style="margin:0 0 16px;font-size:.88rem;color:#475569">All questions come with a starter in this language. You cannot change it after you start (the SQL question stays SQL).</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">
+          ${langs.map(l => `<button type="button" class="btn primary" style="padding:12px;font-weight:800;background:#7c3aed;border-color:#7c3aed" onclick="startCodingPart('B', ${window.esc(JSON.stringify(l)).replace(/"/g, "&quot;")})">${window.esc(l)}</button>`).join("")}
+        </div>
+        <div style="text-align:right;margin-top:14px"><button type="button" class="btn secondary" onclick="closeCodingLangPicker()">Cancel</button></div>
+      </div></div>`;
+  }
   function renderRepoTestCard(hasData) {
     loadCodingStatus();
     const parts = (RAG_STATE.codingStatus || {}).parts || {};
     const graded = ["A", "B", "C"].filter(p => parts[p] && parts[p].status === "graded");
     const total = graded.length === 3 ? `<div style="grid-column:1/-1;font-size:.9rem;font-weight:800;color:#4c1d95">GitHub test total: ${["A", "B", "C"].reduce((x, p) => x + Number(parts[p].score || 0), 0)} / 40</div>` : "";
-    return total + ["A", "B", "C"].map(p => {
+    return codingLangPicker() + total + ["A", "B", "C"].map(p => {
       const s = parts[p] || {}, info = CODING_PART_INFO[p];
       const done = s.status === "graded" || s.status === "submitted";
       const label = s.status === "graded" ? `Result: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
@@ -2781,7 +2817,7 @@
     refreshMentorView();
     try {
       const again = RAG_STATE.codingReattempt; RAG_STATE.codingReattempt = false;
-      const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { part: RAG_STATE.codingPart, optKey: RAG_STATE.geminiKey || "" });
+      const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { part: RAG_STATE.codingPart, language: RAG_STATE.codingLang || "", optKey: RAG_STATE.geminiKey || "" });
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
       RAG_STATE.codingRuns = {}; // run logs belong to one test; another part starts clean
@@ -2961,6 +2997,15 @@
       const keep = () => { RAG_STATE.codingCmView = RAG_STATE.codingCmView || {}; const sc = cm.getScrollInfo(); RAG_STATE.codingCmView[RAG_STATE.codingIndex || 0] = { cursor: cm.getCursor(), left: sc.left, top: sc.top }; };
       cm.on("cursorActivity", keep); cm.on("scroll", keep);
       RAG_STATE.codingCm = cm;
+      // the editor's own paste / drop, and long text put in at once (phone clipboard): refused during the test
+      cm.on("beforeChange", (inst, ch) => {
+        if (PROCTORING_PAUSED || !isTestInProgress()) return;
+        const len = (ch.text || []).join("\n").length;
+        if (ch.origin === "paste" || ch.origin === "drop" || (ch.origin === "+input" && len > PASTE_LIMIT_)) {
+          ch.cancel();
+          if (window.toast) window.toast("Copy and paste are disabled during the test.", true);
+        }
+      });
       setTimeout(() => { try { cm.refresh(); } catch (e) {} }, 60); // measured after the layout settles
     });
   }
@@ -3044,7 +3089,7 @@
     const folded = isCode && RAG_STATE.codingQFolded; // question hidden: editor takes the full width
     return `<div style="max-width:${isCode ? 1440 : 960}px;margin:16px auto 32px;padding:0 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0">
-        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
+        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.language ? ` · ${window.esc(c.language)}` : ""}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">

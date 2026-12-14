@@ -4637,6 +4637,8 @@ html.sidebar-mobile-open .mobile-sidebar-backdrop {
 
 /* During a test the sidebar is gone completely; beats the later collapsed-sidebar rules (they left a 70px gap) */
 html.pg-test-focus body .sidebar, html.pg-test-focus body .mobile-hamburger-btn, html.pg-test-focus body .mobile-sidebar-backdrop { display: none !important; }
+html.pg-test-focus body .main { -webkit-user-select: none !important; user-select: none !important; } /* question text cannot be selected to copy */
+html.pg-test-focus body textarea, html.pg-test-focus body input, html.pg-test-focus body .CodeMirror, html.pg-test-focus body .CodeMirror * { -webkit-user-select: text !important; user-select: text !important; }
 html.pg-test-focus body .shell, html.pg-test-focus body .shell.sidebar-collapsed, html.pg-test-focus body .shell:not(.sidebar-collapsed) { padding-left: 0 !important; margin-left: 0 !important; transition: none !important; }
 
 

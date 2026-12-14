@@ -9,6 +9,9 @@
 var RQ_SHEET_ = "RepoQuestions";
 var RQ_COLUMNS_ = ["teamId", "repoUrl", "status", "questionsJson", "error", "attempts", "queuedAt", "updatedAt"];
 var RQ_BATCH_ = 5;
+// Part B: the student picks one; every code task carries a checked starter template for each (schema key "Cpp" = C++).
+var RQ_LANGS_ = ["Python", "Java", "C++", "C", "JavaScript"];
+var RQ_LANG_KEYS_ = { Python: "Python", Java: "Java", "C++": "Cpp", C: "C", JavaScript: "JavaScript" };
 var RQ_MAX_ATTEMPTS_ = 3;
 
 function ensureRepoQuestionsTable_() {
@@ -51,7 +54,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 8; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 9; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
 // RQ_RULES_: bump when the set's shape changes, so saved sets are rebuilt
 
 function rqStageDoc_(teamId, stage) {
@@ -87,11 +90,13 @@ function rqPrompt_(teamId, repo) {
     "Keep it EASY to MEDIUM (LeetCode-easy, 10-25 lines); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
     "NEVER ask for things a library does for them (generating a fingerprint/hash value/token, encryption, parsing JSON, calling a model, UI or framework setup). " +
     "If their code uses fewer such algorithms, pick the closest one that fits their data. " +
-    "Write each in Python 3 if the project uses Python, otherwise JavaScript (Node.js) if it uses JS/TS, otherwise Java; set 'language' to Python, JavaScript or Java. " +
+    "Each student chooses the language: write each task as a language-neutral problem and give 'starters' with a template in EACH of Python 3 (key Python), Java (key Java), " +
+    "C++17 (key Cpp), C (key C) and JavaScript/Node.js (key JavaScript); give 'modelAnswer' in Python 3 and set 'language' to Python. " +
+    "Indent every template with 4 spaces, never tabs; each template must compile and run as it is (the empty function returns a default value). " +
     "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +
     "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
     "and 'output' is EXACTLY what the correct program prints (nothing else: the short explanation goes ONLY in 'explanation'); 'constraints' = 2-4 limits; " +
-    "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
+    "each starter = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
     "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 10 minutes.\n" +
     "3. ONLY IF the project uses a SQL database (SQL files, CREATE TABLE, or SQL/ORM models): make just 2 code tasks above plus 1 'sqlTask' on THEIR tables " +
     "(a filter, join, group by or count). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
@@ -107,11 +112,13 @@ function rqPrompt_(teamId, repo) {
 }
 
 function rqPayload_(teamId, repo) {
+  var starters = { type: "OBJECT", properties: {} };
+  RQ_LANGS_.forEach(function (l) { starters.properties[RQ_LANG_KEYS_[l]] = { type: "STRING" }; });
   var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
-    starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
+    starterCode: { type: "STRING" }, starters: starters, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
     examples: { type: "ARRAY", items: { type: "OBJECT", properties: { input: { type: "STRING" }, output: { type: "STRING" }, explanation: { type: "STRING" } } } },
     constraints: { type: "ARRAY", items: { type: "STRING" } } },
-    required: ["prompt", "starterCode", "modelAnswer", "rubric"] };
+    required: ["prompt", "modelAnswer", "rubric"] };
   return {
     contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo) }] }],
     generationConfig: {
@@ -137,6 +144,44 @@ function rqSnippetInRepo_(snippet, repoText) {
   return lines.filter(function (l) { return hay.indexOf(l) !== -1; }).length >= 0.8 * lines.length;
 }
 
+function detab_(code) { return String(code || "").replace(/\t/g, "    ").replace(/\r/g, ""); }
+
+/** The AI's starters ({Python, Java, Cpp, C, JavaScript}) -> { "Python": code, ..., "C++": code }, tabs made spaces. */
+function rqStarters_(raw) {
+  var out = {};
+  RQ_LANGS_.forEach(function (l) { var c = raw && raw[RQ_LANG_KEYS_[l]]; if (c && String(c).trim()) out[l] = detab_(c); });
+  return out;
+}
+
+/** Languages a student can choose for Part B: those every code task has a starter for (old sets: none, no choice). */
+function rqLanguages_(set) {
+  var codes = (set || []).filter(function (t) { return t.type === "code"; });
+  if (!codes.length) return [];
+  return RQ_LANGS_.filter(function (l) { return codes.every(function (t) { return t.starters && t.starters[l]; }); });
+}
+
+/**
+ * Each starter must run as it is (exit 0 on the first example; the empty function's answer may be wrong):
+ * a template with an indentation, syntax or compile error is removed, so that language is not offered.
+ * Runner not set up or not reachable: kept (checked when the student presses Run).
+ */
+function rqCheckStarters_(items) {
+  if (!PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY")) return items;
+  (items || []).forEach(function (t) {
+    if (t.type !== "code" || !t.starters) return;
+    var input = (t.examples && t.examples[0] && t.examples[0].input) || "";
+    Object.keys(t.starters).forEach(function (l) {
+      var r = null;
+      try { r = runCodeOnline_(l, t.starters[l], input, "", true); } catch (e) {}
+      if (r && r.ok && r.exitCode !== 0) {
+        Logger.log("Starter removed (" + l + ", " + t.title + "): " + String(r.error).slice(0, 200));
+        delete t.starters[l];
+      }
+    });
+  });
+  return items;
+}
+
 /** AI reply -> 10 mcq + 3 code/sql (pick 2) + 1-4 mod tasks, or null when anything is missing. */
 function rqNormalize_(raw, repoText) {
   raw = raw || {};
@@ -149,7 +194,7 @@ function rqNormalize_(raw, repoText) {
   });
   function task(t, type, title, marks) {
     return t && t.prompt ? { type: type, title: title, prompt: String(t.prompt), file: String(t.file || ""), language: String(t.language || (type === "sql" ? "SQL" : "")),
-      starterCode: String(t.starterCode || ""), modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
+      starterCode: detab_(t.starterCode), starters: type === "code" ? rqStarters_(t.starters) : undefined, modelAnswer: String(t.modelAnswer || ""), rubric: (t.rubric || []).map(String).slice(0, 5), marks: marks,
       rules: RQ_RULES_, choice: true, pick: RQ_PICK_,
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: expectedOutput_(e.output), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
@@ -184,6 +229,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
     try {
       var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
       var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary);
+      if (items) rqCheckStarters_(items);
       if (items) {
         rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
         return items;
@@ -213,6 +259,7 @@ function processRepoQuestionQueue_(deadline) {
     ready.forEach(function (x, i) {
       var res = results[i], items = null;
       try { if (res.ok) items = rqNormalize_(parseGeminiJson_(res.text), x.repo.summary); } catch (e) {}
+      if (items) rqCheckStarters_(items);
       if (items) {
         rqSave_(x.teamId, { status: "done", error: "", attempts: x.attempts, repoUrl: x.repo.url, questionsJson: JSON.stringify(items) });
         done++;

@@ -327,3 +327,48 @@ test("team code runner key: saved once per team, used for Run; busy (429) falls 
   assert.ok(res.results.every(r => r.ran), "still ran on the department key");
   assert.throws(() => ok(call(ctx, "saveCompilerKey", { key: "x" }, token)), /does not look like/);
 });
+
+test("Part B language: the student must choose one of the set's languages; code tasks get that starter, SQL/old tasks unchanged, kept on reattempt", () => {
+  const withStarters = JSON.parse(JSON.stringify(SET));
+  const st = (n) => ({ Python: "def f" + n + "():\n\tpass", Java: "public class Main { /*" + n + "*/ }", Cpp: "int main(){}", C: "int main(){return 0;}", JavaScript: "function f(){}" });
+  withStarters.codeTasks.forEach((t, n) => { t.starters = st(n); });
+  const gas = setup();
+  const { ctx } = gas;
+  const real = ctx.callGeminiApiCascade_;
+  ctx.callGeminiApiCascade_ = (payload) => (/Stage 3 \(Implementation\) GitHub test/.test(payload.contents[0].parts[0].text) ? { text: JSON.stringify(withStarters) } : real(payload));
+  const token = login(ctx, LEAD_A03);
+  assert.match(call(ctx, "getCodingTest", B, token).error, /Choose the language for Part B \(Python, Java, C\+\+, C, JavaScript\)/);
+  const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, token));
+  assert.equal(t.language, "Java");
+  assert.deepEqual(Array.from(t.tasks, (x) => x.language), ["Java", "Java", "Java"]);
+  assert.equal(t.tasks[1].starterCode, "public class Main { /*1*/ }");
+  assert.doesNotMatch(JSON.stringify(t), /"starters"/, "other languages are not sent");
+  assert.deepEqual(Array.from(ok(call(ctx, "getCodingTestStatus", {}, token)).parts.B.languages), ["Python", "Java", "C++", "C", "JavaScript"]);
+  // tabs in a template become 4 spaces
+  assert.equal(ctx.rqStarters_({ Python: "def f():\n\tpass" }).Python, "def f():\n    pass");
+});
+
+test("a starter template that does not run (indentation/compile error) is removed, so that language is not offered", () => {
+  const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock" } });
+  const { ctx } = gas;
+  ctx.UrlFetchApp.fetch = (url, opt) => {
+    const code = JSON.parse(opt.payload).code;
+    const bad = /BROKEN/.test(code);
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify(bad ? { output: "", error: "IndentationError: expected an indented block", exit_code: 1 } : { output: "0\n", error: "", exit_code: 0 }) };
+  };
+  const mk = (py) => ({ type: "code", title: "T", examples: [{ input: "1" }], starters: { Python: py, Java: "class Main{}", "C++": "x", C: "x", JavaScript: "x" } });
+  const items = ctx.rqCheckStarters_([mk("def f():\npass  # BROKEN"), mk("def f():\n    pass")]);
+  assert.equal(items[0].starters.Python, undefined);
+  assert.equal(items[1].starters.Python, "def f():\n    pass");
+  assert.deepEqual(Array.from(ctx.rqLanguages_(items)), ["Java", "C++", "C", "JavaScript"], "Python offered only if every task has it");
+});
+
+test("viva questions: FR / NFR / UC IDs get the team's own description (first mention, not when already explained)", () => {
+  const { ctx } = setup();
+  ctx.getStageSpecificPortfolioPayload_ = (tid, n) => ({ text: n === 1 ? "FR-01: Patient books a slot\nFR02 | Doctor sees bookings\nNFR-1 Response under 2 s\nUC-03 - Cancel booking" : "" });
+  const gl = ctx.requirementGlossary_("A-03");
+  assert.equal(ctx.explainIds_("How is FR-01 implemented? Compare FR-01 and FR-2.", gl),
+    "How is FR-01 (Patient books a slot) implemented? Compare FR-01 and FR-2 (Doctor sees bookings).");
+  assert.equal(ctx.explainIds_("Test NFR-01 and UC-3.", gl), "Test NFR-01 (Response under 2 s) and UC-3 (Cancel booking).");
+  assert.equal(ctx.explainIds_("FR-01 (booking) and FR-09 stay", gl), "FR-01 (booking) and FR-09 stay");
+});

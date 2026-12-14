@@ -819,3 +819,16 @@ test("sidebar: hidden while a test runs (quiz or GitHub part), back after submit
   assert.ok(shown(), "back on the report");
   assert.ok(cls.has("sidebar-collapsed"), "the collapsed choice is untouched");
 });
+
+test("proctoring: a quick switch to another window counts at once; text put in without a paste event is refused", async () => {
+  const t = proctorMentor();
+  startMcq(t.m.state);
+  t.m.state.fsByTest = true; t.m.doc.fullscreenElement = {};
+  t.m.doc.hasFocus = () => false;
+  t.m.win.__pgProctorCheck(false, true); await flush(); // the blur check (no 1 s timer tick)
+  assert.deepEqual(t.reports, ["left the test window"]);
+  const ev = (inputType, data) => t.m.fire("beforeinput", { inputType, data });
+  assert.equal(ev("insertFromPaste", "x").defaultPrevented, true);
+  assert.equal(ev("insertText", "a phone clipboard chip pasting a long answer").defaultPrevented, true);
+  assert.equal(ev("insertText", "a").defaultPrevented, false, "typing works");
+});

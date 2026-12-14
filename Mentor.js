@@ -550,6 +550,42 @@ function getTeamStudents_(teamId) {
 /**
  * Permanently strip [SIMPLE], [MEDIUM], [COMPLEX] and (Variation X) tags
  */
+/**
+ * FR-01 / NFR-2 / UC-03 -> what the team wrote after it in their Stage 1-2 documents (first line found, <= 90 chars).
+ * Questions name these IDs; students need to see what each one is. Cached 10 min per team.
+ */
+function requirementGlossary_(teamId) {
+  var tid = String(teamId || "").trim();
+  if (!tid) return {};
+  var cache = null, ck = "pg_reqgl_" + tid.toUpperCase();
+  try { cache = CacheService.getScriptCache(); var hit = cache.get(ck); if (hit) return JSON.parse(hit); } catch (e) {}
+  var text = "";
+  [1, 2].forEach(function (n) { try { text += "\n" + String((getStageSpecificPortfolioPayload_(tid, n) || {}).text || ""); } catch (e) {} });
+  var gl = {}, re = /\b(FR|NFR|UC)\s*-?\s*0*(\d{1,3})\b[\s:|.)\-\u2013\u2014]*([^\n|]{4,})/gi, m;
+  while ((m = re.exec(text))) {
+    var key = m[1].toUpperCase() + "-" + ("0" + m[2]).slice(-2);
+    var desc = m[3].replace(/\s+/g, " ").trim().replace(/[\s.;,:]+$/, "");
+    if (!gl[key] && desc.length >= 4 && !/^(FR|NFR|UC)\s*-?\s*\d/i.test(desc)) gl[key] = desc.length > 90 ? desc.slice(0, 87) + "…" : desc;
+  }
+  try { if (cache) cache.put(ck, JSON.stringify(gl), 600); } catch (e) {}
+  return gl;
+}
+
+var REQ_GL_MEMO_ = {};
+function reqGlFor_(teamId) { var k = String(teamId || ""); return REQ_GL_MEMO_[k] || (REQ_GL_MEMO_[k] = requirementGlossary_(k)); }
+
+/** "Explain FR-01" -> "Explain FR-01 (Patient books a slot)": first mention of each ID, unless already explained. */
+function explainIds_(text, gl) {
+  if (!text || !gl) return text;
+  var seen = {};
+  return String(text).replace(/\b(FR|NFR|UC)(\s*-?\s*)0*(\d{1,3})\b(?!\s*[(:\-\u2013])/gi, function (all, kind, sep, num) {
+    var key = kind.toUpperCase() + "-" + ("0" + num).slice(-2);
+    if (seen[key] || !gl[key]) return all;
+    seen[key] = true;
+    return all + " (" + gl[key] + ")";
+  });
+}
+
 function cleanQuestionText_(text) {
   if (!text) return "";
   return String(text)
@@ -1312,6 +1348,7 @@ function callGeminiGenerateBank_(teamId, stage, personaId, stageInfo, apiKey, co
     "- Do NOT use industry or production-system jargon (for example: heartbeat, microservices, connection pooling, idempotency, sharding, circuit breaker, p99 latency, gRPC, cache invalidation, schema migration) unless the students used that word themselves.\n" +
     "- If a technical term is needed, add its plain meaning in brackets, e.g. 'deadlock (two processes each waiting for the other)'.\n" +
     "- Keep every question under 30 words, in simple English that a student who knows the project understands on first reading.\n" +
+    "- When a question names a requirement or use case by its ID (FR-03, NFR-02, UC-01), also give its short description in brackets, e.g. 'FR-03 (Book an appointment)'.\n" +
     "- Difficulty means: simple = what their document says or what one component does; medium = why they chose something or how one step works; complex = a short 'what if' about their own project (e.g. 'what happens in your app if two users book the same slot at once?').\n\n" +
     "EXAMINATION MANDATE:\n" +
     "Generate a 100% project-grounded question bank based directly on what the students have written in their project deliverables above:\n" +
@@ -1714,6 +1751,7 @@ function getStudentPersonaAssessment_(caller, payload) {
   var c = vivaContext_(caller, payload);
   var studentName = String(payload.studentName || (caller && caller.name) || c.usn).trim();
   var alloc = getStudentAllocation_(c.tid, c.stg, c.pid, c.usn, studentName, payload.optKey);
+  var reqGl = requirementGlossary_(c.tid);
   var attempts = getAllocationAttempts_(alloc.allocationId);
   var sc = computeAllocationScores_(alloc, attempts);
 
@@ -1733,7 +1771,7 @@ function getStudentPersonaAssessment_(caller, payload) {
     return {
       questionId: qid,
       difficulty: normalizeDifficulty_(q.difficulty),
-      questionText: cleanQuestionText_(q.questionText),
+      questionText: explainIds_(cleanQuestionText_(q.questionText), reqGl),
       options: parseJsonArray_(q.optionsJson),
       assessmentObjective: String(q.assessmentObjective || "").replace(/^\[v[0-9]+\]\s*/, ""),
       sourceRef: String(q.sourceRef || ""),
@@ -1760,7 +1798,7 @@ function getStudentPersonaAssessment_(caller, payload) {
     return {
       questionId: qid,
       difficulty: normalizeDifficulty_(q.difficulty),
-      questionText: cleanQuestionText_(q.questionText),
+      questionText: explainIds_(cleanQuestionText_(q.questionText), reqGl),
       assessmentObjective: String(q.assessmentObjective || "").replace(/^\[v[0-9]+\]\s*/, ""),
       sourceRef: String(q.sourceRef || ""),
       attemptsCount: s.count,
@@ -2356,7 +2394,7 @@ function storeDescGrades_(grades) {
 var QUESTION_GONE_EV_ = { scoreAwarded: 0, conceptMatches: [], grader: "rule",
   progressiveHint: "⚠ Needs faculty review: question no longer available (0.0 Marks)." };
 
-var DESC_REGRADE_AFTER_MS_ = 45 * 1000; // the background run had its chance; the waiting student's answers are graded here
+var DESC_REGRADE_AFTER_MS_ = 10 * 1000; // was 45 s: the waiting student's answers are graded on their poll much sooner // the background run had its chance; the waiting student's answers are graded here
 // Gemini outages (HTTP 503 "overloaded", 429) usually last a few minutes (30 Nov: 11:08-11:20 UTC).
 // Within this window an answer the AI could not grade stays "being checked" and the next grader run
 // (every minute) tries again; only after it is the keyword fallback used and flagged for faculty.
@@ -3648,7 +3686,7 @@ function getAssessmentResults_(caller, payload) {
           questionId: qId,
           type: "mcq",
           difficulty: normalizeDifficulty_(qInfo.difficulty),
-          questionText: cleanQuestionText_(qInfo.questionText || "Question text unavailable."),
+          questionText: explainIds_(cleanQuestionText_(qInfo.questionText || "Question text unavailable."), reqGlFor_(alloc.teamId)),
           options: parseJsonArray_(qInfo.optionsJson),
           selectedAnswer: shown ? Number(shown.responseAnswer) : null,
           correctIndex: revealMcq ? Number(qInfo.correctIndex) : null,
@@ -3668,7 +3706,7 @@ function getAssessmentResults_(caller, payload) {
           questionId: qId,
           type: "descriptive",
           difficulty: normalizeDifficulty_(qInfo.difficulty),
-          questionText: cleanQuestionText_(qInfo.questionText || "Descriptive prompt unavailable."),
+          questionText: explainIds_(cleanQuestionText_(qInfo.questionText || "Descriptive prompt unavailable."), reqGlFor_(alloc.teamId)),
           answer: shown ? String(shown.responseAnswer || "") : "",
           attemptId: shown ? String(shown.attemptId || "") : "",
           scoreAwarded: hideDesc ? null : s.best,

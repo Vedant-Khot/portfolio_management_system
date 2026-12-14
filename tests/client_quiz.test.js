@@ -684,7 +684,7 @@ test("review keeps waiting while grading is in progress", async () => {
   assert.match(screens[1], /Checking your answers… \(2 of 5 done\)/);
   assert.doesNotMatch(screens[2], /taking longer/);
   assert.match(screens[3], /This is taking longer than usual: the AI checker is busy and keeps trying for a few minutes\. Your answers are saved\./);
-  assert.equal(delays.filter(d => d === 10000).length, 4, "asked again every 10 s");
+  assert.equal(delays.filter(d => d === 4000).length, 4, "asked again every 4 s");
 });
 
 test("review: a student who left the test meanwhile is not moved to its review", async () => {
@@ -988,7 +988,7 @@ test("review: busy errors while waiting for grading are waited out (no 'Could no
   assert.equal(state.currentStep, "descriptive_review");
   assert.match(pane.innerHTML, /Partly correct/);
   assert.deepEqual(toasts.filter(t => t.isErr), [], "no error shown");
-  assert.equal(delays.filter(d => d === 10000).length, 3, "asked again every 10 s, as while grading");
+  assert.equal(delays.filter(d => d === 4000).length, 3, "asked again every 4 s, as while grading");
 });
 
 test("opening on the review: busy errors keep final submit blocked until the review arrives", async () => {
