@@ -27,7 +27,7 @@ function codingAttempts_(usn, part) {
 
 /** Student: after a graded part, start it once more (the old one stays for staff as "replaced"; the latest score counts). */
 function reattemptCodingTest_(caller, payload) {
-  var usn = String(caller.usn || "").trim().toUpperCase(), part = ctPart_(payload && payload.part), keepLang = "";
+  var usn = String(caller.usn || "").trim().toUpperCase(), part = ctPart_(payload && payload.part), keepLang = "", old = null;
   withLock_(function () {
     var row = findCodingTest_(usn, part);
     if (!row || row.status !== "graded") throw new Error("You can reattempt only after your test is graded.");
@@ -35,8 +35,22 @@ function reattemptCodingTest_(caller, payload) {
     if (codingAttempts_(usn, part) >= partCfg_(row).attempts) throw new Error("You have already used your reattempt.");
     updateRow_(CT_SHEET_, "testId", row.testId, { status: "replaced" });
     keepLang = String(row.language || "");
+    old = row;
   });
-  return getCodingTest_(caller, Object.assign({}, payload, { language: (payload && payload.language) || keepLang })); // same language again
+  var view = getCodingTest_(caller, Object.assign({}, payload, { language: (payload && payload.language) || keepLang })); // same language again
+  // The reattempt starts from the student's own last answers (to improve them), for every question that is unchanged.
+  var oldTasks = parseJsonOr_(old.tasksJson, []), oldAns = parseJsonOr_(old.answersJson, []), fresh = findCodingTest_(usn, part);
+  if (fresh && view && view.tasks) {
+    var answers = view.tasks.map(function (t, i) {
+      var o = oldTasks[i], a = oldAns[i];
+      return o && o.prompt === t.prompt && o.type === t.type && a !== undefined && a !== null && String(a).trim() ? a : "";
+    });
+    if (answers.some(function (a) { return a !== ""; })) {
+      updateRow_(CT_SHEET_, "testId", fresh.testId, { answersJson: JSON.stringify(answers) });
+      view.answers = answers;
+    }
+  }
+  return view;
 }
 
 function ensureCodingTestTable_() {

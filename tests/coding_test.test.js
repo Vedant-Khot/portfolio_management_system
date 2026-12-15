@@ -243,6 +243,8 @@ test("Part B: one reattempt after grading; the old one is kept as replaced, the 
   const again = ok(call(ctx, "reattemptCodingTest", B, token));
   assert.equal(again.status, "in_progress");
   assert.notEqual(again.testId, first.testId);
+  assert.equal(again.answers[0], "print(1)", "the reattempt starts from the student's own code");
+  assert.equal(ok(call(ctx, "getCodingTest", B, token)).answers[0], "print(1)", "and it is saved with the new test");
   const second = ok(call(ctx, "submitCodingTest", { part: "B", answers: [] }, token));
   assert.equal(second.reattemptsLeft, 0);
   assert.equal(ok(call(ctx, "getCodingTest", B, token)).testId, again.testId, "the reattempt is the student's test now");
