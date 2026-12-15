@@ -88,8 +88,9 @@ test("Part B: 3 coding choices, any 2 marked by the AI, the third not chosen, ou
   assert.deepEqual(Array.from(t.tasks, (x) => x.pick), [2, 2, 2]);
   assert.equal(t.maxScore, 20);
   assert.ok(t.secondsLeft > 44 * 60);
+  const made = gas.made;
   ok(call(ctx, "getCodingTest", B, token));
-  assert.equal(gas.made, 1, "reopening makes nothing new");
+  assert.equal(gas.made, made, "reopening makes nothing new");
   const done = ok(call(ctx, "submitCodingTest", { part: "B", answers: ["", "my code 2", "my code 3"] }, token));
   assert.deepEqual(Array.from(done.grades, (g) => g.score), [0, 3.5, 9]);
   assert.equal(done.grades[0].feedback, "Not chosen.");
@@ -98,14 +99,21 @@ test("Part B: 3 coding choices, any 2 marked by the AI, the third not chosen, ou
   assert.doesNotMatch(gas.lastGradePrompt, /TASK 3/, "the unchosen one is not sent");
 });
 
-test("teammates get the same team set (made once) for Parts A and B", () => {
+test("each student gets their own Part A + B set, told what teammates already got; Part C stays from the team set", () => {
   const gas = setup();
   const { ctx } = gas;
-  const a = ok(call(ctx, "getCodingTest", B, login(ctx, LEAD_A03)));
-  const b = ok(call(ctx, "getCodingTest", B, login(ctx, MEMBER_A03)));
-  ok(call(ctx, "getCodingTest", A, login(ctx, MEMBER_A03)));
-  assert.equal(gas.made, 1);
-  assert.equal(JSON.stringify(a.tasks), JSON.stringify(b.tasks));
+  const prompts = [], real = ctx.callGeminiApiCascade_;
+  ctx.callGeminiApiCascade_ = (p) => { prompts.push(p.contents[0].parts[0].text); return real(p); };
+  ok(call(ctx, "getCodingTest", B, login(ctx, LEAD_A03)));
+  ok(call(ctx, "getCodingTest", A, login(ctx, LEAD_A03)));
+  assert.equal(gas.made, 2, "team set + the lead's own set (A reuses it)");
+  ok(call(ctx, "getCodingTest", B, login(ctx, MEMBER_A03)));
+  assert.equal(gas.made, 3, "the member's own set");
+  const last = prompts[prompts.length - 1];
+  assert.match(last, /THIS SET IS FOR ONE STUDENT ONLY \(01FE24BCI029\)/);
+  assert.match(last, /ALREADY USED:[\s\S]*Write a hash map for orders/, "teammates' questions are listed to avoid");
+  assert.doesNotMatch(last, /\n4\. /, "no Part C tasks in a student set");
+  assert.ok(ctx.srqDone_("A-03", LEAD_A03) && ctx.srqDone_("A-03", MEMBER_A03));
 });
 
 test("Part B: no code written -> AI not called, 0", () => {
@@ -346,7 +354,9 @@ test("Part B language: templates are made when the language is first chosen (Gro
   assert.doesNotMatch(JSON.stringify(t), /"starters"/, "other languages are not sent");
   assert.equal(groqCalls, 1); assert.equal(starterCalls, 0, "Groq answered: Gemini not needed");
   ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
-  assert.equal(groqCalls, 1, "the teammate gets the saved Java templates");
+  assert.equal(groqCalls, 2, "the teammate has their own questions, so their own Java templates");
+  ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
+  assert.equal(groqCalls, 2, "reopening reuses the saved templates");
   assert.deepEqual(Array.from(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.B.languages), ["Python", "Java", "C++", "C", "JavaScript"]);
 });
 

@@ -187,7 +187,9 @@ function getCodingTest_(caller, payload) {
     var language = part === "B" ? String(payload && payload.language || "Python").trim() : "";
     if (part === "B" && RQ_LANGS_.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + RQ_LANGS_.join(", ") + ").");
     // Part B: the chosen language's templates are made now if no teammate chose it before
-    var set = part === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey) : getTeamRepoTestSet_(tid, payload && payload.optKey);
+    // A and B: the student's own set (teammates get different questions); C: the team set (one task per student there)
+    var set = part === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey, usn)
+      : part === "A" ? getStudentRepoTestSet_(tid, usn, payload && payload.optKey) : getTeamRepoTestSet_(tid, payload && payload.optKey);
     var langs = language ? [language] : [];
     var tasks = partTasks_(set, part, tid, usn, language);
     row = withLock_(function () {

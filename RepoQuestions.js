@@ -48,6 +48,11 @@ function queueRepoQuestions_(caller, payload) {
       if (!url) { noLink.push(resolveTeamId_(id)); rqSave_(id, { status: "error", error: "no repository link saved", repoUrl: "" }); return; }
       rqSave_(id, { status: "queued", error: "", attempts: 0, repoUrl: url, queuedAt: new Date().toISOString() });
       queued++;
+      try { // each student's own set, made after the team set
+        getTeamStudents_(resolveTeamId_(id)).forEach(function (m) {
+          if (m && m.usn) srqSave_(id, m.usn, { status: "queued", error: "", attempts: 0, queuedAt: new Date().toISOString() });
+        });
+      } catch (e) {}
     });
   });
   if (queued) ensureGraderTrigger_();
@@ -61,8 +66,19 @@ function rqStageDoc_(teamId, stage) {
   try { return String((getStageSpecificPortfolioPayload_(teamId, stage) || {}).text || "").slice(0, 6000); } catch (e) { return ""; }
 }
 
-function rqPrompt_(teamId, repo) {
+function rqPrompt_(teamId, repo, opts) {
   var req = rqStageDoc_(teamId, 1), design = rqStageDoc_(teamId, 2);
+  var text = rqPromptText_(teamId, repo, req, design);
+  if (!opts || !opts.forStudent) return text;
+  // One student's own Part A + B set: no Part C tasks; every question differs from the teammates' sets
+  var cut = text.indexOf("\n4. ");
+  if (cut !== -1) text = text.slice(0, cut + 1);
+  return text + "\nTHIS SET IS FOR ONE STUDENT ONLY (" + opts.forStudent + "). Do NOT make modTasks. Teammates already got the questions below: make EVERY MCQ and " +
+    "coding task DIFFERENT from them (ask about other files, functions, requirements, tables and links; use a different algorithm for each coding task where the project allows). " +
+    "Keep the same areas, order and difficulty.\nALREADY USED:\n- " + ((opts.avoid || []).join("\n- ") || "(none)");
+}
+
+function rqPromptText_(teamId, repo, req, design) {
   return "You are setting the Stage 3 (Implementation) GitHub test for a 5th-semester B.E. CSE (AI) project team (" + teamId + ").\n" +
     "The test checks whether their CODE matches what THEY WROTE: which requirement is implemented in which file, and whether the architecture/design matches the code.\n\n" +
     "THEIR STAGE 1 REQUIREMENTS:\n" + (req || "(not written)") + "\n\n" +
@@ -110,14 +126,14 @@ function rqPrompt_(teamId, repo) {
     "'checks' = 2-3 short points the changed code must meet; 'hint' = one short hint; 'language' = the file's language.";
 }
 
-function rqPayload_(teamId, repo) {
+function rqPayload_(teamId, repo, opts) {
   var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
     starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
     examples: { type: "ARRAY", items: { type: "OBJECT", properties: { input: { type: "STRING" }, output: { type: "STRING" }, explanation: { type: "STRING" } } } },
     constraints: { type: "ARRAY", items: { type: "STRING" } } },
     required: ["prompt", "modelAnswer", "rubric"] };
   return {
-    contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo) }] }],
+    contents: [{ role: "user", parts: [{ text: rqPrompt_(teamId, repo, opts) }] }],
     generationConfig: {
       responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: {
@@ -128,7 +144,7 @@ function rqPayload_(teamId, repo) {
         sqlTask: task,
         modTasks: { type: "ARRAY", items: { type: "OBJECT", properties: { file: { type: "STRING" }, snippet: { type: "STRING" }, instruction: { type: "STRING" },
           checks: { type: "ARRAY", items: { type: "STRING" } }, hint: { type: "STRING" }, language: { type: "STRING" } }, required: ["file", "snippet", "instruction"] } }
-      }, required: ["mcqs", "codeTasks", "modTasks"] }
+      }, required: opts && opts.forStudent ? ["mcqs", "codeTasks"] : ["mcqs", "codeTasks", "modTasks"] }
     }
   };
 }
@@ -184,9 +200,11 @@ function rqCheckStarters_(items, onlyLang) {
  * run once to check they work (one more try for any that fail), and saved in the team's set for the teammates.
  * Python comes from the set's own template. Returns the set; throws if a template still cannot be made.
  */
-function rqEnsureStarters_(teamId, language, optKey) {
+function rqEnsureStarters_(teamId, language, optKey, usn) {
   var tid = resolveTeamId_(teamId);
-  var set = getTeamRepoTestSet_(tid, optKey);
+  var own = usn ? srqDone_(tid, usn) : null; // the student's own set, else the team's
+  var set = usn ? getStudentRepoTestSet_(tid, usn, optKey) : getTeamRepoTestSet_(tid, optKey);
+  if (usn && !own) own = srqDone_(tid, usn);
   var need = function () { return set.map(function (t, i) { return t.type === "code" && !(t.starters && t.starters[language]) ? i : -1; }).filter(function (i) { return i >= 0; }); };
   if (!need().length) return set;
   if (language === "Python") need().forEach(function (i) { if (set[i].starterCode) { set[i].starters = set[i].starters || {}; set[i].starters.Python = detab_(set[i].starterCode); } });
@@ -204,10 +222,10 @@ function rqEnsureStarters_(teamId, language, optKey) {
   }
   if (need().length) throw new Error("The " + language + " templates could not be prepared right now. Please try again in a minute, or choose another language.");
   withLock_(function () { // merge into the saved set (a teammate may have added another language meanwhile)
-    var row = rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : [];
+    var row = own ? srqRow_(tid, usn) : rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : [];
     if (saved.length !== set.length) return;
     set.forEach(function (t, i) { if (t.type === "code" && t.starters && t.starters[language]) { saved[i].starters = saved[i].starters || {}; saved[i].starters[language] = t.starters[language]; } });
-    rqSave_(tid, { questionsJson: JSON.stringify(saved) });
+    if (own) srqSave_(tid, usn, { questionsJson: JSON.stringify(saved) }); else rqSave_(tid, { questionsJson: JSON.stringify(saved) });
     set = saved;
   });
   return set;
@@ -230,7 +248,7 @@ function rqStarterPayload_(set, idx, language) {
 }
 
 /** AI reply -> 10 mcq + 3 code/sql (pick 2) + 1-4 mod tasks, or null when anything is missing. */
-function rqNormalize_(raw, repoText) {
+function rqNormalize_(raw, repoText, noMods) {
   raw = raw || {};
   var mcqs = (raw.mcqs || []).filter(function (m) {
     var ci = Number(m && m.correctIndex);
@@ -255,7 +273,7 @@ function rqNormalize_(raw, repoText) {
     return { type: "mod", title: "Modify " + String(m.file).split("/").pop(), file: String(m.file), snippet: String(m.snippet), prompt: String(m.instruction),
       rubric: (m.checks || []).map(String).slice(0, 4), hint: String(m.hint || ""), language: String(m.language || ""), marks: RQ_CODE_MARKS_, rules: RQ_RULES_ };
   });
-  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || !mods.length) return null;
+  if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || (!mods.length && !noMods)) return null;
   return mcqs.concat(codes, mods);
 }
 
@@ -285,6 +303,65 @@ function getTeamRepoTestSet_(teamId, optKey) {
     } catch (e) { lastErr = String(e.message || e); }
   }
   throw new Error("Your GitHub test could not be prepared right now (" + lastErr.slice(0, 120) + "). Please try again in a minute.");
+}
+
+/**
+ * Each student's own Part A + B set (StudentRepoQuestions tab): made from the same repo, told what teammates already got,
+ * so teammates get different questions. Part C stays from the team set (one task per student there).
+ * If it cannot be made now, the team set is used, so the test is never blocked.
+ */
+var SRQ_SHEET_ = "StudentRepoQuestions";
+var SRQ_COLUMNS_ = ["key", "teamId", "studentUsn", "status", "questionsJson", "error", "attempts", "queuedAt", "updatedAt"];
+
+function ensureStudentRepoQuestionsTable_() {
+  var ss = getMasterSpreadsheet_();
+  var sheet = ss.getSheetByName(SRQ_SHEET_) || ss.insertSheet(SRQ_SHEET_);
+  if (sheet.getLastRow() === 0) { sheet.getRange(1, 1, 1, SRQ_COLUMNS_.length).setValues([SRQ_COLUMNS_]); sheet.setFrozenRows(1); invalidateTable_(SRQ_SHEET_); }
+}
+function srqKey_(tid, usn) { return resolveTeamId_(tid) + "|" + String(usn || "").trim().toUpperCase(); }
+function srqRow_(tid, usn) {
+  var k = srqKey_(tid, usn);
+  return (getSheetRows_(SRQ_SHEET_) || []).filter(function (r) { return String(r.key) === k; })[0] || null;
+}
+function srqDone_(tid, usn) {
+  var r = srqRow_(tid, usn), set = r && r.status === "done" ? parseJsonOr_(r.questionsJson, []) : [];
+  return set.length >= RQ_MCQ_ + RQ_CODE_ && set[RQ_MCQ_] && set[RQ_MCQ_].rules === RQ_RULES_ ? set : null;
+}
+function srqSave_(tid, usn, fields) {
+  ensureStudentRepoQuestionsTable_();
+  var k = srqKey_(tid, usn);
+  fields.updatedAt = new Date().toISOString();
+  if (srqRow_(tid, usn)) updateRow_(SRQ_SHEET_, "key", k, fields);
+  else appendRow_(SRQ_SHEET_, Object.assign({ key: k, teamId: resolveTeamId_(tid), studentUsn: String(usn).trim().toUpperCase(), status: "", questionsJson: "", error: "", attempts: 0, queuedAt: "" }, fields));
+}
+
+/** What teammates already got (team set + their own sets): the AI is told to ask about other things. */
+function rqAvoidList_(tid, usn, teamSet) {
+  var list = [], me = srqKey_(tid, usn), team = resolveTeamId_(tid);
+  var add = function (set) { (set || []).forEach(function (t) { if (t.type === "mcq" || t.type === "code" || t.type === "sql") list.push(String(t.prompt || "").replace(/\s+/g, " ").slice(0, 140)); }); };
+  add(teamSet);
+  (getSheetRows_(SRQ_SHEET_) || []).forEach(function (r) { if (String(r.teamId) === team && String(r.key) !== me && r.status === "done") add(parseJsonOr_(r.questionsJson, [])); });
+  return list.slice(-80);
+}
+
+function getStudentRepoTestSet_(teamId, usn, optKey) {
+  ensureStudentRepoQuestionsTable_();
+  var tid = resolveTeamId_(teamId);
+  var mine = srqDone_(tid, usn);
+  if (mine) return mine;
+  var team = getTeamRepoTestSet_(tid, optKey);
+  var repo = readTeamRepo_(tid);
+  if (!repo.ok) return team;
+  var opts = { forStudent: String(usn).trim().toUpperCase(), avoid: rqAvoidList_(tid, usn, team) };
+  var keys = geminiKeyCandidates_(optKey, tid, true);
+  for (var k = 0; k < keys.length && k < 3; k++) {
+    try {
+      var res = callGeminiApiCascade_(rqPayload_(tid, repo, opts), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 3) - 1 });
+      var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary, true);
+      if (items) { srqSave_(tid, usn, { status: "done", error: "", questionsJson: JSON.stringify(items) }); return items; }
+    } catch (e) { Logger.log("Student set " + opts.forStudent + ": " + e.message); }
+  }
+  return team; // could not be made now: the team's set, so the test still opens
 }
 
 /** Background: up to RQ_BATCH_ queued teams; repos read one by one (cached 6 h), Gemini calls sent together. */
@@ -318,7 +395,35 @@ function processRepoQuestionQueue_(deadline) {
       }
     });
   }
-  return { done: done, remaining: Math.max(0, queued.length - done) };
+  var st = processStudentRepoQueue_(deadline, Math.max(0, RQ_BATCH_ - ready.length));
+  return { done: done, remaining: Math.max(0, queued.length - done), studentsDone: st.done, studentsRemaining: st.remaining };
+}
+
+/** Background: queued student sets whose team set is ready, in one parallel AI call. */
+function processStudentRepoQueue_(deadline, max) {
+  if (!max || (deadline && Date.now() > deadline - 60000) || !getMasterSpreadsheet_().getSheetByName(SRQ_SHEET_)) return { done: 0, remaining: 0 };
+  var queued = (getSheetRows_(SRQ_SHEET_) || []).filter(function (r) { return r.status === "queued"; });
+  var ready = [];
+  queued.slice(0, max * 3).forEach(function (r) {
+    if (ready.length >= max) return;
+    var teamRow = rqRow_(r.teamId), team = teamRow && teamRow.status === "done" ? parseJsonOr_(teamRow.questionsJson, []) : null;
+    if (!team || !team.length) return; // team set first
+    var repo = readTeamRepo_(r.teamId);
+    if (!repo.ok) { srqSave_(r.teamId, r.studentUsn, { status: "error", error: repo.error }); return; }
+    ready.push({ r: r, repo: repo, opts: { forStudent: String(r.studentUsn), avoid: rqAvoidList_(r.teamId, r.studentUsn, team) } });
+  });
+  if (!ready.length) return { done: 0, remaining: queued.length };
+  var key = geminiKeyCandidates_(null, ready[0].r.teamId, true)[0];
+  var results = key ? callGeminiParallel_(ready.map(function (x) { return rqPayload_(x.r.teamId, x.repo, x.opts); }), key, { deadlineMs: 150000 }) :
+    ready.map(function () { return { ok: false, error: "no Gemini API key available" }; });
+  var done = 0;
+  ready.forEach(function (x, i) {
+    var items = null, attempts = Number(x.r.attempts || 0) + 1;
+    try { if (results[i].ok) items = rqNormalize_(parseGeminiJson_(results[i].text), x.repo.summary, true); } catch (e) {}
+    if (items) { srqSave_(x.r.teamId, x.r.studentUsn, { status: "done", error: "", attempts: attempts, questionsJson: JSON.stringify(items) }); done++; }
+    else srqSave_(x.r.teamId, x.r.studentUsn, { status: attempts >= RQ_MAX_ATTEMPTS_ ? "error" : "queued", attempts: attempts, error: results[i].ok ? "AI returned an incomplete set" : String(results[i].error || "").slice(0, 200) });
+  });
+  return { done: done, remaining: queued.length - done };
 }
 
 /** HOD / Faculty (own teams): every team's status and questions. */
