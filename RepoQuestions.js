@@ -59,7 +59,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 9; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 10; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
 // RQ_RULES_: bump when the set's shape changes, so saved sets are rebuilt
 
 function rqStageDoc_(teamId, stage) {
@@ -99,11 +99,11 @@ function rqPromptText_(teamId, repo, req, design) {
     "   Use only names that really appear in the repo or their documents. Simple English, nothing about libraries. " +
     "If their documents are not written, ask questions 7 and 8 about the code alone.\n" +
     "2. " + RQ_CODE_ + " code tasks on the ALGORITHMS AND DATA STRUCTURES their project uses: find where their code (or their design) uses hashing / a hash map or dictionary " +
-    "for lookups, searching (linear or binary search), a binary tree or BST, sorting, a stack or queue, a graph with BFS/DFS or shortest path, or counting/grouping. " +
+    "for lookups, searching (linear or binary search), sorting, a stack or queue, or counting/grouping/totals (no trees, graphs, BFS/DFS, shortest paths or recursion). " +
     "Pick a different one for each task, the ones that matter most in their project, and ask the student to write that algorithm by hand on THEIR data, " +
     "e.g. 'store bookings in a hash map by room id and print the bookings of a room', 'binary search the sorted slot list for a time', " +
-    "'insert doctors into a BST by id and print them in order', 'BFS over the route graph to find the fewest stops'. Name the file/function where they use it and the requirement it serves. " +
-    "Keep it EASY to MEDIUM (LeetCode-easy, 10-25 lines); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
+    "'count the orders per customer', 'sort the patients by age with bubble or insertion sort'. Name the file/function where they use it and the requirement it serves. " +
+    "Keep it EASY (the easiest LeetCode level, 5-15 lines, one or two simple loops, small input, no tricky edge cases or optimisation needed); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
     "NEVER ask for things a library does for them (generating a fingerprint/hash value/token, encryption, parsing JSON, calling a model, UI or framework setup). " +
     "If their code uses fewer such algorithms, pick the closest one that fits their data. " +
     "Each student chooses their language later: write each task as a language-neutral problem, give 'starterCode' and 'modelAnswer' in Python 3 and set 'language' to Python. " +
@@ -112,9 +112,9 @@ function rqPromptText_(teamId, repo, req, design) {
     "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
     "and 'output' is EXACTLY what the correct program prints (nothing else: the short explanation goes ONLY in 'explanation'); 'constraints' = 2-4 limits; " +
     "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
-    "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 10 minutes.\n" +
+    "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 5-10 minutes.\n" +
     "3. ONLY IF the project uses a SQL database (SQL files, CREATE TABLE, or SQL/ORM models): make just 2 code tasks above plus 1 'sqlTask' on THEIR tables " +
-    "(a filter, join, group by or count). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
+    "(an easy query: a filter, a count, or one simple join or group by; never nested subqueries). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
     "+ a comment '-- write your query below'; 'examples' = 1 example with input '' and 'output' = EXACTLY what SQLite prints for the correct query (columns separated by |, one row per line, no header); " +
     "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
     "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.\n" +
