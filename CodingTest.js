@@ -142,11 +142,7 @@ function getCodingTestStatus_(caller) {
       maxScore: row ? maxCodingScore_(parseJsonOr_(row.tasksJson, [])) : CT_PART_MAX_[p] };
   });
   parts.C.locked = !partBSubmitted_(usn);
-  try { // the saved team set only (never made here): which languages Part B offers
-    var rq = rqRow_(caller.teamId || "");
-    parts.B.languages = rqLanguages_(rq && rq.status === "done" ? parseJsonOr_(rq.questionsJson, []) : []);
-  } catch (e) { parts.B.languages = []; }
-  if (!parts.B.languages.length) parts.B.languages = RQ_LANGS_.slice(); // set not made yet: it will offer all
+  parts.B.languages = RQ_LANGS_.slice(); // every language: its templates are made when first chosen
   return { success: true, open: true, parts: parts };
 }
 
@@ -188,10 +184,12 @@ function getCodingTest_(caller, payload) {
     if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
     if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
     if (part === "C" && !partBSubmitted_(usn)) throw new Error("Part C opens after you submit Part B.");
-    var set = getTeamRepoTestSet_(tid, payload && payload.optKey), langs = part === "B" ? rqLanguages_(set) : [];
-    var language = String(payload && payload.language || "").trim();
-    if (langs.length && langs.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + langs.join(", ") + ").");
-    var tasks = partTasks_(set, part, tid, usn, langs.length ? language : "");
+    var language = part === "B" ? String(payload && payload.language || "Python").trim() : "";
+    if (part === "B" && RQ_LANGS_.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + RQ_LANGS_.join(", ") + ").");
+    // Part B: the chosen language's templates are made now if no teammate chose it before
+    var set = part === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey) : getTeamRepoTestSet_(tid, payload && payload.optKey);
+    var langs = language ? [language] : [];
+    var tasks = partTasks_(set, part, tid, usn, language);
     row = withLock_(function () {
       var raced = findCodingTest_(usn, part);
       if (raced) return raced;

@@ -90,13 +90,12 @@ function rqPrompt_(teamId, repo) {
     "Keep it EASY to MEDIUM (LeetCode-easy, 10-25 lines); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
     "NEVER ask for things a library does for them (generating a fingerprint/hash value/token, encryption, parsing JSON, calling a model, UI or framework setup). " +
     "If their code uses fewer such algorithms, pick the closest one that fits their data. " +
-    "Each student chooses the language: write each task as a language-neutral problem and give 'starters' with a template in EACH of Python 3 (key Python), Java (key Java), " +
-    "C++17 (key Cpp), C (key C) and JavaScript/Node.js (key JavaScript); give 'modelAnswer' in Python 3 and set 'language' to Python. " +
-    "Indent every template with 4 spaces, never tabs; each template must compile and run as it is (the empty function returns a default value). " +
+    "Each student chooses their language later: write each task as a language-neutral problem, give 'starterCode' and 'modelAnswer' in Python 3 and set 'language' to Python. " +
+    "Indent with 4 spaces, never tabs; the template must run as it is (the empty function returns a default value). " +
     "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +
     "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
     "and 'output' is EXACTLY what the correct program prints (nothing else: the short explanation goes ONLY in 'explanation'); 'constraints' = 2-4 limits; " +
-    "each starter = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
+    "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
     "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 10 minutes.\n" +
     "3. ONLY IF the project uses a SQL database (SQL files, CREATE TABLE, or SQL/ORM models): make just 2 code tasks above plus 1 'sqlTask' on THEIR tables " +
     "(a filter, join, group by or count). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
@@ -112,10 +111,8 @@ function rqPrompt_(teamId, repo) {
 }
 
 function rqPayload_(teamId, repo) {
-  var starters = { type: "OBJECT", properties: {} };
-  RQ_LANGS_.forEach(function (l) { starters.properties[RQ_LANG_KEYS_[l]] = { type: "STRING" }; });
   var task = { type: "OBJECT", properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, file: { type: "STRING" }, language: { type: "STRING" },
-    starterCode: { type: "STRING" }, starters: starters, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
+    starterCode: { type: "STRING" }, modelAnswer: { type: "STRING" }, rubric: { type: "ARRAY", items: { type: "STRING" } },
     examples: { type: "ARRAY", items: { type: "OBJECT", properties: { input: { type: "STRING" }, output: { type: "STRING" }, explanation: { type: "STRING" } } } },
     constraints: { type: "ARRAY", items: { type: "STRING" } } },
     required: ["prompt", "modelAnswer", "rubric"] };
@@ -165,12 +162,12 @@ function rqLanguages_(set) {
  * a template with an indentation, syntax or compile error is removed, so that language is not offered.
  * Runner not set up or not reachable: kept (checked when the student presses Run).
  */
-function rqCheckStarters_(items) {
+function rqCheckStarters_(items, onlyLang) {
   if (!PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY")) return items;
   (items || []).forEach(function (t) {
     if (t.type !== "code" || !t.starters) return;
     var input = (t.examples && t.examples[0] && t.examples[0].input) || "";
-    Object.keys(t.starters).forEach(function (l) {
+    Object.keys(t.starters).filter(function (l) { return !onlyLang || l === onlyLang; }).forEach(function (l) {
       var r = null;
       try { r = runCodeOnline_(l, t.starters[l], input, "", true); } catch (e) {}
       if (r && r.ok && r.exitCode !== 0) {
@@ -180,6 +177,56 @@ function rqCheckStarters_(items) {
     });
   });
   return items;
+}
+
+/**
+ * Part B templates in one language, made when the first student of the team picks it (Groq first: fast; then Gemini),
+ * run once to check they work (one more try for any that fail), and saved in the team's set for the teammates.
+ * Python comes from the set's own template. Returns the set; throws if a template still cannot be made.
+ */
+function rqEnsureStarters_(teamId, language, optKey) {
+  var tid = resolveTeamId_(teamId);
+  var set = getTeamRepoTestSet_(tid, optKey);
+  var need = function () { return set.map(function (t, i) { return t.type === "code" && !(t.starters && t.starters[language]) ? i : -1; }).filter(function (i) { return i >= 0; }); };
+  if (!need().length) return set;
+  if (language === "Python") need().forEach(function (i) { if (set[i].starterCode) { set[i].starters = set[i].starters || {}; set[i].starters.Python = detab_(set[i].starterCode); } });
+  var keys = geminiKeyCandidates_(optKey, tid, true);
+  for (var attempt = 0; attempt < 2 && need().length; attempt++) {
+    var idx = need(), payload = rqStarterPayload_(set, idx, language), res = [null];
+    if (attempt === 0) { try { groqFallback_([payload], [0], res, null, keys[0] || ""); } catch (e) {} } // Groq first
+    if (!(res[0] && res[0].ok) && keys.length) {
+      try { res[0] = callGeminiApiCascade_(payload, keys[0], { deadlineMs: 60000, noGroq: true }); res[0].ok = true; } catch (e) { Logger.log("Starter templates (" + language + "): " + e.message); }
+    }
+    var got = [];
+    try { got = (parseGeminiJson_(res[0] && res[0].text) || {}).starters || []; } catch (e) {}
+    idx.forEach(function (i, k) { if (got[k] && String(got[k]).trim()) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); } });
+    rqCheckStarters_(idx.map(function (i) { return set[i]; }), language);
+  }
+  if (need().length) throw new Error("The " + language + " templates could not be prepared right now. Please try again in a minute, or choose another language.");
+  withLock_(function () { // merge into the saved set (a teammate may have added another language meanwhile)
+    var row = rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : [];
+    if (saved.length !== set.length) return;
+    set.forEach(function (t, i) { if (t.type === "code" && t.starters && t.starters[language]) { saved[i].starters = saved[i].starters || {}; saved[i].starters[language] = t.starters[language]; } });
+    rqSave_(tid, { questionsJson: JSON.stringify(saved) });
+    set = saved;
+  });
+  return set;
+}
+
+function rqStarterPayload_(set, idx, language) {
+  var lang = { Python: "Python 3", Java: "Java (class Main with public static void main)", "C++": "C++17", C: "C (C11)", JavaScript: "JavaScript (Node.js)" }[language] || language;
+  var tasks = idx.map(function (i, k) {
+    var t = set[i];
+    return "=== TASK " + (k + 1) + " ===\n" + t.prompt + "\nExamples (stdin -> stdout):\n" + (t.examples || []).map(function (e) { return e.input + "\n->\n" + e.output; }).join("\n---\n") +
+      "\nPython template for reference:\n" + (t.starterCode || "");
+  }).join("\n\n");
+  return {
+    contents: [{ role: "user", parts: [{ text: "Write a starter template in " + lang + " for each task below, in the same order. Each template: the function the student must write " +
+      "(signature, a short comment, an EMPTY body that returns a default value) plus a main part that reads standard input exactly as in the examples, calls the function and prints the result " +
+      "in the examples' format. It must compile and run as it is. Never write the solution. Indent with 4 spaces, never tabs. Standard library only.\n\n" + tasks }] }],
+    generationConfig: { temperature: 0.2, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: { starters: { type: "ARRAY", items: { type: "STRING" } } }, required: ["starters"] } }
+  };
 }
 
 /** AI reply -> 10 mcq + 3 code/sql (pick 2) + 1-4 mod tasks, or null when anything is missing. */

@@ -330,24 +330,24 @@ test("team code runner key: saved once per team, used for Run; busy (429) falls 
   assert.throws(() => ok(call(ctx, "saveCompilerKey", { key: "x" }, token)), /does not look like/);
 });
 
-test("Part B language: the student must choose one of the set's languages; code tasks get that starter, SQL/old tasks unchanged, kept on reattempt", () => {
-  const withStarters = JSON.parse(JSON.stringify(SET));
-  const st = (n) => ({ Python: "def f" + n + "():\n\tpass", Java: "public class Main { /*" + n + "*/ }", Cpp: "int main(){}", C: "int main(){return 0;}", JavaScript: "function f(){}" });
-  withStarters.codeTasks.forEach((t, n) => { t.starters = st(n); });
+test("Part B language: templates are made when the language is first chosen (Groq first), saved for teammates; Python uses the set's own template", () => {
   const gas = setup();
   const { ctx } = gas;
   const real = ctx.callGeminiApiCascade_;
-  ctx.callGeminiApiCascade_ = (payload) => (/Stage 3 \(Implementation\) GitHub test/.test(payload.contents[0].parts[0].text) ? { text: JSON.stringify(withStarters) } : real(payload));
-  const token = login(ctx, LEAD_A03);
-  assert.match(call(ctx, "getCodingTest", B, token).error, /Choose the language for Part B \(Python, Java, C\+\+, C, JavaScript\)/);
-  const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, token));
+  let starterCalls = 0, groqCalls = 0;
+  ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ starters: ["public class Main { /*0*/ }", "public class Main { /*1*/ }", "public class Main {\n\t/*2*/ }"] }) }; };
+  ctx.callGeminiApiCascade_ = (payload) => (/Write a starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, { text: "{}" }) : real(payload));
+  const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
+  assert.match(call(ctx, "getCodingTest", { part: "B", language: "Cobol" }, lead).error, /Choose the language for Part B/);
+  const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, lead));
   assert.equal(t.language, "Java");
   assert.deepEqual(Array.from(t.tasks, (x) => x.language), ["Java", "Java", "Java"]);
-  assert.equal(t.tasks[1].starterCode, "public class Main { /*1*/ }");
+  assert.equal(t.tasks[2].starterCode, "public class Main {\n    /*2*/ }", "tabs become spaces");
   assert.doesNotMatch(JSON.stringify(t), /"starters"/, "other languages are not sent");
-  assert.deepEqual(Array.from(ok(call(ctx, "getCodingTestStatus", {}, token)).parts.B.languages), ["Python", "Java", "C++", "C", "JavaScript"]);
-  // tabs in a template become 4 spaces
-  assert.equal(ctx.rqStarters_({ Python: "def f():\n\tpass" }).Python, "def f():\n    pass");
+  assert.equal(groqCalls, 1); assert.equal(starterCalls, 0, "Groq answered: Gemini not needed");
+  ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
+  assert.equal(groqCalls, 1, "the teammate gets the saved Java templates");
+  assert.deepEqual(Array.from(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.B.languages), ["Python", "Java", "C++", "C", "JavaScript"]);
 });
 
 test("a starter template that does not run (indentation/compile error) is removed, so that language is not offered", () => {
