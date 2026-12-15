@@ -27,6 +27,7 @@ function setup(opts) {
   const props = Object.assign({ FEATURE_AI_MENTOR_ENABLED: "true", FEATURE_AI_MENTOR_STAGE_LOCKS: JSON.stringify({ 3: true }), STAGE3_REAL_OPEN: "true" }, opts.scriptProperties || {});
   const gas = createGas(Object.assign({}, opts, { scriptProperties: props }));
   const { ctx } = gas;
+  ctx.MOCK_CLOSES_ = "2999-01-01T00:00:00Z";
   gas.made = 0;
   gas.graded = 0;
   gas.gradeFails = false;
@@ -417,4 +418,15 @@ test("real Stage 3 parts stay locked (mock open) until openRealStage3", () => {
   assert.equal(st.A.closed, true); assert.equal(st.MA.closed, undefined);
   assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /not open yet/);
   ok(call(ctx, "getCodingTest", { part: "MA" }, token));
+});
+
+test("mock test closes at its deadline (shown on the card); a closed mock cannot be started", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  ctx.MOCK_CLOSES_ = "2000-01-01T00:00:00Z";
+  const token = login(ctx, LEAD_A03);
+  const st = ok(call(ctx, "getCodingTestStatus", {}, token));
+  assert.equal(st.mockOpen, false); assert.equal(st.mockCloses, "16 Dec, 12:00 noon");
+  assert.equal(st.parts.MA.closed, true);
+  assert.match(call(ctx, "getCodingTest", { part: "MA" }, token).error, /Mock test closed/);
 });
