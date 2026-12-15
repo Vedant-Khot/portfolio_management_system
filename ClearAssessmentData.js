@@ -196,6 +196,34 @@ function clearDivisionBStage0() {
   return withLock_(function () { return clearDivisionStageAttempts_("B", 0); });
 }
 
+/**
+ * Editor (Run menu): remove ALL Stage 3 GitHub test data: every student's attempts (CodingTests: Parts A, B, C and
+ * their scores) and every question set (RepoQuestions = team sets, StudentRepoQuestions = each student's own).
+ * Each sheet is copied first ("<sheet>_backup_<time>"); headers stay. Generate the sets again afterwards.
+ */
+function clearAllStage3() {
+  assertOwnerContext_();
+  return withLock_(function () { return clearAllStage3_(); });
+}
+function clearAllStage3_() {
+  var ss = getMasterSpreadsheet_(), stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
+  var report = [];
+  ["CodingTests", "RepoQuestions", "StudentRepoQuestions"].forEach(function (name) {
+    var sheet = ss.getSheetByName(name);
+    if (!sheet || sheet.getLastRow() <= 1) { report.push({ table: name, rowsRemoved: 0 }); return; }
+    var copy = sheet.copyTo(ss); // backup first; if it fails, nothing is removed
+    copy.setName(name + "_backup_" + stamp);
+    var n = sheet.getLastRow() - 1;
+    sheet.getRange(2, 1, n, sheet.getLastColumn()).clearContent(); // deleting every data row is refused by Sheets
+    try { if (n > 1) sheet.deleteRows(3, n - 1); } catch (e) {}
+    invalidateTable_(name);
+    report.push({ table: name, rowsRemoved: n, backup: copy.getName() });
+  });
+  try { clearTableMemo_(); } catch (e) {}
+  Logger.log("clearAllStage3: " + JSON.stringify(report));
+  return { success: true, report: report };
+}
+
 /** Editor (Run menu): remove all Division A attempts of stage 1. */
 function clearDivisionAStage1() {
   assertOwnerContext_();

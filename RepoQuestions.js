@@ -431,11 +431,17 @@ function getRepoQuestions_(caller) {
   ensureRepoQuestionsTable_();
   var rows = getSheetRows_(RQ_SHEET_) || [];
   if (caller.role !== "HOD") rows = rows.filter(function (r) { try { return callerCanAccessTeam_(caller, r.teamId); } catch (e) { return false; } });
+  var byTeam = {}; // each student's own Part A + B set
+  if (getMasterSpreadsheet_().getSheetByName(SRQ_SHEET_)) (getSheetRows_(SRQ_SHEET_) || []).forEach(function (s) {
+    (byTeam[String(s.teamId)] = byTeam[String(s.teamId)] || []).push({ usn: String(s.studentUsn || ""), status: s.status, error: s.error, updatedAt: s.updatedAt,
+      questions: parseJsonOr_(s.questionsJson, []) });
+  });
   return {
     success: true,
     teams: rows.map(function (r) {
       return { teamId: r.teamId, repoUrl: r.repoUrl, status: r.status, error: r.error, updatedAt: r.updatedAt,
-        questions: parseJsonOr_(r.questionsJson, []) };
+        questions: parseJsonOr_(r.questionsJson, []),
+        students: (byTeam[String(resolveTeamId_(r.teamId))] || []).sort(function (a, b) { return a.usn.localeCompare(b.usn); }) };
     })
   };
 }

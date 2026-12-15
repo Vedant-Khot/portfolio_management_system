@@ -53,3 +53,20 @@ test("clearDivisionStageAttempts_ empties a sheet whose every row matches, witho
   assert.deepEqual(sh.getDataRange().getValues().slice(1).map(x => x[0]).filter(Boolean), []);
   assert.equal(sh.getDataRange().getValues()[0][0], "allocationId", "header kept");
 });
+
+test("clearAllStage3_ empties CodingTests and both question-set tabs (headers kept, backups made)", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const put = (name, head, rows) => { const sh = ss.getSheetByName(name) || ss.insertSheet(name); sh.clearContents(); sh.appendRow(head); rows.forEach(r => sh.appendRow(r)); return sh; };
+  const ct = put("CodingTests", ["testId", "part"], [["T1", "A"], ["T2", "B"]]);
+  const rq = put("RepoQuestions", ["teamId", "status"], [["A-01", "done"]]);
+  const srq = put("StudentRepoQuestions", ["key", "status"], [["A-01|X", "done"], ["A-01|Y", "queued"], ["A-01|Z", "done"]]);
+  const r = g.ctx.clearAllStage3_();
+  [ct, rq, srq].forEach(sh => {
+    const v = sh.getDataRange().getValues();
+    assert.ok(v[0][0], "header kept");
+    assert.equal(v.slice(1).filter(row => row.some(c => c !== "" && c !== undefined && c !== null)).length, 0, sh.getName ? sh.getName() : "emptied");
+  });
+  assert.deepEqual(Array.from(r.report, x => x.rowsRemoved), [2, 1, 3]);
+  assert.ok(r.report.every(x => /_backup_/.test(x.backup)));
+});

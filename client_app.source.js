@@ -5152,6 +5152,11 @@ window.toggleTheme = function () {
     const teams = (st.repoQ.teams || []).filter(t => !q || String(t.teamId || "").toLowerCase().includes(q))
       .sort((a, b) => String(a.teamId).localeCompare(String(b.teamId)));
     const hod = window.isHodRole_();
+    const qList = list => `<ol style="margin:0;padding-left:20px">${list.map(x => `
+            <li style="margin-bottom:12px"><b>${esc(x.title || "")}</b> <span style="color:#64748b">(${esc(x.marks || 1)} mark${Number(x.marks) === 1 ? "" : "s"})</span>${x.file ? ` <code style="font-size:11.5px;color:#475569">${esc(x.file)}</code>` : ""}
+              <div style="white-space:pre-wrap;margin-top:3px">${esc(x.prompt || x.question || "")}</div>
+              ${x.type === "mcq" ? renderMcqOptions(x.options, x.correctIndex) : x.modelAnswer ? `<pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:4px 0">${esc(x.modelAnswer)}</pre>` : x.expectedAnswer ? `<div style="color:#334155;margin-top:3px">✔ ${esc(x.expectedAnswer)}</div>` : ""}
+            </li>`).join("")}</ol>`;
     const status = t => t.status === "done" ? `<b style="color:#15803d">Ready (${t.questions.length} questions)</b>` :
       t.status === "queued" ? "Queued…" + (t.error ? ` <span title="${esc(t.error)}">⚠ retrying</span>` : "") :
       `<span style="color:#b91c1c">${esc(t.error || "error")}</span>`;
@@ -5169,18 +5174,22 @@ window.toggleTheme = function () {
           <tr style="border-top:1px solid #e2e8f0">
             <td style="padding:8px"><b>${esc(t.teamId)}</b></td>
             <td style="padding:8px">${t.repoUrl ? `<a href="${esc(t.repoUrl)}" target="_blank" rel="noopener">${esc(String(t.repoUrl).replace(/^https?:\/\/github\.com\//, ""))}</a>` : "–"}</td>
-            <td style="padding:8px">${status(t)}</td>
+            <td style="padding:8px">${status(t)}${(t.students || []).length ? `<div style="font-size:12px;color:#475569;margin-top:2px">Student sets: ${t.students.filter(s => s.status === "done").length} / ${t.students.length} ready</div>` : ""}</td>
             <td style="padding:8px">${esc(istTime(t.updatedAt))}</td>
             <td style="padding:8px;white-space:nowrap">
               ${t.questions.length ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="openRepoQuestions('${esc(t.teamId)}')">${st.repoQOpenId === t.teamId ? "Hide" : "View questions"}</button>` : ""}
               ${hod ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="queueRepoQuestions('${esc(t.teamId)}')">Regenerate</button>` : ""}
             </td>
           </tr>
-          ${st.repoQOpenId === t.teamId ? `<tr><td colspan="5" style="padding:8px 8px 16px"><ol style="margin:0;padding-left:20px">${t.questions.map(x => `
-            <li style="margin-bottom:12px"><b>${esc(x.title || "")}</b> <span style="color:#64748b">(${esc(x.marks || 1)} mark${Number(x.marks) === 1 ? "" : "s"})</span>${x.file ? ` <code style="font-size:11.5px;color:#475569">${esc(x.file)}</code>` : ""}
-              <div style="white-space:pre-wrap;margin-top:3px">${esc(x.prompt || x.question || "")}</div>
-              ${x.type === "mcq" ? renderMcqOptions(x.options, x.correctIndex) : x.modelAnswer ? `<pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:4px 0">${esc(x.modelAnswer)}</pre>` : x.expectedAnswer ? `<div style="color:#334155;margin-top:3px">✔ ${esc(x.expectedAnswer)}</div>` : ""}
-            </li>`).join("")}</ol></td></tr>` : ""}`).join("")
+          ${st.repoQOpenId === t.teamId ? `<tr><td colspan="5" style="padding:8px 8px 16px">
+            <div style="font-weight:800;margin:4px 0 6px">Team set <span style="font-weight:600;color:#64748b">(Part C tasks; Parts A and B for a student whose own set is not made)</span></div>
+            ${qList(t.questions)}
+            ${(t.students || []).length ? `<div style="font-weight:800;margin:14px 0 6px">Each student's own Parts A and B</div>` + t.students.map(s => `
+              <details style="border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;padding:6px 10px">
+                <summary style="cursor:pointer;font-weight:700">${esc(s.usn)} · ${status(s)} <span style="color:#64748b;font-weight:500">${esc(istTime(s.updatedAt))}</span></summary>
+                ${s.questions.length ? qList(s.questions) : ""}
+              </details>`).join("") : ""}
+          </td></tr>` : ""}`).join("")
           : `<tr><td colspan="5" style="padding:16px;text-align:center;color:#64748b">No questions yet.${hod ? " Press “Generate for all teams”." : ""}</td></tr>`}
         </tbody></table></div>
     </div>`;
