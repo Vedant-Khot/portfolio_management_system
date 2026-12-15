@@ -24,7 +24,7 @@ const SET = {
 
 function setup(opts) {
   opts = opts || {};
-  const props = Object.assign({ FEATURE_AI_MENTOR_ENABLED: "true", FEATURE_AI_MENTOR_STAGE_LOCKS: JSON.stringify({ 3: true }) }, opts.scriptProperties || {});
+  const props = Object.assign({ FEATURE_AI_MENTOR_ENABLED: "true", FEATURE_AI_MENTOR_STAGE_LOCKS: JSON.stringify({ 3: true }), STAGE3_REAL_OPEN: "true" }, opts.scriptProperties || {});
   const gas = createGas(Object.assign({}, opts, { scriptProperties: props }));
   const { ctx } = gas;
   gas.made = 0;
@@ -407,4 +407,14 @@ test("mock test: MA / MB / MC with the same rules, its own question set (with it
   const mc = ok(call(ctx, "getCodingTest", { part: "MC" }, token));
   assert.equal(mc.tasks[0].type, "mod");
   assert.equal(ok(call(ctx, "getCodingTestStatus", {}, token)).parts.C.locked, true, "the real Part C still needs the real Part B");
+});
+
+test("real Stage 3 parts stay locked (mock open) until openRealStage3", () => {
+  const gas = setup({ scriptProperties: { STAGE3_REAL_OPEN: "" } });
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03);
+  const st = ok(call(ctx, "getCodingTestStatus", {}, token)).parts;
+  assert.equal(st.A.closed, true); assert.equal(st.MA.closed, undefined);
+  assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /not open yet/);
+  ok(call(ctx, "getCodingTest", { part: "MA" }, token));
 });

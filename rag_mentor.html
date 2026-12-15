@@ -2766,8 +2766,8 @@
       const s = parts[p] || {}, info = CODING_PART_INFO[p.slice(-1)], mock = p.length === 2;
       const done = s.status === "graded" || s.status === "submitted";
       const label = s.status === "graded" ? `Result: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
-        : s.status === "in_progress" ? "Continue →" : s.locked ? `🔒 Opens after you submit ${mock ? "Mock " : ""}Part B` : `Start ${mock ? "Mock " : ""}${info.title.split(" · ")[0]} (${s.minutes || (p.slice(-1) === "A" ? 10 : 45)} min)`;
-      const blocked = !s.status && s.locked;
+        : s.status === "in_progress" ? "Continue →" : s.closed ? "🔒 Not open yet · take the Mock test" : s.locked ? `🔒 Opens after you submit ${mock ? "Mock " : ""}Part B` : `Start ${mock ? "Mock " : ""}${info.title.split(" · ")[0]} (${s.minutes || (p.slice(-1) === "A" ? 10 : 45)} min)`;
+      const blocked = !s.status && (s.locked || s.closed);
       return `<div style="padding:22px;border:1.5px solid ${mock ? "#a5f3fc" : "#ddd6fe"};border-radius:14px;background:${mock ? "#f8feff" : "#ffffff"};display:flex;flex-direction:column;justify-content:space-between;min-height:190px">
       <div>
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">

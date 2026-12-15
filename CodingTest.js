@@ -21,6 +21,10 @@ var CT_PARTS_ = {
 function baseP_(p) { return String(p || "").slice(-1); }       // MA -> A
 function isMockP_(p) { return String(p || "").length === 2; }
 function mockUsn_(usn) { return usn + "~MOCK"; }                 // the mock's own question set (StudentRepoQuestions)
+// The real Parts A, B, C stay locked (only the mock opens) until the owner runs openRealStage3().
+function realStage3Open_() { return PropertiesService.getScriptProperties().getProperty("STAGE3_REAL_OPEN") === "true"; }
+function openRealStage3() { assertOwnerContext_(); PropertiesService.getScriptProperties().setProperty("STAGE3_REAL_OPEN", "true"); Logger.log("Real Stage 3 test is OPEN."); }
+function lockRealStage3() { assertOwnerContext_(); PropertiesService.getScriptProperties().deleteProperty("STAGE3_REAL_OPEN"); Logger.log("Real Stage 3 test is LOCKED (mock stays open)."); }
 function ctPart_(p) { p = String(p || "").trim().toUpperCase(); return CT_PARTS_[p] ? p : ""; }
 function partCfg_(row) { return CT_PARTS_[row && row.part] || { name: "Old combined test", minutes: CT_MINUTES_, proctored: true, attempts: 2 }; }
 var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow network)
@@ -149,6 +153,7 @@ function getCodingTestStatus_(caller) {
   parts.C.locked = !partBSubmitted_(usn);
   parts.MC.locked = !partBSubmitted_(usn, true);
   parts.MB.languages = RQ_LANGS_.slice();
+  if (!realStage3Open_()) ["A", "B", "C"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
   parts.B.languages = RQ_LANGS_.slice(); // every language: its templates are made when first chosen
   return { success: true, open: true, parts: parts };
 }
@@ -193,6 +198,7 @@ function getCodingTest_(caller, payload) {
     if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
     if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
     var bp = baseP_(part), mock = isMockP_(part), setUsn = mock ? mockUsn_(usn) : usn;
+    if (!mock && !realStage3Open_()) throw new Error("The real GitHub test is not open yet. You can take the Mock test now.");
     if (bp === "C" && !partBSubmitted_(usn, mock)) throw new Error("Part C opens after you submit Part B.");
     var language = bp === "B" ? String(payload && payload.language || "Python").trim() : "";
     if (bp === "B" && RQ_LANGS_.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + RQ_LANGS_.join(", ") + ").");
