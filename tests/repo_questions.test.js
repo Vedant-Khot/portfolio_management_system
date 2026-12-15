@@ -144,3 +144,9 @@ test("Part C tasks: modify a real snippet; invented snippets are dropped; B task
   ctx.getTeamRepoTestSet_("A-01");
   assert.equal(made, 1, "rebuilt once, then reused");
 });
+
+test("templates and tasks are asked to use beginner-level code only (no pair, struct, class)", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "RepoQuestions.js"), "utf8");
+  assert.match(src, /KEEP THE CODE BEGINNER-LEVEL[\s\S]*NEVER use pair, tuple, struct/);
+  assert.match(src, /no pairs, structs or classes needed/);
+});

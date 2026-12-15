@@ -103,6 +103,7 @@ function rqPromptText_(teamId, repo, req, design) {
     "Pick a different one for each task, the ones that matter most in their project, and ask the student to write that algorithm by hand on THEIR data, " +
     "e.g. 'store bookings in a hash map by room id and print the bookings of a room', 'binary search the sorted slot list for a time', " +
     "'count the orders per customer', 'sort the patients by age with bubble or insertion sort'. Name the file/function where they use it and the requirement it serves. " +
+    "The input and the function's parameters must be simple (numbers, strings, lists of numbers or strings), so the task can be written in any language with beginner code (no pairs, structs or classes needed). " +
     "Keep it EASY (the easiest LeetCode level, 5-15 lines, one or two simple loops, small input, no tricky edge cases or optimisation needed); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
     "NEVER ask for things a library does for them (generating a fingerprint/hash value/token, encryption, parsing JSON, calling a model, UI or framework setup). " +
     "If their code uses fewer such algorithms, pick the closest one that fits their data. " +
@@ -241,7 +242,9 @@ function rqStarterPayload_(set, idx, language) {
   return {
     contents: [{ role: "user", parts: [{ text: "Write a starter template in " + lang + " for each task below, in the same order. Each template: the function the student must write " +
       "(signature, a short comment, an EMPTY body that returns a default value) plus a main part that reads standard input exactly as in the examples, calls the function and prints the result " +
-      "in the examples' format. It must compile and run as it is. Never write the solution. Indent with 4 spaces, never tabs. Standard library only.\n\n" + tasks }] }],
+      "in the examples' format. It must compile and run as it is. " +
+      "KEEP THE CODE BEGINNER-LEVEL: only int, double, char, strings, booleans, plain arrays/lists (C++: vector and string; Java: arrays, String, ArrayList, HashMap; C: arrays and char strings), if/else, loops and simple functions. NEVER use pair, tuple, struct, typedef, class (except Java's Main), templates/generics you define, pointers beyond what C's scanf needs, lambdas, streams, iterators, auto, map/set of pairs, or any advanced feature; pass data as simple parallel arrays or lists of numbers/strings instead. " +
+      "Never write the solution. Indent with 4 spaces, never tabs. Standard library only.\n\n" + tasks }] }],
     generationConfig: { temperature: 0.2, responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: { starters: { type: "ARRAY", items: { type: "STRING" } } }, required: ["starters"] } }
   };
