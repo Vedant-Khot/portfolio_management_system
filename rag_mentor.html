@@ -2700,7 +2700,8 @@
     const p = t && t.part;
     if (!p) return;
     st.parts[p] = Object.assign({}, st.parts[p], { status: t.status, score: t.status === "graded" ? t.score : null, maxScore: t.maxScore });
-    if (p === "B" && t.status !== "in_progress" && st.parts.C) st.parts.C.locked = false;
+    const cp = p.length === 2 ? "MC" : "C";
+    if (p.slice(-1) === "B" && t.status !== "in_progress" && st.parts[cp]) st.parts[cp].locked = false;
     RAG_STATE.codingStatusStale = true;
     saveStatusCache();
   }
@@ -2728,10 +2729,11 @@
     B: { icon: "💻", title: "Part B · Repository coding", badge: "Answer any 2 of 3 · 45 min · 20 marks", text: "Write the algorithms your project uses (and a query on your tables); run them on the examples." },
     C: { icon: "🛠️", title: "Part C · Modify and debug", badge: "1 task · 45 min · 10 marks", text: "Change a real piece of your project's code in the editor: a different algorithm, data type or a fix." }
   };
+  function partLabel(p) { p = String(p || ""); return p.length === 2 ? "Mock Part " + p.slice(1) : "Part " + p; }
   window.startCodingPart = function (part, lang) {
     const st = (((RAG_STATE.codingStatus || {}).parts || {})[part]) || {};
     // Part B, first start: the student picks the language once (fixed for the test; the server keeps it)
-    if (part === "B" && !lang && !st.status) { RAG_STATE.codingLangPicker = true; refreshMentorView(); return; }
+    if (part.slice(-1) === "B" && !lang && !st.status) { RAG_STATE.codingLangPicker = part; refreshMentorView(); return; }
     RAG_STATE.codingLangPicker = false;
     RAG_STATE.codingLang = lang || "";
     RAG_STATE.codingPart = part;
@@ -2740,13 +2742,14 @@
   window.closeCodingLangPicker = function () { RAG_STATE.codingLangPicker = false; refreshMentorView(); };
   function codingLangPicker() {
     if (!RAG_STATE.codingLangPicker) return "";
-    const langs = ((((RAG_STATE.codingStatus || {}).parts || {}).B || {}).languages) || ["Python", "Java", "C++", "C", "JavaScript"];
+    const pickPart = typeof RAG_STATE.codingLangPicker === "string" ? RAG_STATE.codingLangPicker : "B";
+    const langs = ((((RAG_STATE.codingStatus || {}).parts || {})[pickPart] || {}).languages) || ["Python", "Java", "C++", "C", "JavaScript"];
     return `<div style="position:fixed;inset:0;background:rgba(15,23,42,.7);z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px">
       <div role="dialog" aria-modal="true" aria-labelledby="pg-lang-title" style="max-width:460px;width:100%;background:#fff;border-radius:16px;padding:24px">
-        <h3 id="pg-lang-title" style="margin:0 0 6px;font-size:1.1rem;font-weight:800;color:#0f172a">Choose your language for Part B</h3>
+        <h3 id="pg-lang-title" style="margin:0 0 6px;font-size:1.1rem;font-weight:800;color:#0f172a">Choose your language for ${pickPart === "MB" ? "Mock Part B" : "Part B"}</h3>
         <p style="margin:0 0 16px;font-size:.88rem;color:#475569">All questions come with a starter in this language. You cannot change it after you start (the SQL question stays SQL).</p>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">
-          ${langs.map(l => `<button type="button" class="btn primary" style="padding:12px;font-weight:800;background:#7c3aed;border-color:#7c3aed" onclick="startCodingPart('B', ${window.esc(JSON.stringify(l)).replace(/"/g, "&quot;")})">${window.esc(l)}</button>`).join("")}
+          ${langs.map(l => `<button type="button" class="btn primary" style="padding:12px;font-weight:800;background:#7c3aed;border-color:#7c3aed" onclick="startCodingPart('${pickPart}', '${window.esc(l)}')">${window.esc(l)}</button>`).join("")}
         </div>
         <div style="text-align:right;margin-top:14px"><button type="button" class="btn secondary" onclick="closeCodingLangPicker()">Cancel</button></div>
       </div></div>`;
@@ -2756,17 +2759,20 @@
     const parts = (RAG_STATE.codingStatus || {}).parts || {};
     const graded = ["A", "B", "C"].filter(p => parts[p] && parts[p].status === "graded");
     const total = graded.length === 3 ? `<div style="grid-column:1/-1;font-size:.9rem;font-weight:800;color:#4c1d95">GitHub test total: ${["A", "B", "C"].reduce((x, p) => x + Number(parts[p].score || 0), 0)} / 40</div>` : "";
-    return codingLangPicker() + total + ["A", "B", "C"].map(p => {
-      const s = parts[p] || {}, info = CODING_PART_INFO[p];
+    const mockHead = `<div style="grid-column:1/-1;margin-top:10px;padding:12px 16px;border-radius:12px;background:#ecfeff;border:1px solid #a5f3fc;color:#155e75;font-size:.9rem">
+      <b>🧪 Mock test (practice)</b> · same format and rules as the real test (timer, full screen, warnings), with different questions. Marks are shown to you but <b>never counted</b>.</div>`;
+    return codingLangPicker() + total + ["A", "B", "C"].map(partCard).join("") + mockHead + ["MA", "MB", "MC"].map(partCard).join("");
+    function partCard(p) {
+      const s = parts[p] || {}, info = CODING_PART_INFO[p.slice(-1)], mock = p.length === 2;
       const done = s.status === "graded" || s.status === "submitted";
       const label = s.status === "graded" ? `Result: ${s.score} / ${s.maxScore}` : s.status === "submitted" ? "Submitted · being graded"
-        : s.status === "in_progress" ? "Continue →" : s.locked ? "🔒 Opens after you submit Part B" : `Start ${info.title.split(" · ")[0]} (${s.minutes || (p === "A" ? 10 : 45)} min)`;
+        : s.status === "in_progress" ? "Continue →" : s.locked ? `🔒 Opens after you submit ${mock ? "Mock " : ""}Part B` : `Start ${mock ? "Mock " : ""}${info.title.split(" · ")[0]} (${s.minutes || (p.slice(-1) === "A" ? 10 : 45)} min)`;
       const blocked = !s.status && s.locked;
-      return `<div style="padding:22px;border:1.5px solid #ddd6fe;border-radius:14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:190px">
+      return `<div style="padding:22px;border:1.5px solid ${mock ? "#a5f3fc" : "#ddd6fe"};border-radius:14px;background:${mock ? "#f8feff" : "#ffffff"};display:flex;flex-direction:column;justify-content:space-between;min-height:190px">
       <div>
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
           <span style="font-size:1.6rem;line-height:1">${info.icon}</span>
-          <h3 style="margin:0;font-size:1.1rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">${info.title}</h3>
+          <h3 style="margin:0;font-size:1.1rem;font-weight:800;color:var(--ink,#0f172a);line-height:1.25">${mock ? "Mock " : ""}${info.title}</h3>
         </div>
         <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">${info.badge}</span>
         <div style="font-size:.82rem;color:#475569;margin-top:4px">${info.text}</div>
@@ -2777,7 +2783,7 @@
           : `<div style="text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px dashed #cbd5e1;color:#64748b;font-size:.82rem;font-weight:700">🔒 Stage Deliverables Required</div>`}
       </div>
     </div>`;
-    }).join("");
+    }
   }
 
   let codingTimer = null, codingDirty = false, codingSaving = false;
@@ -2897,7 +2903,7 @@
       const mod = c.tasks.find(t => t.type === "mod");
       const unchanged = mod && String(c.answers[0] || "").replace(/\s+/g, "") === String(mod.snippet || "").replace(/\s+/g, "");
       const ok = await pgConfirm((unchanged ? "You have not changed the code yet. " : "") +
-        (empty ? empty + " question(s) are not answered yet. " : "") + "Submit " + (c.partName ? "Part " + c.part + " (" + c.partName + ")" : "the GitHub test") + "? You cannot change your answers afterwards.", "Submit", "Keep working");
+        (empty ? empty + " question(s) are not answered yet. " : "") + "Submit " + (c.partName ? partLabel(c.part) + " (" + c.partName + ")" : "the GitHub test") + "? You cannot change your answers afterwards.", "Submit", "Keep working");
       if (!ok) return;
     }
     RAG_STATE.codingSubmitting = true;
@@ -2926,7 +2932,7 @@
   window.refreshCodingResult = () => loadCodingTest(false);
   window.reattemptCodingTest = async function () {
     const c = RAG_STATE.coding || {};
-    if (!(await pgConfirm(`Start your one reattempt of Part ${c.part || ""}?\n\nYou get a new ${c.minutes || 45}-minute test. The reattempt's score replaces this one.`, "Start reattempt", "Cancel"))) return;
+    if (!(await pgConfirm(`Start your one reattempt of ${partLabel(c.part)}?\n\nYou get a new ${c.minutes || 45}-minute test. The reattempt's score replaces this one.`, "Start reattempt", "Cancel"))) return;
     RAG_STATE.codingReattempt = true;
     window.startCodingPart(c.part || RAG_STATE.codingPart);
   };
@@ -3089,7 +3095,7 @@
     const folded = isCode && RAG_STATE.codingQFolded; // question hidden: editor takes the full width
     return `<div style="max-width:${isCode ? 1440 : 960}px;margin:16px auto 32px;padding:0 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0">
-        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.language ? ` · ${window.esc(c.language)}` : ""}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
+        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? partLabel(c.part) + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.language ? ` · ${window.esc(c.language)}` : ""}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
@@ -3211,7 +3217,7 @@
       </div>`;
     return `<div style="max-width:1000px;margin:16px auto;padding:0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-        <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 ${c.part ? "Part " + c.part + " · " + esc(c.partName || "") : "GitHub Test"} result</h2>
+        <h2 style="margin:0;font-size:1.3rem;font-weight:800;color:#0f172a">💻 ${c.part ? partLabel(c.part) + " · " + esc(c.partName || "") : "GitHub Test"} result</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${graded && c.reattemptsLeft > 0 ? `<button type="button" class="btn primary" style="background:#7c3aed;border-color:#7c3aed" onclick="reattemptCodingTest()">↻ Reattempt (${c.reattemptsLeft} left)</button>` : ""}
           <button type="button" class="btn secondary" onclick="closeCodingTest()">Back to AI Mentor</button>
@@ -3286,7 +3292,7 @@
       return;
     }
     // Part B runs code: the team gives one onlinecompiler.io key (each key runs only 4 at once)
-    if (personaId === "coding" && RAG_STATE.codingPart === "B" && isProctoredRole() && keyCheck && keyCheck.hasCompilerKey === false) {
+    if (personaId === "coding" && String(RAG_STATE.codingPart || "").slice(-1) === "B" && isProctoredRole() && keyCheck && keyCheck.hasCompilerKey === false) {
       openCompilerKeyModal(personaId, mode);
       return;
     }

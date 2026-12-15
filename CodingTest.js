@@ -16,6 +16,11 @@ var CT_PARTS_ = {
   B: { name: "Repository coding", minutes: 45, proctored: true, attempts: 2 },
   C: { name: "Modify and debug", minutes: 45, proctored: true, attempts: 2 }
 };
+// Mock test (practice): MA, MB, MC = Parts A, B, C with the same rules, the student's own separate questions; never counted.
+["A", "B", "C"].forEach(function (p) { CT_PARTS_["M" + p] = Object.assign({}, CT_PARTS_[p], { name: "Mock · " + CT_PARTS_[p].name, mock: true }); });
+function baseP_(p) { return String(p || "").slice(-1); }       // MA -> A
+function isMockP_(p) { return String(p || "").length === 2; }
+function mockUsn_(usn) { return usn + "~MOCK"; }                 // the mock's own question set (StudentRepoQuestions)
 function ctPart_(p) { p = String(p || "").trim().toUpperCase(); return CT_PARTS_[p] ? p : ""; }
 function partCfg_(row) { return CT_PARTS_[row && row.part] || { name: "Old combined test", minutes: CT_MINUTES_, proctored: true, attempts: 2 }; }
 var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow network)
@@ -129,7 +134,7 @@ function codingView_(row) {
   };
 }
 
-var CT_PART_MAX_ = { A: 10, B: 20, C: 10 };
+var CT_PART_MAX_ = { A: 10, B: 20, C: 10, MA: 10, MB: 20, MC: 10 };
 
 /** Student: each part's status without making one (for the AI Mentor page). Part C opens once Part B is submitted. */
 function getCodingTestStatus_(caller) {
@@ -142,18 +147,22 @@ function getCodingTestStatus_(caller) {
       maxScore: row ? maxCodingScore_(parseJsonOr_(row.tasksJson, [])) : CT_PART_MAX_[p] };
   });
   parts.C.locked = !partBSubmitted_(usn);
+  parts.MC.locked = !partBSubmitted_(usn, true);
+  parts.MB.languages = RQ_LANGS_.slice();
   parts.B.languages = RQ_LANGS_.slice(); // every language: its templates are made when first chosen
   return { success: true, open: true, parts: parts };
 }
 
-function partBSubmitted_(usn) {
+function partBSubmitted_(usn, mock) {
   return (getSheetRows_(CT_SHEET_) || []).some(function (r) {
-    return String(r.studentUsn || "").trim().toUpperCase() === usn && r.part === "B" && r.status !== "in_progress";
+    return String(r.studentUsn || "").trim().toUpperCase() === usn && r.part === (mock ? "MB" : "B") && r.status !== "in_progress";
   });
 }
 
 /** The part's tasks from the team set. C: one task per student (teammates differ); the editor starts with the real snippet. */
 function partTasks_(set, part, teamId, usn, language) {
+  var mock = isMockP_(part);
+  part = baseP_(part);
   if (part === "A") return shuffleForStudent_(set.filter(function (t) { return t.type === "mcq"; }));
   if (part === "B") return set.filter(function (t) { return t.type === "code" || t.type === "sql"; }).map(function (t) {
     t = JSON.parse(JSON.stringify(t));
@@ -165,7 +174,7 @@ function partTasks_(set, part, teamId, usn, language) {
   if (!mods.length) throw new Error("Your team's Part C task is not ready. Ask your HOD to generate the GitHub test again.");
   var usns = [];
   try { usns = getTeamStudents_(teamId).map(function (m) { return String(m.usn || "").trim().toUpperCase(); }).sort(); } catch (e) {}
-  var pos = usns.indexOf(usn);
+  var pos = mock ? usns.indexOf(usn) + 1 : usns.indexOf(usn); // mock on the team set: not the student's own real task
   if (pos < 0) pos = usn.split("").reduce(function (h, ch) { return h + ch.charCodeAt(0); }, 0);
   var t = JSON.parse(JSON.stringify(mods[pos % mods.length]));
   t.starterCode = t.snippet;
@@ -183,13 +192,16 @@ function getCodingTest_(caller, payload) {
   if (!row) { // starting: same gates as the stage viva (a test already running can still be finished)
     if (!isAiMentorAllowed_(caller)) throw new Error("AI Mentor Studio is currently locked by department policy. Access will open once permitted by the Head of Department (HOD).");
     if (!isAiMentorStageAllowed_(caller, 3)) throw new Error("Stage 3 AI Mentor is currently locked by the Head of Department.");
-    if (part === "C" && !partBSubmitted_(usn)) throw new Error("Part C opens after you submit Part B.");
-    var language = part === "B" ? String(payload && payload.language || "Python").trim() : "";
-    if (part === "B" && RQ_LANGS_.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + RQ_LANGS_.join(", ") + ").");
+    var bp = baseP_(part), mock = isMockP_(part), setUsn = mock ? mockUsn_(usn) : usn;
+    if (bp === "C" && !partBSubmitted_(usn, mock)) throw new Error("Part C opens after you submit Part B.");
+    var language = bp === "B" ? String(payload && payload.language || "Python").trim() : "";
+    if (bp === "B" && RQ_LANGS_.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + RQ_LANGS_.join(", ") + ").");
     // Part B: the chosen language's templates are made now if no teammate chose it before
     // A and B: the student's own set (teammates get different questions); C: the team set (one task per student there)
-    var set = part === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey, usn)
-      : part === "A" ? getStudentRepoTestSet_(tid, usn, payload && payload.optKey) : getTeamRepoTestSet_(tid, payload && payload.optKey);
+    // the mock has its own set (with its own Part C task), so it never shows the real questions
+    var set = bp === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey, setUsn)
+      : bp === "A" || mock ? getStudentRepoTestSet_(tid, setUsn, payload && payload.optKey) : getTeamRepoTestSet_(tid, payload && payload.optKey);
+    if (mock && bp === "C" && !set.some(function (t) { return t.type === "mod"; })) set = getTeamRepoTestSet_(tid, payload && payload.optKey);
     var langs = language ? [language] : [];
     var tasks = partTasks_(set, part, tid, usn, language);
     row = withLock_(function () {

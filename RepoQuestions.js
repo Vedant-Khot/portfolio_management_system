@@ -70,10 +70,10 @@ function rqPrompt_(teamId, repo, opts) {
   var req = rqStageDoc_(teamId, 1), design = rqStageDoc_(teamId, 2);
   var text = rqPromptText_(teamId, repo, req, design);
   if (!opts || !opts.forStudent) return text;
-  // One student's own Part A + B set: no Part C tasks; every question differs from the teammates' sets
+  // One student's own Part A + B set (a mock set also has its own Part C tasks); every question differs from the other sets
   var cut = text.indexOf("\n4. ");
-  if (cut !== -1) text = text.slice(0, cut + 1);
-  return text + "\nTHIS SET IS FOR ONE STUDENT ONLY (" + opts.forStudent + "). Do NOT make modTasks. Teammates already got the questions below: make EVERY MCQ and " +
+  if (cut !== -1 && !opts.withMods) text = text.slice(0, cut + 1);
+  return text + "\nTHIS SET IS FOR ONE STUDENT ONLY (" + opts.forStudent + ")." + (opts.withMods ? "" : " Do NOT make modTasks.") + " Teammates already got the questions below: make EVERY MCQ and " +
     "coding task DIFFERENT from them (ask about other files, functions, requirements, tables and links; use a different algorithm for each coding task where the project allows). " +
     "Keep the same areas, order and difficulty.\nALREADY USED:\n- " + ((opts.avoid || []).join("\n- ") || "(none)");
 }
@@ -352,7 +352,7 @@ function getStudentRepoTestSet_(teamId, usn, optKey) {
   var team = getTeamRepoTestSet_(tid, optKey);
   var repo = readTeamRepo_(tid);
   if (!repo.ok) return team;
-  var opts = { forStudent: String(usn).trim().toUpperCase(), avoid: rqAvoidList_(tid, usn, team) };
+  var opts = { forStudent: String(usn).trim().toUpperCase(), avoid: rqAvoidList_(tid, usn, team), withMods: /~MOCK$/i.test(String(usn)) };
   var keys = geminiKeyCandidates_(optKey, tid, true);
   for (var k = 0; k < keys.length && k < 3; k++) {
     try {
