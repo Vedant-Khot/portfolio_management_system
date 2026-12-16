@@ -242,10 +242,20 @@ function clearAllStage3() {
   assertOwnerContext_();
   return withLock_(function () { return clearAllStage3_(); });
 }
-function clearAllStage3_() {
+/**
+ * Editor (Run menu): remove every Stage 3 question set (team and per-student), after backups, so each is
+ * made again with the current rules. Students' test attempts (CodingTests) are kept; a part already
+ * started keeps its own questions. Then press "Generate for all teams" on the GitHub Repo Test page.
+ */
+function regenerateStage3Sets() {
+  assertOwnerContext_();
+  return withLock_(function () { return clearAllStage3_(["RepoQuestions", "StudentRepoQuestions"]); });
+}
+
+function clearAllStage3_(tables) {
   var ss = getMasterSpreadsheet_(), stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
   var report = [];
-  ["CodingTests", "RepoQuestions", "StudentRepoQuestions"].forEach(function (name) {
+  (tables || ["CodingTests", "RepoQuestions", "StudentRepoQuestions"]).forEach(function (name) {
     var sheet = ss.getSheetByName(name);
     if (!sheet || sheet.getLastRow() <= 1) { report.push({ table: name, rowsRemoved: 0 }); return; }
     var copy = sheet.copyTo(ss); // backup first; if it fails, nothing is removed

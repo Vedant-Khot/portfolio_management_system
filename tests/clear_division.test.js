@@ -82,3 +82,15 @@ test("clearDivisionQuestionBanks_ removes only Division B Stage 1-2 bank rows, a
   assert.match(r.backup, /^QuestionBanks_backup_/);
   assert.deepEqual(sh.getDataRange().getValues().slice(1).map(x => x[1]).filter(Boolean), ["Q0", "Q3", "Q4"]);
 });
+
+test("regenerating Stage 3 sets clears only the question-set tabs; attempts stay", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const put = (name, head, rows) => { const sh = ss.getSheetByName(name) || ss.insertSheet(name); sh.clearContents(); sh.appendRow(head); rows.forEach(r => sh.appendRow(r)); return sh; };
+  const ct = put("CodingTests", ["testId", "part"], [["T1", "A"]]);
+  put("RepoQuestions", ["teamId", "status"], [["A-01", "done"]]);
+  put("StudentRepoQuestions", ["key", "status"], [["A-01|X", "done"]]);
+  const r = g.ctx.clearAllStage3_(["RepoQuestions", "StudentRepoQuestions"]);
+  assert.deepEqual(Array.from(r.report, x => x.table), ["RepoQuestions", "StudentRepoQuestions"]);
+  assert.equal(ct.getDataRange().getValues()[1][0], "T1", "attempts kept");
+});
