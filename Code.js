@@ -252,6 +252,7 @@ function apiDispatcher(request) {
           featureFlags: {
             aiMentorEnabled: aiMentorEn,
             registerProjectEnabled: regProjEn,
+            stage3Real: realStage3Open_(), stage3Mock: mockOpen_(),
             stageLocks: (function() {
               var sLocks = { "0": true, "1": true, "2": true, "3": false, "4": false };
               try {
@@ -554,6 +555,10 @@ function apiDispatcher(request) {
           featProps.setProperty("FEATURE_AI_MENTOR_ENABLED", isEn ? "true" : "false");
         } else if (targetFeat === "registerProject") {
           featProps.setProperty("FEATURE_REGISTER_PROJECT_ENABLED", isEn ? "true" : "false");
+        } else if (targetFeat === "stage3Real") {
+          if (isEn) featProps.setProperty("STAGE3_REAL_OPEN", "true"); else featProps.deleteProperty("STAGE3_REAL_OPEN");
+        } else if (targetFeat === "stage3Mock") {
+          featProps.setProperty("STAGE3_MOCK_OPEN", isEn ? "true" : "false");
         } else if (targetFeat.indexOf("stageLock_") === 0 || targetFeat.indexOf("stage_") === 0) {
           var sNum = targetFeat.replace(/^(stageLock_|stage_)/, "");
           var rawSL = featProps.getProperty("FEATURE_AI_MENTOR_STAGE_LOCKS");
@@ -568,6 +573,7 @@ function apiDispatcher(request) {
           enabled: isEn,
           aiMentorEnabled: featProps.getProperty("FEATURE_AI_MENTOR_ENABLED") === "true",
           registerProjectEnabled: featProps.getProperty("FEATURE_REGISTER_PROJECT_ENABLED") === "true",
+          stage3Real: realStage3Open_(), stage3Mock: mockOpen_(),
           stageLocks: (function() {
             var sLocks = { "0": true, "1": true, "2": true, "3": false, "4": false };
             try {

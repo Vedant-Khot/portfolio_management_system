@@ -2721,6 +2721,22 @@ window.toggleTheme = function () {
 
 
   // HOD: open or lock one stage's AI Mentor tests (stage viva and, for Stage 3, the GitHub test).
+  window.toggleStage3Test = async function (key) {
+    if (!isHodRole_()) { toast("Only the HOD can change this.", true); return; }
+    const on = Boolean(APP.featureFlags[key]), label = key === "stage3Real" ? "Real GitHub test" : "Mock test";
+    setBusy(true, (on ? "Turning off " : "Turning on ") + label + "…");
+    try {
+      const res = await callServer("updateDepartmentFeatureFlag", { feature: key, enabled: !on });
+      if (res) { APP.featureFlags.stage3Real = res.stage3Real; APP.featureFlags.stage3Mock = res.stage3Mock; }
+      toast(label + " is now " + (on ? "OFF." : "ON."));
+    } catch (err) {
+      toast("Could not change the " + label + ": " + (err.message || err), true);
+    } finally {
+      setBusy(false);
+      renderApp();
+    }
+  };
+
   window.toggleStageLock = async function (stageNum) {
     if (!isHodRole_()) { toast("Only the HOD can lock or open stages.", true); return; }
     const locks = APP.featureFlags.stageLocks || {};
@@ -3303,6 +3319,13 @@ window.toggleTheme = function () {
               ${[0, 1, 2, 3, 4].map(n => {
                 const open = ((flags.stageLocks || {})[String(n)]) !== false && (flags.stageLocks ? true : n < 3);
                 return `<button type="button" onclick="window.toggleStageLock(${n})" aria-pressed="${open}" title="${open ? "Open: click to lock" : "Locked: click to open"}" style="border-radius:999px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;border:1.5px solid ${open ? "#16a34a" : "#dc2626"};background:${open ? "#dcfce7" : "#fee2e2"};color:${open ? "#15803d" : "#b91c1c"}">${open ? "🔓" : "🔒"} Stage ${n}</button>`;
+              }).join("")}
+            </div>
+            <div style="font-size:12.5px;color:#64748b;margin:12px 0 8px">Stage 3 GitHub test (Stage 3 must also be open above):</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${[["stage3Real", "Real test"], ["stage3Mock", "Mock test"]].map(([k, label]) => {
+                const on = Boolean(flags[k]);
+                return `<button type="button" onclick="window.toggleStage3Test('${k}')" aria-pressed="${on}" title="${on ? "On: click to turn off" : "Off: click to turn on"}" style="border-radius:999px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;border:1.5px solid ${on ? "#16a34a" : "#dc2626"};background:${on ? "#dcfce7" : "#fee2e2"};color:${on ? "#15803d" : "#b91c1c"}">${on ? "🟢" : "🔴"} ${label}: ${on ? "ON" : "OFF"}</button>`;
               }).join("")}
             </div>
           </div>

@@ -469,3 +469,20 @@ test("templates are built from JSON parts with an empty body; logic in the retur
   assert.equal(ctx.rqBuildStarter_("C", { signature: "int f()", defaultReturn: "for(;;){}", main: "int main(){}" }), "");
   assert.equal(ctx.rqBuildStarter_("C", { signature: "int f()", defaultReturn: "return 0;", main: "" }), "");
 });
+
+test("HOD buttons turn the real and mock Stage 3 tests on and off", () => {
+  const gas = setup({ scriptProperties: { STAGE3_REAL_OPEN: "" } });
+  const { ctx } = gas;
+  ctx.MOCK_CLOSES_ = "2000-01-01T00:00:00Z";
+  const hod = ctx.authenticateUser_("hod.cseai@kletech.ac.in", "cseai@123").session.token;
+  const student = login(ctx, LEAD_A03);
+  let r = ok(call(ctx, "updateDepartmentFeatureFlag", { feature: "stage3Mock", enabled: true }, hod));
+  assert.equal(r.stage3Mock, true, "the button wins over the deadline");
+  ok(call(ctx, "getCodingTest", { part: "MA" }, student));
+  r = ok(call(ctx, "updateDepartmentFeatureFlag", { feature: "stage3Real", enabled: true }, hod));
+  assert.equal(r.stage3Real, true);
+  ok(call(ctx, "getCodingTest", { part: "A" }, student));
+  r = ok(call(ctx, "updateDepartmentFeatureFlag", { feature: "stage3Real", enabled: false }, hod));
+  assert.equal(r.stage3Real, false);
+  assert.match(call(ctx, "updateDepartmentFeatureFlag", { feature: "stage3Real", enabled: true }, student).error, /403/);
+});

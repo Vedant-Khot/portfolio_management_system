@@ -24,7 +24,12 @@ function mockUsn_(usn) { return usn + "~MOCK"; }                 // the mock's o
 // The real Parts A, B, C stay locked (only the mock opens) until the owner runs openRealStage3().
 // Mock test can be started until this time (IST); one already started can still be finished.
 var MOCK_CLOSES_ = "2026-12-16T12:00:00+05:30", MOCK_CLOSES_TEXT_ = "16 Dec, 12:00 noon";
-function mockOpen_() { return Date.now() < new Date(MOCK_CLOSES_).getTime(); }
+// The HOD's on/off button (STAGE3_MOCK_OPEN) wins; without it the deadline decides.
+function mockOpen_() {
+  var sw = PropertiesService.getScriptProperties().getProperty("STAGE3_MOCK_OPEN");
+  if (sw === "true" || sw === "false") return sw === "true";
+  return Date.now() < new Date(MOCK_CLOSES_).getTime();
+}
 function realStage3Open_() { return PropertiesService.getScriptProperties().getProperty("STAGE3_REAL_OPEN") === "true"; }
 function openRealStage3() { assertOwnerContext_(); PropertiesService.getScriptProperties().setProperty("STAGE3_REAL_OPEN", "true"); Logger.log("Real Stage 3 test is OPEN."); }
 function lockRealStage3() { assertOwnerContext_(); PropertiesService.getScriptProperties().deleteProperty("STAGE3_REAL_OPEN"); Logger.log("Real Stage 3 test is LOCKED (mock stays open)."); }
