@@ -314,3 +314,23 @@ test("callServer: 'Server is busy' (nothing written) is sent again automatically
   await assert.rejects(app.win.callServer("other", {}), /Network error/);
   assert.equal(others, 1, "other errors are not retried");
 });
+
+test("HOD stage edit history: every save, newest first, with the fields changed since the team's previous save", () => {
+  const { createGas } = require("./gas_harness");
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const sh = ss.getSheetByName("StageSubmissions") || ss.insertSheet("StageSubmissions");
+  sh.clearContents();
+  [["submission_id", "project_id", "stage_number", "status", "fields_json", "faculty_feedback", "updated_at"],
+   ["s1", "B-11", 1, "Draft", JSON.stringify({ title: "A", goal: "x" }), "01fe24bci008@kletech.ac.in", "2026-12-15T10:00:00Z"],
+   ["s2", "A-01", 1, "Draft", JSON.stringify({ title: "Z" }), "01fe24bci001@kletech.ac.in", "2026-12-15T11:00:00Z"],
+   ["s3", "B-11", 1, "Submitted", JSON.stringify({ title: "B", goal: "x" }), "01fe24bci009@kletech.ac.in", "2026-12-15T12:00:00Z"]].forEach(r => sh.appendRow(r));
+  g.ctx.clearTableMemo_();
+  const r = g.ctx.getStageEditHistory_({ role: "HOD" }, { teamId: "b-11" });
+  assert.equal(r.total, 2);
+  assert.equal(r.entries[0].status, "Submitted");
+  assert.deepEqual(Array.from(r.entries[0].changes, c => c.field), ["title"]);
+  assert.equal(r.entries[0].changes[0].before, "A");
+  assert.equal(r.entries[1].first, true);
+  assert.throws(() => g.ctx.getStageEditHistory_({ role: "Faculty" }, {}), /403/);
+});

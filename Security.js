@@ -247,6 +247,7 @@ var ACTION_POLICY_ = {
   "deleteCodingTest": ["HOD"],
   "queueRepoQuestions": ["HOD"],
   "getRepoQuestions": STAFF_ROLES_,
+  "getStageEditHistory": ["HOD"],
   "getHodStageTracking": STAFF_ROLES_,
 
   // HOD administration

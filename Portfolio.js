@@ -281,6 +281,42 @@ function getTeamPortfolio_(teamId) {
 }
 
 /**
+ * HOD: every save of the stage pages (StageSubmissions keeps one row per save, by position:
+ * id, team, stage, status, fields_json, saver's email, time), newest first, with the fields that
+ * changed since that team's previous save of the same stage (short before/after text).
+ */
+function getStageEditHistory_(caller, payload) {
+  if (!caller || caller.role !== "HOD") throw new Error("403 Forbidden: only the HOD can see the edit history.");
+  payload = payload || {};
+  var team = String(payload.teamId || "").trim().toUpperCase(), stage = String(payload.stage == null ? "" : payload.stage);
+  var limit = Math.min(Number(payload.limit) || 300, 1000);
+  var table = readTableValues_("StageSubmissions");
+  if (!table || table.values.length < 2) return { success: true, entries: [], total: 0 };
+  var short = function (v) { v = typeof v === "string" ? v : JSON.stringify(v == null ? "" : v); return v.length > 160 ? v.slice(0, 157) + "…" : v; };
+  var prev = {}, entries = [], names = {};
+  table.values.slice(1).forEach(function (r) {
+    if (!r[0] || !r[1]) return;
+    var tid = String(r[1]).trim().toUpperCase(), stg = String(r[2]), key = tid + "|" + stg, f = {};
+    try { f = JSON.parse(r[4] || "{}") || {}; } catch (e) {}
+    var before = prev[key], changes = [];
+    if (before) {
+      Object.keys(Object.assign({}, before, f)).forEach(function (k) {
+        if (JSON.stringify(before[k]) !== JSON.stringify(f[k])) changes.push({ field: k, before: short(before[k]), after: short(f[k]) });
+      });
+    }
+    prev[key] = f;
+    if ((team && tid !== team) || (stage !== "" && stg !== stage)) return;
+    var email = String(r[5] || ""), usn = email.split("@")[0].toUpperCase();
+    if (!(usn in names)) { try { names[usn] = lookupStudentNameByUsn_(usn) || ""; } catch (e) { names[usn] = ""; } }
+    var name = names[usn];
+    entries.push({ teamId: tid, stage: Number(stg), status: String(r[3] || ""), by: email, name: name, at: r[6] instanceof Date ? r[6].toISOString() : String(r[6] || ""),
+      first: !before, changes: changes.slice(0, 30), changedCount: changes.length });
+  });
+  entries.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+  return { success: true, total: entries.length, entries: entries.slice(0, limit) };
+}
+
+/**
  * Save stage submission draft or final submission (Open editing enabled for all teams)
  */
 function saveStageSubmission_(user, payload) {

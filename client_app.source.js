@@ -375,7 +375,7 @@
     "Student": ["portfolio", "mentor", "assessment-results"],
     "Team Lead": ["portfolio", "mentor", "assessment-results"],
     "Faculty": ["faculty-dashboard", "portfolio", "assessment-results", "github-test", "mentor"],
-    "HOD": ["hod-dashboard", "stage-tracking", "portfolio", "assessment-results", "github-test", "mentor"]
+    "HOD": ["hod-dashboard", "stage-tracking", "stage-history", "portfolio", "assessment-results", "github-test", "mentor"]
   };
 
   const NAV_META = {
@@ -392,6 +392,7 @@
     mentor: { label: "AI Mentor Studio", icon: "sparkles" },
     "assessment-results": { label: "Assessment Results", icon: "clipboard" },
     "github-test": { label: "GitHub Repo Test", icon: "folder" },
+    "stage-history": { label: "Stage Edit History", icon: "clipboard" },
     register: { label: "Register Project", icon: "plus" },
     admin: { label: "Admin & Roster", icon: "shield" }
   };
@@ -2869,6 +2870,7 @@ window.toggleTheme = function () {
     if (page === "assessment-results") {
       ASSESSMENT_RESULTS_STATE.loaded = false;
     }
+    if (page === "stage-history") HISTORY_STATE.data = null; // fresh on every visit
     if (page === "github-test") { // fresh data on every visit
       ASSESSMENT_RESULTS_STATE.coding = null;
       ASSESSMENT_RESULTS_STATE.repoQ = null;
@@ -4703,6 +4705,9 @@ window.toggleTheme = function () {
     else if (APP.page === "github-test") {
       view.innerHTML = renderGithubTestPage();
     }
+    else if (APP.page === "stage-history") {
+      view.innerHTML = renderStageHistoryPage();
+    }
     else if (APP.page === "mentor" && isHodRole_() && !APP.hodProjectId) {
       view.innerHTML = renderHodProjectChooser(true);
     }
@@ -5267,6 +5272,55 @@ window.toggleTheme = function () {
       if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
     }, 400);
   };
+  // ---------- HOD: who changed which stage page, when, and what changed ----------
+  const HISTORY_STATE = { data: null, loading: false, team: "", stage: "", open: null };
+  window.loadStageHistory = async function () {
+    const st = HISTORY_STATE;
+    st.loading = true; renderApp();
+    try { st.data = await callServer("getStageEditHistory", { teamId: st.team, stage: st.stage, limit: 500 }); }
+    catch (e) { st.data = { entries: [], error: e.message || String(e) }; }
+    finally { st.loading = false; renderApp(); }
+  };
+  window.setStageHistoryFilter = function (k, v) { HISTORY_STATE[k] = String(v || "").trim().toUpperCase(); HISTORY_STATE.open = null; window.loadStageHistory(); };
+  window.toggleStageHistoryRow = function (i) { HISTORY_STATE.open = HISTORY_STATE.open === i ? null : i; renderApp(); };
+  function renderStageHistoryPage() {
+    const st = HISTORY_STATE;
+    if (!st.data && !st.loading) setTimeout(window.loadStageHistory, 0);
+    const ist = t => { const d = new Date(t); return isNaN(d) ? esc(t) : d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }); };
+    const rows = (st.data && st.data.entries) || [];
+    return `<div style="max-width:1200px;margin:0 auto;padding:24px 20px">
+      <h1 style="margin:0 0 4px;font-size:1.5rem;font-weight:800">Stage Edit History</h1>
+      <p style="margin:0 0 16px;color:#475569">Every save of a team's stage pages: who saved, when, Draft or Submitted, and which fields changed since that team's previous save.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+        <input type="search" aria-label="Team" placeholder="Team, e.g. B-11" value="${esc(st.team)}" onchange="setStageHistoryFilter('team', this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;font-size:13px;min-width:160px">
+        <select aria-label="Stage" onchange="setStageHistoryFilter('stage', this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;font-size:13px">
+          <option value="">All stages</option>${[0, 1, 2, 3, 4].map(n => `<option value="${n}" ${st.stage === String(n) ? "selected" : ""}>Stage ${n}</option>`).join("")}
+        </select>
+        <button type="button" class="btn secondary" onclick="loadStageHistory()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
+        ${st.data && !st.loading ? `<span style="font-size:12.5px;color:#64748b">${rows.length} of ${st.data.total || 0} saves shown (newest first)</span>` : ""}
+      </div>
+      ${st.loading ? `<div class="card" style="padding:20px">Loading edit history…</div>` : st.data && st.data.error ? `<div class="card" style="padding:20px;color:#b91c1c">${esc(st.data.error)}</div>` : `
+      <div class="card" style="padding:0;overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="background:#eff6ff;text-align:left"><th style="padding:9px">When (IST)</th><th style="padding:9px">Team</th><th style="padding:9px">Stage</th><th style="padding:9px">Saved by</th><th style="padding:9px">Status</th><th style="padding:9px">Changes</th></tr></thead>
+        <tbody>${rows.length ? rows.map((e, i) => `
+          <tr style="border-top:1px solid #e2e8f0;cursor:pointer" onclick="toggleStageHistoryRow(${i})">
+            <td style="padding:9px;white-space:nowrap">${ist(e.at)}</td>
+            <td style="padding:9px"><b>${esc(e.teamId)}</b></td>
+            <td style="padding:9px">${esc(String(e.stage))}</td>
+            <td style="padding:9px">${e.name ? `<b>${esc(e.name)}</b><br>` : ""}<span style="color:#64748b">${esc(e.by)}</span></td>
+            <td style="padding:9px"><span style="padding:2px 10px;border-radius:999px;font-weight:700;font-size:12px;background:${e.status === "Submitted" ? "#dcfce7" : "#f1f5f9"};color:${e.status === "Submitted" ? "#166534" : "#334155"}">${esc(e.status || "-")}</span></td>
+            <td style="padding:9px">${e.first ? "First save" : e.changedCount ? `${e.changedCount} field(s): ${esc(e.changes.map(c => c.field).slice(0, 4).join(", "))}${e.changedCount > 4 ? "…" : ""} <span style="color:#2563eb">${st.open === i ? "▴" : "▾"}</span>` : "No change"}</td>
+          </tr>
+          ${st.open === i && e.changes.length ? `<tr><td colspan="6" style="padding:0 12px 14px;background:#f8fafc">${e.changes.map(c => `
+            <div style="padding:8px 0;border-bottom:1px solid #e2e8f0"><div style="font-weight:800;font-size:12.5px;margin-bottom:4px">${esc(c.field)}</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px">
+                <div style="background:#fef2f2;border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-word"><b>Before:</b> ${esc(c.before || "(empty)")}</div>
+                <div style="background:#f0fdf4;border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-word"><b>After:</b> ${esc(c.after || "(empty)")}</div>
+              </div></div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="6" style="padding:16px;color:#64748b">No saves found.</td></tr>`}</tbody>
+      </table></div>`}
+    </div>`;
+  }
+
   function renderGithubTestPage() {
     const st = ASSESSMENT_RESULTS_STATE;
     const tab = st.ghTab || "sets";

@@ -454,6 +454,7 @@ function apiDispatcher(request) {
       case "deleteCodingTest": data = deleteCodingTest_(caller, payload); break;
       case "queueRepoQuestions": data = queueRepoQuestions_(caller, payload); break;
       case "getRepoQuestions": data = getRepoQuestions_(caller); break;
+      case "getStageEditHistory": data = getStageEditHistory_(caller, payload); break;
 
       case "regradeDescriptiveAttempt":
         data = regradeDescriptiveAttempt_(caller, payload);
