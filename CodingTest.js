@@ -54,7 +54,7 @@ function reattemptCodingTest_(caller, payload) {
     keepLang = String(row.language || "");
     old = row;
   });
-  var view = getCodingTest_(caller, Object.assign({}, payload, { language: (payload && payload.language) || keepLang })); // same language again
+  var view = getCodingTest_(caller, payload, keepLang); // same language again
   // The reattempt starts from the student's own last answers (to improve them), for every question that is unchanged.
   var oldTasks = parseJsonOr_(old.tasksJson, []), oldAns = parseJsonOr_(old.answersJson, []), fresh = findCodingTest_(usn, part);
   if (fresh && view && view.tasks) {
@@ -162,10 +162,11 @@ function getCodingTestStatus_(caller) {
   });
   parts.C.locked = !partBSubmitted_(usn);
   parts.MC.locked = !partBSubmitted_(usn, true);
-  parts.MB.languages = RQ_LANGS_.slice();
+
   if (!mockOpen_()) ["MA", "MB", "MC"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
   if (!realStage3Open_()) ["A", "B", "C"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
-  parts.B.languages = RQ_LANGS_.slice(); // every language: its templates are made when first chosen
+  // Part B is in the team's main language (a part already started keeps its own)
+  ["B", "MB"].forEach(function (p) { var row = findCodingTest_(usn, p); parts[p].language = row && row.language || teamMainLanguage_(caller.teamId || ""); });
   return { success: true, open: true, parts: parts, mockOpen: mockOpen_(), mockCloses: MOCK_CLOSES_TEXT_ };
 }
 
@@ -198,7 +199,7 @@ function partTasks_(set, part, teamId, usn, language) {
 }
 
 /** Student: opens (or makes) one part of the test. Time over: it is submitted first. */
-function getCodingTest_(caller, payload) {
+function getCodingTest_(caller, payload, keepLang) { // keepLang: server-side only (a reattempt), never from the student
   ensureCodingTestTable_();
   var usn = String(caller.usn || "").trim().toUpperCase(), part = ctPart_(payload && payload.part);
   if (!usn) throw new Error("Only students take the Stage 3 GitHub test.");
@@ -212,8 +213,9 @@ function getCodingTest_(caller, payload) {
     if (mock && !mockOpen_()) throw new Error("The Mock test closed on " + MOCK_CLOSES_TEXT_ + ".");
     if (!mock && !realStage3Open_()) throw new Error("The real GitHub test is not open yet. You can take the Mock test now.");
     if (bp === "C" && !partBSubmitted_(usn, mock)) throw new Error("Part C opens after you submit Part B.");
-    var language = bp === "B" ? String(payload && payload.language || "Python").trim() : "";
-    if (bp === "B" && RQ_LANGS_.indexOf(language) === -1) throw new Error("Choose the language for Part B (" + RQ_LANGS_.join(", ") + ").");
+    // Part B: always the team's main language, never the student's choice (a reattempt keeps its first language)
+    var keep = String(keepLang || "");
+    var language = bp === "B" ? (RQ_LANGS_.indexOf(keep) !== -1 ? keep : teamMainLanguage_(tid)) : "";
     // Part B: the chosen language's templates are made now if no teammate chose it before
     // A and B: the student's own set (teammates get different questions); C: the team set (one task per student there)
     // the mock has its own set (with its own Part C task), so it never shows the real questions

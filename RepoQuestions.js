@@ -206,10 +206,24 @@ function resetLanguageTemplates() {
 // Part C: only code in the team's main programming language (most common source extension in the file tree)
 var RQ_LANG_FAMILY_ = { py: "py", cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", h: "c", c: "c", java: "java", kt: "kt", js: "js", jsx: "js", mjs: "js", ts: "js", tsx: "js", go: "go", cs: "cs", rb: "rb", php: "php", rs: "rs", dart: "dart", swift: "swift" };
 function rqExtFamily_(path) { var m = String(path || "").toLowerCase().match(/\.([a-z0-9]+)$/); return m ? RQ_LANG_FAMILY_[m[1]] || "" : ""; }
-function rqMainLangMods_(mods, repoText) {
+function rqMainFamily_(repoText) {
   var tree = String(repoText || "").split("File tree:")[1] || "", count = {};
   tree.split("\n").forEach(function (l) { var f = rqExtFamily_(l.trim()); if (f) count[f] = (count[f] || 0) + 1; });
-  var main = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; })[0] || "";
+  return Object.keys(count).sort(function (a, b) { return count[b] - count[a]; })[0] || "";
+}
+/** Part B's language: the team's main programming language (Python when it is none of the five the runner supports). */
+var RQ_FAMILY_LANG_ = { py: "Python", java: "Java", cpp: "C++", c: "C", js: "JavaScript" };
+function teamMainLanguage_(teamId) {
+  var tid = resolveTeamId_(teamId), cache = CacheService.getScriptCache(), ck = "pg_mainlang_" + tid;
+  var hit = cache.get(ck);
+  if (hit) return hit;
+  var lang = "Python";
+  try { var repo = readTeamRepo_(tid); if (repo && repo.ok) lang = RQ_FAMILY_LANG_[rqMainFamily_(repo.summary)] || "Python"; } catch (e) {}
+  try { cache.put(ck, lang, 21600); } catch (e) {}
+  return lang;
+}
+function rqMainLangMods_(mods, repoText) {
+  var main = rqMainFamily_(repoText);
   var code = mods.filter(function (m) { return rqExtFamily_(m.file); });
   var mine = code.filter(function (m) { return rqExtFamily_(m.file) === main; });
   return mine.length ? mine : code.length ? code : mods; // a repo with no program code keeps what it has

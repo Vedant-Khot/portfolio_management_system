@@ -339,16 +339,16 @@ test("team code runner key: saved once per team, used for Run; busy (429) falls 
   assert.throws(() => ok(call(ctx, "saveCompilerKey", { key: "x" }, token)), /does not look like/);
 });
 
-test("Part B language: templates are made when the language is first chosen (Groq first), saved for teammates; Python uses the set's own template", () => {
+test("Part B language: the team's main language (no choice); templates made on first use (Groq first), saved for teammates", () => {
   const gas = setup();
   const { ctx } = gas;
+  ctx.teamMainLanguage_ = () => "Java";
   const real = ctx.callGeminiApiCascade_;
   let starterCalls = 0, groqCalls = 0;
   ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ templates: [0, 1, 2].map(k => ({ imports: "import java.util.*;", signature: "public static int f" + k + "(int[] a) {", defaultReturn: "return 0;", main: "public static void main(String[] args) {\n\tSystem.out.println(f" + k + "(new int[0]));\n}" })) }) }; };
   ctx.callGeminiApiCascade_ = (payload) => (/translate a Python starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, { text: "{}" }) : real(payload));
   const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
-  assert.match(call(ctx, "getCodingTest", { part: "B", language: "Cobol" }, lead).error, /Choose the language for Part B/);
-  const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, lead));
+  const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Python" }, lead)); // the student's choice is ignored
   assert.equal(t.language, "Java");
   assert.deepEqual(Array.from(t.tasks, (x) => x.language), ["Java", "Java", "Java"]);
   assert.equal(t.tasks[2].starterCode, "import java.util.*;\n\npublic class Main {\n    public static int f2(int[] a) {\n        // Write your code here\n        return 0;\n    }\n\n    public static void main(String[] args) {\n        System.out.println(f2(new int[0]));\n    }\n}\n", "built around an empty body; tabs become spaces");
@@ -358,7 +358,7 @@ test("Part B language: templates are made when the language is first chosen (Gro
   assert.equal(groqCalls, 2, "the teammate has their own questions, so their own Java templates");
   ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
   assert.equal(groqCalls, 2, "reopening reuses the saved templates");
-  assert.deepEqual(Array.from(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.B.languages), ["Python", "Java", "C++", "C", "JavaScript"]);
+  assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.B.language, "Java");
 });
 
 test("a starter template that does not run (indentation/compile error) is removed, so that language is not offered", () => {
@@ -508,4 +508,16 @@ test("viva: every requirement ID style is explained; recall-style questions are 
   const src = require("fs").readFileSync(require("path").join(__dirname, "..", "Mentor.js"), "utf8");
   assert.match(src, /Never refer to a requirement, user story or use case by its ID alone/);
   assert.match(src, /Do NOT ask what a requirement, user story or use case says/);
+});
+
+test("team main language: most common source type in the repo tree; others fall back to Python", () => {
+  const { ctx } = setup();
+  const tree = files => "=== REPOSITORY ===\nFile tree:\n" + files.join("\n") + "\n\n=== FILE x ===";
+  assert.equal(ctx.rqMainFamily_(tree(["a.cpp", "b.hpp", "c.py", "d.sql", "e.sql", "f.sql"])), "cpp");
+  assert.equal(ctx.rqMainFamily_(tree(["a.ts", "b.tsx", "c.py"])), "js");
+  const lang = files => { ctx.readTeamRepo_ = () => ({ ok: true, summary: tree(files) }); ctx.CacheService.getScriptCache().remove("pg_mainlang_A-03"); return ctx.teamMainLanguage_("A-03"); };
+  assert.equal(lang(["a.cpp", "b.cpp", "c.js"]), "C++");
+  assert.equal(lang(["Main.java", "B.java"]), "Java");
+  assert.equal(lang(["a.ts", "b.ts"]), "JavaScript");
+  assert.equal(lang(["main.go", "x.go"]), "Python");
 });

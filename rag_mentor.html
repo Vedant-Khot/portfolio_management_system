@@ -2731,29 +2731,10 @@
   };
   function partLabel(p) { p = String(p || ""); return p.length === 2 ? "Mock Part " + p.slice(1) : "Part " + p; }
   window.startCodingPart = function (part, lang) {
-    const st = (((RAG_STATE.codingStatus || {}).parts || {})[part]) || {};
-    // Part B, first start: the student picks the language once (fixed for the test; the server keeps it)
-    if (part.slice(-1) === "B" && !lang && !st.status) { RAG_STATE.codingLangPicker = part; refreshMentorView(); return; }
-    RAG_STATE.codingLangPicker = false;
-    RAG_STATE.codingLang = lang || "";
+    RAG_STATE.codingLang = ""; // Part B is in the team's main language, set by the server
     RAG_STATE.codingPart = part;
     window.startAssessmentQuiz("coding", "coding");
   };
-  window.closeCodingLangPicker = function () { RAG_STATE.codingLangPicker = false; refreshMentorView(); };
-  function codingLangPicker() {
-    if (!RAG_STATE.codingLangPicker) return "";
-    const pickPart = typeof RAG_STATE.codingLangPicker === "string" ? RAG_STATE.codingLangPicker : "B";
-    const langs = ((((RAG_STATE.codingStatus || {}).parts || {})[pickPart] || {}).languages) || ["Python", "Java", "C++", "C", "JavaScript"];
-    return `<div style="position:fixed;inset:0;background:rgba(15,23,42,.7);z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px">
-      <div role="dialog" aria-modal="true" aria-labelledby="pg-lang-title" style="max-width:460px;width:100%;background:#fff;border-radius:16px;padding:24px">
-        <h3 id="pg-lang-title" style="margin:0 0 6px;font-size:1.1rem;font-weight:800;color:#0f172a">Choose your language for ${pickPart === "MB" ? "Mock Part B" : "Part B"}</h3>
-        <p style="margin:0 0 16px;font-size:.88rem;color:#475569">All questions come with a starter in this language. You cannot change it after you start (the SQL question stays SQL).</p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">
-          ${langs.map(l => `<button type="button" class="btn primary" style="padding:12px;font-weight:800;background:#7c3aed;border-color:#7c3aed" onclick="startCodingPart('${pickPart}', '${window.esc(l)}')">${window.esc(l)}</button>`).join("")}
-        </div>
-        <div style="text-align:right;margin-top:14px"><button type="button" class="btn secondary" onclick="closeCodingLangPicker()">Cancel</button></div>
-      </div></div>`;
-  }
   function renderRepoTestCard(hasData) {
     loadCodingStatus();
     const parts = (RAG_STATE.codingStatus || {}).parts || {};
@@ -2768,7 +2749,7 @@
     const realOpen = !["A", "B", "C"].some(p => parts[p] && parts[p].closed);
     const realHead = cards => section("real", "#f5f3ff", "#7c3aed", "#4c1d95", `<div style="font-size:1.05rem;font-weight:800">📝 Section 1 · Real GitHub test <span style="font-size:.75rem;padding:2px 10px;border-radius:999px;margin-left:6px;background:${realOpen ? "#dcfce7" : "#fee2e2"};color:${realOpen ? "#166534" : "#991b1b"}">${realOpen ? "Open" : "🔒 Not open yet"}</span></div><div style="margin-top:4px">Counts for your marks (out of 40).</div>`, "0", cards);
     const mockHead = cards => section("mock", "#ecfeff", "#0891b2", "#155e75", `<div style="font-size:1.05rem;font-weight:800">🧪 Section 2 · Mock test (practice) ${(RAG_STATE.codingStatus || {}).mockOpen === false ? `<span style="font-size:.75rem;padding:2px 10px;border-radius:999px;margin-left:6px;background:#fee2e2;color:#991b1b">🔒 Closed</span>` : `<span style="font-size:.75rem;padding:2px 10px;border-radius:999px;margin-left:6px;background:#dcfce7;color:#166534">Open till ${window.esc((RAG_STATE.codingStatus || {}).mockCloses || "16 Dec, 12:00 noon")}</span>`}</div><div style="margin-top:4px">Same format and rules as the real test (timer, full screen, warnings), with different questions. Marks are shown to you but <b>never counted</b>.</div>`, "22px", cards);
-    return codingLangPicker() + realHead(total + ["A", "B", "C"].map(partCard).join("")) + mockHead(["MA", "MB", "MC"].map(partCard).join(""));
+    return realHead(total + ["A", "B", "C"].map(partCard).join("")) + mockHead(["MA", "MB", "MC"].map(partCard).join(""));
     function partCard(p) {
       const s = parts[p] || {}, info = CODING_PART_INFO[p.slice(-1)], mock = p.length === 2;
       const done = s.status === "graded" || s.status === "submitted";
@@ -2783,6 +2764,7 @@
         </div>
         <span style="display:inline-block;font-size:0.75rem;padding:3px 10px;border-radius:999px;background:#f5f3ff;color:#4c1d95;font-weight:800;margin-bottom:6px">${info.badge}</span>
         <div style="font-size:.82rem;color:#475569;margin-top:4px">${info.text}</div>
+        ${p.slice(-1) === "B" && s.language ? `<div style="font-size:.8rem;font-weight:700;color:#4c1d95;margin-top:6px">Language: ${window.esc(s.language)} (your team's main language)</div>` : ""}
       </div>
       <div style="padding-top:10px;border-top:1px solid #f1f5f9;margin-top:10px">
         ${hasData && !RAG_STATE.codingStatus && isProctoredRole() ? `<div style="text-align:center;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b;font-size:.82rem;font-weight:700">Checking…</div>`
