@@ -7,8 +7,8 @@
 
 var GH_CACHE_SECONDS_ = 6 * 60 * 60;
 var GH_MAX_FILE_CHARS_ = 8000;
-var GH_MAX_TOTAL_CHARS_ = 30000;
-var GH_MAX_SOURCE_FILES_ = 3;
+var GH_MAX_TOTAL_CHARS_ = 60000;
+var GH_MAX_SOURCE_FILES_ = 8;
 var GH_SKIP_DIR_ = /(^|\/)(node_modules|vendor|dist|build|out|target|bin|obj|\.git|\.next|\.idea|\.vscode|__pycache__|venv|\.venv|env|coverage)\//i;
 var GH_SKIP_FILE_ = /(\.min\.(js|css)$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|\.(png|jpe?g|gif|svg|ico|pdf|zip|jar|class|exe|dll|so|woff2?|ttf|mp4|mp3|pyc|ipynb)$)/i;
 var GH_SOURCE_EXT_ = /\.(py|js|ts|jsx|tsx|java|c|cc|cpp|h|hpp|cs|go|rs|kt|php|rb|dart|swift|scala|gs)$/i;
@@ -65,8 +65,10 @@ function pickRepoFiles_(tree) {
   var taken = {};
   readme.concat(schema).forEach(function (t) { taken[t.path] = true; });
   var sources = files.filter(function (t) { return GH_SOURCE_EXT_.test(t.path) && !taken[t.path]; });
-  var entry = function (t) { return /^(main|app|index|server|manage|program)\.[a-z]+$/.test(base(t.path)) ? 0 : 1; };
-  sources.sort(function (a, b) { return entry(a) - entry(b) || (b.size || 0) - (a.size || 0); });
+  // Files that hold the team's own logic (where algorithms live) first, then entry points, then the largest
+  var logic = /(service|util|helper|algo|sort|search|queue|stack|sched|manager|engine|core|logic|process|handler|controller|repository|dao|store|cache|index|graph|match|alloc|book|order)/i;
+  var rank = function (t) { return logic.test(t.path) ? 0 : /^(main|app|index|server|manage|program)\.[a-z]+$/.test(base(t.path)) ? 1 : 2; };
+  sources.sort(function (a, b) { return rank(a) - rank(b) || (b.size || 0) - (a.size || 0); });
   return { readme: readme, schema: schema, sources: sources.slice(0, GH_MAX_SOURCE_FILES_) };
 }
 
@@ -116,7 +118,7 @@ function readTeamRepo_(teamId, forceFresh) {
     var text = bodies[i].getContentText();
     if (text.length > GH_MAX_FILE_CHARS_) text = text.slice(0, GH_MAX_FILE_CHARS_) + "\n... (file cut here)";
     var block = "=== FILE " + chosen[i].path + " ===\n" + text;
-    if (total + block.length > GH_MAX_TOTAL_CHARS_) break;
+    if (total + block.length > GH_MAX_TOTAL_CHARS_) continue; // a smaller file may still fit
     parts.push(block);
     read.push(chosen[i].path);
     total += block.length;

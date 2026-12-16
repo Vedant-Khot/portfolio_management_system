@@ -43,7 +43,7 @@ test("readTeamRepo_ reads README, schema and main source files, skips junk, keep
   const r = ctx.readTeamRepo_("A-01");
   assert.equal(r.ok, true, r.error);
   assert.equal(r.branch, "dev");
-  assert.deepEqual(Array.from(r.files), ["README.md", "db/schema.sql", "src/app.py", "src/utils.py"]);
+  assert.deepEqual(Array.from(r.files), ["README.md", "db/schema.sql", "src/utils.py", "src/app.py"]);
   assert.match(r.summary, /CREATE TABLE orders/);
   assert.doesNotMatch(r.summary, /node_modules/);
   const n = calls.length;
@@ -77,7 +77,7 @@ test("readTeamRepo_ sends GITHUB_TOKEN when set and keeps the summary under the 
   };
   const r = ctx.readTeamRepo_("A-01");
   assert.ok(seenAuth.every(a => a === "Bearer tok123"));
-  assert.ok(r.summary.length <= 30000, "summary " + r.summary.length);
+  assert.ok(r.summary.length <= 60000, "summary " + r.summary.length);
   assert.match(r.summary, /file cut here/);
 });
 

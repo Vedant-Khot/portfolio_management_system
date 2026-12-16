@@ -59,7 +59,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 10; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 11; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
 // RQ_RULES_: bump when the set's shape changes, so saved sets are rebuilt
 
 function rqStageDoc_(teamId, stage) {
@@ -74,7 +74,7 @@ function rqPrompt_(teamId, repo, opts) {
   var cut = text.indexOf("\n4. ");
   if (cut !== -1 && !opts.withMods) text = text.slice(0, cut + 1);
   return text + "\nTHIS SET IS FOR ONE STUDENT ONLY (" + opts.forStudent + ")." + (opts.withMods ? "" : " Do NOT make modTasks.") + " Teammates already got the questions below: make EVERY MCQ and " +
-    "coding task DIFFERENT from them (ask about other files, functions, requirements, tables and links; use a different algorithm for each coding task where the project allows). " +
+    "coding task DIFFERENT from them (ask about other files, functions, requirements, tables and links; the same algorithm MAY be reused on different data, a different function or a different variation, or the nearest algorithm that fits their data). " +
     "Keep the same areas, order and difficulty.\nALREADY USED:\n- " + ((opts.avoid || []).join("\n- ") || "(none)");
 }
 
@@ -98,15 +98,17 @@ function rqPromptText_(teamId, repo, req, design) {
     "  10) 'Architecture to code': how the parts are split and talk, e.g. 'How does the frontend talk to the backend?' (options name parts and how they communicate: REST, queue, database)\n" +
     "   Use only names that really appear in the repo or their documents. Simple English, nothing about libraries. " +
     "If their documents are not written, ask questions 7 and 8 about the code alone.\n" +
-    "2. " + RQ_CODE_ + " code tasks on the ALGORITHMS AND DATA STRUCTURES their project uses: find where their code (or their design) uses hashing / a hash map or dictionary " +
+    "2. " + RQ_CODE_ + " code tasks on the ALGORITHMS AND DATA STRUCTURES their project's CODE really uses: find, in the source files shown above (not the design documents, not the file names alone), where their code uses hashing / a hash map or dictionary " +
     "for lookups, searching (linear or binary search), sorting, a stack or queue, or counting/grouping/totals (no trees, graphs, BFS/DFS, shortest paths or recursion). " +
-    "Pick a different one for each task, the ones that matter most in their project, and ask the student to write that algorithm by hand on THEIR data, " +
+    "FIRST use algorithms you can SEE in the code shown, naming the exact file and function (one of the FILE blocks above). " +
+    "Prefer a different algorithm for each task; if the code shows fewer, reuse one on different data or as a variation (sort by another field, search for another value, count another thing), " +
+    "or else pick the NEAREST simple algorithm that naturally fits THEIR data and feature (e.g. their list of bookings could be sorted or searched), and say in the prompt that it is an extension of their feature in that file. Ask the student to write that algorithm by hand on THEIR data, " +
     "e.g. 'store bookings in a hash map by room id and print the bookings of a room', 'binary search the sorted slot list for a time', " +
     "'count the orders per customer', 'sort the patients by age with bubble or insertion sort'. Name the file/function where they use it and the requirement it serves. " +
     "The input and the function's parameters must be simple (numbers, strings, lists of numbers or strings), so the task can be written in any language with beginner code (no pairs, structs or classes needed). " +
     "Keep it EASY (the easiest LeetCode level, 5-15 lines, one or two simple loops, small input, no tricky edge cases or optimisation needed); they write the algorithm itself, not a library call (no built-in sort/search for the part being tested). " +
     "NEVER ask for things a library does for them (generating a fingerprint/hash value/token, encryption, parsing JSON, calling a model, UI or framework setup). " +
-    "If their code uses fewer such algorithms, pick the closest one that fits their data. " +
+    "Always build the task on THEIR OWN data and a real file where that data is handled; never on data or features the project does not have. " +
     "Each student chooses their language later: write each task as a language-neutral problem, give 'starterCode' and 'modelAnswer' in Python 3 and set 'language' to Python. " +
     "Indent with 4 spaces, never tabs; the template must run as it is (the empty function returns a default value). " +
     "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +

@@ -73,7 +73,7 @@ test("only the HOD can queue; staff can read", () => {
 test("code tasks ask for the team's own logic, never library work; older sets are rebuilt on next use", () => {
   const gas = setup(), { ctx } = gas;
   const p = ctx.rqPrompt_("A-01", { summary: "x" });
-  assert.match(p, /ALGORITHMS AND DATA STRUCTURES their project uses[\s\S]*hash map[\s\S]*binary search/);
+  assert.match(p, /ALGORITHMS AND DATA STRUCTURES their project.s CODE really uses[\s\S]*hash map[\s\S]*binary search[\s\S]*NEAREST simple algorithm/);
   assert.match(p, /no trees, graphs, BFS\/DFS, shortest paths or recursion/, "easy level only");
   assert.match(p, /Keep it EASY \(the easiest LeetCode level, 5-15 lines/);
   assert.match(p, /NEVER ask for things a library does for them \(generating a fingerprint/);
