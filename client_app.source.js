@@ -5078,6 +5078,23 @@ window.toggleTheme = function () {
       `<li style="${j === Number(correct) ? "color:#15803d;font-weight:700" : j === p ? "color:#b91c1c" : ""}">${esc(o)}${j === Number(correct) ? " ✔" : ""}${j === p ? " ● student" : ""}</li>`).join("")}</ol>
       ${p === -1 && picked !== undefined ? `<div style="color:#64748b;font-size:12px">Not answered</div>` : ""}`;
   }
+  // Per-part numbers for the results shown (search applies); a replaced 1st attempt is not counted
+  function codingStatsHtml(tests) {
+    const rows = ["A", "B", "C", "MA", "MB", "MC"].map(p => {
+      const ts = tests.filter(t => t.part === p && t.status !== "replaced");
+      if (!ts.length) return "";
+      const sc = ts.filter(t => t.status === "graded").map(t => Number(t.score || 0)), max = (ts[0] || {}).maxScore || 0;
+      const avg = sc.length ? (sc.reduce((a, b) => a + b, 0) / sc.length).toFixed(1) : "–";
+      const pass = sc.filter(x => max && x >= max / 2).length;
+      return `<div style="padding:12px 14px;border-radius:12px;border:1px solid ${p.length === 2 ? "#a5f3fc" : "#ddd6fe"};background:${p.length === 2 ? "#f8feff" : "#faf5ff"}">
+        <div style="font-weight:800;color:${p.length === 2 ? "#155e75" : "#4c1d95"};margin-bottom:6px">${p.length === 2 ? "🧪 Mock Part " + p[1] : "📝 Part " + p}</div>
+        <div style="font-size:12.5px;line-height:1.7;color:#334155">
+          Attempted <b>${ts.length}</b> · Graded <b>${sc.length}</b> · Pending <b>${ts.length - sc.length}</b><br>
+          Average <b>${avg}</b> / ${max} · High <b>${sc.length ? Math.max(...sc) : "–"}</b> · Low <b>${sc.length ? Math.min(...sc) : "–"}</b><br>
+          50% or more: <b>${pass}</b> of ${sc.length}</div></div>`;
+    }).join("");
+    return rows ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px">${rows}</div>` : "";
+  }
   function renderCodingResultsPanel() {
     const st = ASSESSMENT_RESULTS_STATE;
     if (st.codingLoading || !st.coding) return `<div class="card" style="padding:20px;margin-bottom:20px">Loading Stage 3 GitHub test results…</div>`;
@@ -5091,6 +5108,7 @@ window.toggleTheme = function () {
           <button type="button" class="btn secondary" onclick="loadCodingResults()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
         </div>
       </div>
+      ${codingStatsHtml(tests)}
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
         <thead><tr style="background:#f5f3ff;text-align:left"><th style="padding:8px">Student</th><th style="padding:8px">Part</th><th style="padding:8px">Team</th><th style="padding:8px">Started (IST)</th><th style="padding:8px">Result</th><th style="padding:8px">Warnings</th><th style="padding:8px"></th></tr></thead>
         <tbody>${tests.length ? tests.map(t => `
