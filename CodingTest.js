@@ -225,6 +225,7 @@ function getCodingTest_(caller, payload) {
         tasksJson: JSON.stringify(tasks), answersJson: "[]", gradesJson: "[]", score: "", status: "in_progress",
         submittedAt: "", gradedAt: "", tabSwitches: 0, proctorRemarks: "", gradeError: "", part: part, verifyJson: "", language: langs.length ? language : "" };
       appendRow_(CT_SHEET_, fresh);
+      try { ensureGraderTrigger_(); } catch (e) {} // it submits the part when time runs out, even if the student never comes back
       return fresh;
     });
   }
@@ -467,8 +468,15 @@ function gradePendingCodingTests_(deadline) {
   var graded = 0, remaining = 0;
   var sheet = getMasterSpreadsheet_().getSheetByName(CT_SHEET_);
   if (!sheet) return { graded: 0, remaining: 0 };
-  (getSheetRows_(CT_SHEET_) || []).forEach(function (r) {
-    if (r.status === "in_progress" && Date.now() > codingDeadline_(r) + CT_GRACE_MS_) {
+  var all = getSheetRows_(CT_SHEET_) || [];
+  all.forEach(function (r) {
+    if (r.status === "in_progress") {
+      var key = String(r.studentUsn || "").trim().toUpperCase();
+      var done = all.some(function (o) { return o !== r && String(o.studentUsn || "").trim().toUpperCase() === key && o.part === r.part && (o.status === "graded" || o.status === "submitted" || (o.status === "in_progress" && String(o.startedAt) < String(r.startedAt))); }); // the first one is the real attempt
+      if (done) { updateRow_(CT_SHEET_, "testId", r.testId, { status: "replaced", gradeError: "Stray extra row: the student already finished this part." }); return; }
+      if (Date.now() <= codingDeadline_(r) + CT_GRACE_MS_) { remaining++; return; } // still writing: keep the grader on until it ends
+    }
+    if (r.status === "in_progress") { // time over and never submitted: submitted as it is (blank answers score 0)
       submitCodingRow_(r.testId, null, "Time over: submitted automatically.");
       r = codingRowById_(r.testId);
     }

@@ -443,3 +443,21 @@ test("stray extra rows for a part: the graded row wins, so a finished part never
   assert.equal(row.testId, ma.testId);
   assert.notEqual(row.status, "in_progress");
 });
+
+test("abandoned attempt: submitted as 0 by the background grader once time is over; stray rows retired; unfinished ones keep the grader on", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", { part: "MA" }, token));
+  let r = ctx.gradePendingCodingTests_(Date.now() + 60000);
+  assert.equal(r.remaining, 1, "still within time: grader stays on");
+  const row = ctx.findCodingTest_(LEAD_A03, "MA");
+  ctx.updateRow_(ctx.CT_SHEET_, "testId", row.testId, { startedAt: new Date(Date.now() - 3600000).toISOString() });
+  ctx.appendRow_(ctx.CT_SHEET_, { testId: "CT_stray2", studentUsn: LEAD_A03, part: "MA", status: "in_progress", tasksJson: "[]", answersJson: "[]", startedAt: new Date().toISOString() });
+  ctx.clearTableMemo_();
+  ctx.gradePendingCodingTests_(Date.now() + 60000);
+  ctx.clearTableMemo_();
+  const done = ctx.codingRowById_(row.testId);
+  assert.equal(done.status, "graded"); assert.equal(Number(done.score), 0);
+  assert.equal(ctx.codingRowById_("CT_stray2").status, "replaced");
+});
