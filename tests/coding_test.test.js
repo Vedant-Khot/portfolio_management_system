@@ -521,3 +521,13 @@ test("team main language: most common source type in the repo tree; others fall 
   assert.equal(lang(["a.ts", "b.ts"]), "JavaScript");
   assert.equal(lang(["main.go", "x.go"]), "Python");
 });
+
+test("slow set: one quick try, then the team is queued and the page is told to keep trying (PREPARING)", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  ctx.callGeminiApiCascade_ = () => { throw new Error("deadline exceeded"); };
+  const token = login(ctx, LEAD_A03);
+  assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /PREPARING/);
+  assert.equal(ctx.rqRow_("A-03").status, "queued", "the background run will make it");
+  assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /PREPARING/, "a teammate meanwhile waits too");
+});

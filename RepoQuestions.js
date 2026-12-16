@@ -11,6 +11,8 @@ var RQ_COLUMNS_ = ["teamId", "repoUrl", "status", "questionsJson", "error", "att
 var RQ_BATCH_ = 5;
 // Part B: the student picks one; every code task carries a checked starter template for each (schema key "Cpp" = C++).
 var RQ_LANGS_ = ["Python", "Java", "C++", "C", "JavaScript"];
+// The page sees this and keeps trying by itself (rag_mentor.html), so a slow set never fails the student.
+var RQ_PREPARING_ = "PREPARING: Your team's GitHub test questions are being prepared. This page keeps trying by itself.";
 var RQ_LANG_KEYS_ = { Python: "Python", Java: "Java", "C++": "Cpp", C: "C", JavaScript: "JavaScript" };
 var RQ_MAX_ATTEMPTS_ = 3;
 
@@ -273,7 +275,7 @@ function rqEnsureStarters_(teamId, language, optKey, usn) {
     idx.forEach(function (i, k) { if (got[k] && String(got[k]).trim()) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); } });
     rqCheckStarters_(idx.map(function (i) { return set[i]; }), language);
   }
-  if (need().length) throw new Error("The " + language + " templates could not be prepared right now. Please try again in a minute, or choose another language.");
+  if (need().length) throw new Error(RQ_PREPARING_);
   withLock_(function () { // merge into the saved set (a teammate may have added another language meanwhile)
     var row = own ? srqRow_(tid, usn) : rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : [];
     if (saved.length !== set.length) return;
@@ -365,20 +367,28 @@ function getTeamRepoTestSet_(teamId, optKey) {
     throw new Error("Assessment generation blocked: the Stage 3 GitHub test needs your team's public GitHub repository (" + repo.error +
       "). Ask your team lead to save the GitHub link in the Stage 3 Repository field, then try again.");
   }
+  // One quick try while the student waits; teammates arriving meanwhile wait for it. If it fails, the team is
+  // queued for the background run and the page keeps asking until the set is ready (RQ_PREPARING_).
+  var cache = CacheService.getScriptCache(), mk = "pg_rqgen_" + tid;
+  if (cache.get(mk)) throw new Error(RQ_PREPARING_);
+  cache.put(mk, "1", 150);
   var keys = geminiKeyCandidates_(optKey, tid, true), lastErr = "no Gemini API key available";
-  for (var k = 0; k < keys.length && k < 4; k++) {
+  for (var k = 0; k < keys.length && k < 1; k++) {
     try {
-      var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 4) - 1 });
+      var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 75000 });
       var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary);
       if (items) rqCheckStarters_(items);
       if (items) {
         rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
+        cache.remove(mk);
         return items;
       }
       lastErr = "AI returned an incomplete set";
     } catch (e) { lastErr = String(e.message || e); }
   }
-  throw new Error("Your GitHub test could not be prepared right now (" + lastErr.slice(0, 120) + "). Please try again in a minute.");
+  Logger.log("Team set " + tid + " not made on the spot (" + lastErr.slice(0, 120) + "); queued");
+  try { if (!row || row.status !== "queued") rqSave_(tid, { status: "queued", error: "", queuedAt: new Date().toISOString(), attempts: 0 }); ensureGraderTrigger_(); } catch (qe) {}
+  throw new Error(RQ_PREPARING_);
 }
 
 /**
@@ -430,9 +440,9 @@ function getStudentRepoTestSet_(teamId, usn, optKey) {
   if (!repo.ok) return team;
   var opts = { forStudent: String(usn).trim().toUpperCase(), avoid: rqAvoidList_(tid, usn, team), withMods: /~MOCK$/i.test(String(usn)) };
   var keys = geminiKeyCandidates_(optKey, tid, true);
-  for (var k = 0; k < keys.length && k < 3; k++) {
+  for (var k = 0; k < keys.length && k < 1; k++) { // one quick try; otherwise the team's set, so the test opens now
     try {
-      var res = callGeminiApiCascade_(rqPayload_(tid, repo, opts), keys[k], { deadlineMs: 120000, noGroq: k < Math.min(keys.length, 3) - 1 });
+      var res = callGeminiApiCascade_(rqPayload_(tid, repo, opts), keys[k], { deadlineMs: 60000 });
       var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary, true);
       if (items) { srqSave_(tid, usn, { status: "done", error: "", questionsJson: JSON.stringify(items) }); return items; }
     } catch (e) { Logger.log("Student set " + opts.forStudent + ": " + e.message); }

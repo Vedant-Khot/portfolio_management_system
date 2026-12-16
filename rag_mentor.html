@@ -2812,7 +2812,20 @@
     refreshMentorView();
     try {
       const again = RAG_STATE.codingReattempt; RAG_STATE.codingReattempt = false;
-      const t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { part: RAG_STATE.codingPart, language: RAG_STATE.codingLang || "", optKey: RAG_STATE.geminiKey || "" });
+      // Questions still being made: keep asking (every 20 s, up to ~15 min) with the loader up, instead of failing
+      let t = null;
+      for (let tryNo = 1; !t; tryNo++) {
+        try {
+          t = await callServer(again ? "reattemptCodingTest" : "getCodingTest", { part: RAG_STATE.codingPart, language: RAG_STATE.codingLang || "", optKey: RAG_STATE.geminiKey || "" });
+        } catch (e) {
+          const m = String((e && e.message) || e);
+          if (!/PREPARING|being prepared|could not be prepared|Server is busy|timed out|Exceeded maximum execution/i.test(m) || tryNo >= 45) throw e;
+          const el = document.getElementById("mentor-loader-step-text");
+          if (_loadingStepTimer) { clearInterval(_loadingStepTimer); _loadingStepTimer = null; } // keep this message up
+          if (el) el.textContent = "Your questions are being prepared… trying again by itself (" + tryNo + ")";
+          await new Promise(r => setTimeout(r, 20000));
+        }
+      }
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
       RAG_STATE.codingRuns = {}; // run logs belong to one test; another part starts clean

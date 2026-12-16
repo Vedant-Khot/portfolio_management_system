@@ -7,7 +7,7 @@
 
 var GH_CACHE_SECONDS_ = 6 * 60 * 60;
 var GH_MAX_FILE_CHARS_ = 8000;
-var GH_MAX_TOTAL_CHARS_ = 60000;
+var GH_MAX_TOTAL_CHARS_ = 40000; // more makes every AI call slower
 var GH_MAX_SOURCE_FILES_ = 8;
 var GH_SKIP_DIR_ = /(^|\/)(node_modules|vendor|dist|build|out|target|bin|obj|\.git|\.next|\.idea|\.vscode|__pycache__|venv|\.venv|env|coverage)\//i;
 var GH_SKIP_FILE_ = /(\.min\.(js|css)$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|\.(png|jpe?g|gif|svg|ico|pdf|zip|jar|class|exe|dll|so|woff2?|ttf|mp4|mp3|pyc|ipynb)$)/i;
