@@ -5273,15 +5273,21 @@ window.toggleTheme = function () {
     }, 400);
   };
   // ---------- HOD: who changed which stage page, when, and what changed ----------
-  const HISTORY_STATE = { data: null, loading: false, team: "", stage: "", open: null };
+  const HISTORY_STATE = { data: null, loading: false, team: "", stage: "", from: "", to: "", open: null };
   window.loadStageHistory = async function () {
     const st = HISTORY_STATE;
     st.loading = true; renderApp();
-    try { st.data = await callServer("getStageEditHistory", { teamId: st.team, stage: st.stage, limit: 500 }); }
+    try { st.data = await callServer("getStageEditHistory", { teamId: st.team, stage: st.stage, from: st.from, to: st.to, limit: 500 }); }
     catch (e) { st.data = { entries: [], error: e.message || String(e) }; }
     finally { st.loading = false; renderApp(); }
   };
-  window.setStageHistoryFilter = function (k, v) { HISTORY_STATE[k] = String(v || "").trim().toUpperCase(); HISTORY_STATE.open = null; window.loadStageHistory(); };
+  window.setStageHistoryFilter = function (k, v) { v = String(v || "").trim(); HISTORY_STATE[k] = k === "team" ? v.toUpperCase() : v; HISTORY_STATE.open = null; window.loadStageHistory(); };
+  // Quick ranges in IST days: 0 = today only, n = the last n days, null = everything
+  window.setStageHistoryRange = function (days) {
+    const istDay = ms => new Date(ms + 5.5 * 3600000).toISOString().slice(0, 10);
+    Object.assign(HISTORY_STATE, days == null ? { from: "", to: "" } : { from: istDay(Date.now() - Math.max(0, days - 1) * 86400000), to: istDay(Date.now()) }, { open: null });
+    window.loadStageHistory();
+  };
   window.toggleStageHistoryRow = function (i) { HISTORY_STATE.open = HISTORY_STATE.open === i ? null : i; renderApp(); };
   function renderStageHistoryPage() {
     const st = HISTORY_STATE;
@@ -5296,12 +5302,15 @@ window.toggleTheme = function () {
         <select aria-label="Stage" onchange="setStageHistoryFilter('stage', this.value)" style="padding:8px 12px;border-radius:999px;border:1.5px solid #cbd5e1;font-size:13px">
           <option value="">All stages</option>${[0, 1, 2, 3, 4].map(n => `<option value="${n}" ${st.stage === String(n) ? "selected" : ""}>Stage ${n}</option>`).join("")}
         </select>
+        <label style="font-size:12.5px;color:#475569">From <input type="date" aria-label="From date" value="${esc(st.from)}" onchange="setStageHistoryFilter('from', this.value)" style="padding:6px 10px;border-radius:999px;border:1.5px solid #cbd5e1;font-size:13px"></label>
+        <label style="font-size:12.5px;color:#475569">To <input type="date" aria-label="To date" value="${esc(st.to)}" onchange="setStageHistoryFilter('to', this.value)" style="padding:6px 10px;border-radius:999px;border:1.5px solid #cbd5e1;font-size:13px"></label>
+        ${[["Today", 1], ["Last 3 days", 3], ["Last 7 days", 7], ["All", null]].map(([l, d]) => `<button type="button" class="btn secondary" onclick="setStageHistoryRange(${d})" style="border-radius:999px;font-weight:700;font-size:12px;padding:6px 12px">${l}</button>`).join("")}
         <button type="button" class="btn secondary" onclick="loadStageHistory()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
         ${st.data && !st.loading ? `<span style="font-size:12.5px;color:#64748b">${rows.length} of ${st.data.total || 0} saves shown (newest first)</span>` : ""}
       </div>
       ${st.loading ? `<div class="card" style="padding:20px">Loading edit history…</div>` : st.data && st.data.error ? `<div class="card" style="padding:20px;color:#b91c1c">${esc(st.data.error)}</div>` : `
       <div class="card" style="padding:0;overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="background:#eff6ff;text-align:left"><th style="padding:9px">When (IST)</th><th style="padding:9px">Team</th><th style="padding:9px">Stage</th><th style="padding:9px">Saved by</th><th style="padding:9px">Status</th><th style="padding:9px">Changes</th></tr></thead>
+        <thead><tr style="background:#eff6ff;text-align:left"><th style="padding:9px">When (IST)</th><th style="padding:9px">Team</th><th style="padding:9px">Stage</th><th style="padding:9px">Saved by</th><th style="padding:9px">Status</th><th style="padding:9px">Size</th><th style="padding:9px">Changes</th></tr></thead>
         <tbody>${rows.length ? rows.map((e, i) => `
           <tr style="border-top:1px solid #e2e8f0;cursor:pointer" onclick="toggleStageHistoryRow(${i})">
             <td style="padding:9px;white-space:nowrap">${ist(e.at)}</td>
@@ -5309,14 +5318,15 @@ window.toggleTheme = function () {
             <td style="padding:9px">${esc(String(e.stage))}</td>
             <td style="padding:9px">${e.name ? `<b>${esc(e.name)}</b><br>` : ""}<span style="color:#64748b">${esc(e.by)}</span></td>
             <td style="padding:9px"><span style="padding:2px 10px;border-radius:999px;font-weight:700;font-size:12px;background:${e.status === "Submitted" ? "#dcfce7" : "#f1f5f9"};color:${e.status === "Submitted" ? "#166534" : "#334155"}">${esc(e.status || "-")}</span></td>
+            <td style="padding:9px;white-space:nowrap">${Number(e.size || 0).toLocaleString("en-IN")}${e.sizeChange ? ` <span style="font-weight:700;color:${e.sizeChange < 0 ? "#b91c1c" : "#15803d"}">(${e.sizeChange < 0 ? "−" : "+"}${Math.abs(e.sizeChange).toLocaleString("en-IN")})</span>` : ""}</td>
             <td style="padding:9px">${e.first ? "First save" : e.changedCount ? `${e.changedCount} field(s): ${esc(e.changes.map(c => c.field).slice(0, 4).join(", "))}${e.changedCount > 4 ? "…" : ""} <span style="color:#2563eb">${st.open === i ? "▴" : "▾"}</span>` : "No change"}</td>
           </tr>
-          ${st.open === i && e.changes.length ? `<tr><td colspan="6" style="padding:0 12px 14px;background:#f8fafc">${e.changes.map(c => `
+          ${st.open === i && e.changes.length ? `<tr><td colspan="7" style="padding:0 12px 14px;background:#f8fafc">${e.changes.map(c => `
             <div style="padding:8px 0;border-bottom:1px solid #e2e8f0"><div style="font-weight:800;font-size:12.5px;margin-bottom:4px">${esc(c.field)}</div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px">
                 <div style="background:#fef2f2;border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-word"><b>Before:</b> ${esc(c.before || "(empty)")}</div>
                 <div style="background:#f0fdf4;border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-word"><b>After:</b> ${esc(c.after || "(empty)")}</div>
-              </div></div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="6" style="padding:16px;color:#64748b">No saves found.</td></tr>`}</tbody>
+              </div></div>`).join("")}</td></tr>` : ""}`).join("") : `<tr><td colspan="7" style="padding:16px;color:#64748b">No saves found.</td></tr>`}</tbody>
       </table></div>`}
     </div>`;
   }

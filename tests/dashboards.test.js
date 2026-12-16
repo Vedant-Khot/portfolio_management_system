@@ -333,4 +333,13 @@ test("HOD stage edit history: every save, newest first, with the fields changed 
   assert.equal(r.entries[0].changes[0].before, "A");
   assert.equal(r.entries[1].first, true);
   assert.throws(() => g.ctx.getStageEditHistory_({ role: "Faculty" }, {}), /403/);
+  sh.appendRow(["s4", "PRJ-B11", 1, "Draft", JSON.stringify({ title: "C" }), "01fe24bci008@kletech.ac.in", "2026-12-16T05:00:00Z"]);
+  g.ctx.clearTableMemo_();
+  const all = g.ctx.getStageEditHistory_({ role: "HOD" }, { teamId: "B-11" });
+  assert.equal(all.total, 3, "PRJ-B11 grouped with B-11");
+  const ranged = g.ctx.getStageEditHistory_({ role: "HOD" }, { teamId: "B-11", from: "2026-12-16", to: "2026-12-16" });
+  assert.equal(ranged.total, 1);
+  assert.deepEqual(Array.from(ranged.entries[0].changes, c => c.field), ["title", "goal"], "compared with the save before the range");
+  assert.ok(ranged.entries[0].sizeChange < 0, "content was cut");
+  assert.equal(g.ctx.getStageEditHistory_({ role: "HOD" }, { teamId: "B-11", to: "2026-12-15" }).total, 2);
 });

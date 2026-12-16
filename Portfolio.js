@@ -288,15 +288,20 @@ function getTeamPortfolio_(teamId) {
 function getStageEditHistory_(caller, payload) {
   if (!caller || caller.role !== "HOD") throw new Error("403 Forbidden: only the HOD can see the edit history.");
   payload = payload || {};
-  var team = String(payload.teamId || "").trim().toUpperCase(), stage = String(payload.stage == null ? "" : payload.stage);
+  // project ids (PRJ-B01) are the team (B-01)
+  var norm = function (id) { id = String(id || "").trim().toUpperCase().replace(/^PRJ-/, ""); try { return String(resolveTeamId_(id) || id).toUpperCase(); } catch (e) { return id; } };
+  var team = payload.teamId ? norm(payload.teamId) : "", stage = String(payload.stage == null ? "" : payload.stage);
+  // Date range in IST days: from 00:00 to 23:59:59.999 (either end optional)
+  var day = function (d, end) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) ? Date.parse(d + (end ? "T23:59:59.999+05:30" : "T00:00:00+05:30")) : NaN; };
+  var fromMs = day(payload.from, false), toMs = day(payload.to, true);
   var limit = Math.min(Number(payload.limit) || 300, 1000);
   var table = readTableValues_("StageSubmissions");
   if (!table || table.values.length < 2) return { success: true, entries: [], total: 0 };
   var short = function (v) { v = typeof v === "string" ? v : JSON.stringify(v == null ? "" : v); return v.length > 160 ? v.slice(0, 157) + "…" : v; };
-  var prev = {}, entries = [], names = {};
+  var prev = {}, prevSizes = {}, entries = [], names = {};
   table.values.slice(1).forEach(function (r) {
     if (!r[0] || !r[1]) return;
-    var tid = String(r[1]).trim().toUpperCase(), stg = String(r[2]), key = tid + "|" + stg, f = {};
+    var tid = norm(r[1]), stg = String(Number(r[2])), key = tid + "|" + stg, f = {}, size = String(r[4] || "").length;
     try { f = JSON.parse(r[4] || "{}") || {}; } catch (e) {}
     var before = prev[key], changes = [];
     if (before) {
@@ -304,13 +309,16 @@ function getStageEditHistory_(caller, payload) {
         if (JSON.stringify(before[k]) !== JSON.stringify(f[k])) changes.push({ field: k, before: short(before[k]), after: short(f[k]) });
       });
     }
-    prev[key] = f;
-    if ((team && tid !== team) || (stage !== "" && stg !== stage)) return;
+    var prevSize = prevSizes[key];
+    prev[key] = f; prevSizes[key] = size;
+    if ((team && tid !== team) || (stage !== "" && stg !== String(Number(stage)))) return;
+    var atMs = r[6] instanceof Date ? r[6].getTime() : Date.parse(String(r[6] || ""));
+    if ((!isNaN(fromMs) && !(atMs >= fromMs)) || (!isNaN(toMs) && !(atMs <= toMs))) return; // the range only filters what is shown
     var email = String(r[5] || ""), usn = email.split("@")[0].toUpperCase();
     if (!(usn in names)) { try { names[usn] = lookupStudentNameByUsn_(usn) || ""; } catch (e) { names[usn] = ""; } }
     var name = names[usn];
     entries.push({ teamId: tid, stage: Number(stg), status: String(r[3] || ""), by: email, name: name, at: r[6] instanceof Date ? r[6].toISOString() : String(r[6] || ""),
-      first: !before, changes: changes.slice(0, 30), changedCount: changes.length });
+      first: !before, changes: changes.slice(0, 30), changedCount: changes.length, size: size, sizeChange: prevSize == null ? null : size - prevSize });
   });
   entries.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
   return { success: true, total: entries.length, entries: entries.slice(0, limit) };
