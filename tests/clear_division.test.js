@@ -70,3 +70,15 @@ test("clearAllStage3_ empties CodingTests and both question-set tabs (headers ke
   assert.deepEqual(Array.from(r.report, x => x.rowsRemoved), [2, 1, 3]);
   assert.ok(r.report.every(x => /_backup_/.test(x.backup)));
 });
+
+test("clearDivisionQuestionBanks_ removes only Division B Stage 1-2 bank rows, after a backup", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const sh = ss.getSheetByName("QuestionBanks") || ss.insertSheet("QuestionBanks");
+  sh.clearContents();
+  [["bankId", "questionId", "teamId", "stage"], ["k", "Q0", "B-01", 0], ["k", "Q1", "B-01", 1], ["k", "Q2", "b-02", "2"], ["k", "Q3", "A-01", 1], ["k", "Q4", "B-03", 3]].forEach(r => sh.appendRow(r));
+  const r = g.ctx.clearDivisionQuestionBanks_("B", [1, 2]);
+  assert.equal(r.rowsRemoved, 2);
+  assert.match(r.backup, /^QuestionBanks_backup_/);
+  assert.deepEqual(sh.getDataRange().getValues().slice(1).map(x => x[1]).filter(Boolean), ["Q0", "Q3", "Q4"]);
+});

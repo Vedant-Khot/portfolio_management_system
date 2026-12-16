@@ -190,6 +190,43 @@ function clearDivisionStageAttempts_(division, stage) { // stage: a number or a 
   return summary;
 }
 
+/**
+ * Editor (Run menu): remove the Division B question banks of Stages 1 and 2 (backed up first), so new
+ * banks are made from the current rules when a test next needs them. Attempts are not touched: tests
+ * still assigned to these questions are counted in the log (clear them with clearDivisionBStages1And2).
+ */
+function clearDivisionBQuestionBanksStages1And2() {
+  assertOwnerContext_();
+  return withLock_(function () { return clearDivisionQuestionBanks_("B", [1, 2]); });
+}
+function clearDivisionQuestionBanks_(division, stages) {
+  var prefix = String(division || "").trim().toUpperCase() + "-", stg = [].concat(stages).map(Number);
+  var ss = getMasterSpreadsheet_(), sheet = ss.getSheetByName("QuestionBanks");
+  if (!sheet || sheet.getLastRow() <= 1) return { success: true, rowsRemoved: 0 };
+  var values = sheet.getDataRange().getValues(), head = values[0], ti = head.indexOf("teamId"), si = head.indexOf("stage");
+  if (ti === -1 || si === -1) throw new Error("QuestionBanks has no teamId/stage column.");
+  var hit = function (row) { return String(row[ti] || "").trim().toUpperCase().indexOf(prefix) === 0 && stg.indexOf(Number(row[si])) !== -1; };
+  var keep = [head].concat(values.slice(1).filter(function (r) { return !hit(r); })), removed = values.length - keep.length;
+  if (!removed) return { success: true, rowsRemoved: 0 };
+  var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
+  var backup = sheet.copyTo(ss); backup.setName("QuestionBanks_backup_" + stamp); // fails before anything is removed
+  var last = sheet.getLastRow();
+  if (keep.length > 1) {
+    sheet.getRange(2, 1, keep.length - 1, head.length).setValues(keep.slice(1));
+    if (last > keep.length) sheet.deleteRows(keep.length + 1, last - keep.length);
+  } else sheet.getRange(2, 1, last - 1, head.length).clearContent();
+  try { clearTableMemo_(); } catch (e) {}
+  var stillAssigned = 0;
+  try {
+    stillAssigned = (getSheetRows_("StudentAllocations") || []).filter(function (r) {
+      return String(r.teamId || "").trim().toUpperCase().indexOf(prefix) === 0 && stg.indexOf(Number(r.stage)) !== -1;
+    }).length;
+  } catch (e) {}
+  var out = { success: true, division: prefix.slice(0, -1), stages: stg.join(","), rowsRemoved: removed, backup: backup.getName(), testsStillAssigned: stillAssigned };
+  Logger.log("clearDivisionQuestionBanks: " + JSON.stringify(out) + (stillAssigned ? "  NOTE: " + stillAssigned + " assigned test(s) still use these questions; run clearDivisionBStages1And2 to reset them." : ""));
+  return out;
+}
+
 /** Editor (Run menu): remove all Division B attempts of stage 0. */
 function clearDivisionBStage0() {
   assertOwnerContext_();
