@@ -486,3 +486,26 @@ test("HOD buttons turn the real and mock Stage 3 tests on and off", () => {
   assert.equal(r.stage3Real, false);
   assert.match(call(ctx, "updateDepartmentFeatureFlag", { feature: "stage3Real", enabled: true }, student).error, /403/);
 });
+
+test("viva: every requirement ID style is explained; recall-style questions are assigned last", () => {
+  const { ctx } = setup();
+  const gl = { "FR-01": "Patient books a slot", "NFR-01": "Throughput of at least 10 Mbps", "US-02": "Request with missing details is returned for correction" };
+  assert.equal(ctx.explainIds_("Why does FR ID-01 matter?", gl), "Why does FR ID-01 (Patient books a slot) matter?");
+  assert.match(ctx.explainIds_("How is NFRID-01 met?", gl), /NFRID-01 \(Throughput of at least 10 Mbps\)/);
+  assert.match(ctx.explainIds_("In US-02, what happens?", gl), /US-02 \(Request with missing details/);
+  assert.match(ctx.explainIds_("Explain User Story 2 in your app", gl), /User Story 2 \(Request with missing details/);
+  assert.equal(ctx.explainIds_("FR-01 (Patient books a slot) is key", gl), "FR-01 (Patient books a slot) is key", "already explained");
+  const q1 = "What exception handling flow is specified in US-02 when a user submits incomplete request details?";
+  const q2 = "What target throughput metric must the monitoring system sustain according to NFRID-01?";
+  assert.equal(ctx.isRecallQuestion_(q1), true);
+  assert.equal(ctx.isRecallQuestion_(q2), true);
+  assert.equal(ctx.isRecallQuestion_("Why does your app need FR-01 (patient books a slot)?"), false);
+  const qs = [q1, q2, "According to FR-03, what is listed?"].map((t, i) => ({ questionId: "R" + i, questionText: t, difficulty: "simple" }))
+    .concat([0, 1, 2, 3, 4].map(i => ({ questionId: "N" + i, questionText: "Why did your team choose design option number " + i + " for storing data?", difficulty: "simple" })));
+  const five = Array.from(ctx.pickQuestionsForStudent_(qs, { simple: 5, medium: 0, complex: 0 }, {}, "seed", []));
+  assert.ok(five.every(id => id[0] === "N"), five.join());
+  assert.equal(ctx.pickQuestionsForStudent_(qs, { simple: 8, medium: 0, complex: 0 }, {}, "seed", []).length, 8, "a small bank still fills the test");
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "Mentor.js"), "utf8");
+  assert.match(src, /Never refer to a requirement, user story or use case by its ID alone/);
+  assert.match(src, /Do NOT ask what a requirement, user story or use case says/);
+});

@@ -554,18 +554,31 @@ function getTeamStudents_(teamId) {
  * FR-01 / NFR-2 / UC-03 -> what the team wrote after it in their Stage 1-2 documents (first line found, <= 90 chars).
  * Questions name these IDs; students need to see what each one is. Cached 10 min per team.
  */
+// Requirement / story / use-case IDs in every style seen: FR-01, FR ID-01, NFRID-01, NFR ID 1, UC ID3, US-02, "User Story 2", "Use Case 3".
+var REQ_ID_SRC_ = "\\b(FR|NFR|UC|US|UR|SR|BR|User\\s+Story|Use\\s+Case)\\s*(?:ID)?\\s*[-#:]?\\s*0*(\\d{1,3})\\b";
+function reqIdKey_(kind, num) {
+  var k = String(kind).toUpperCase().replace(/\s+/g, " ");
+  k = k === "USER STORY" ? "US" : k === "USE CASE" ? "UC" : k;
+  return k + "-" + ("0" + num).slice(-2);
+}
+/** A question that only asks what a requirement / story / use case says (memory, not understanding). */
+function isRecallQuestion_(text) {
+  var t = String(text || "");
+  if (!new RegExp(REQ_ID_SRC_, "i").test(t)) return false;
+  return /\b(specified|stated|defined|listed|mentioned|described|given|documented|identified|named|required)\s+(in|by|under)\b|\bexplicitly\b|according to|as per|\bwhat does\b[^?]*\b(say|state|specify|require|define|list)|\b(target|metric|value|threshold|limit|figure|number)\b[^?]*\b(in|of|for|by|under)\s+(the\s+)?(FR|NFR|UC|US|User|Use)/i.test(t);
+}
 function requirementGlossary_(teamId) {
   var tid = String(teamId || "").trim();
   if (!tid) return {};
-  var cache = null, ck = "pg_reqgl_" + tid.toUpperCase();
+  var cache = null, ck = "pg_reqgl_v2_" + tid.toUpperCase();
   try { cache = CacheService.getScriptCache(); var hit = cache.get(ck); if (hit) return JSON.parse(hit); } catch (e) {}
   var text = "";
   [1, 2].forEach(function (n) { try { text += "\n" + String((getStageSpecificPortfolioPayload_(tid, n) || {}).text || ""); } catch (e) {} });
-  var gl = {}, re = /\b(FR|NFR|UC)\s*-?\s*0*(\d{1,3})\b[\s:|.)\-\u2013\u2014]*([^\n|]{4,})/gi, m;
+  var gl = {}, re = new RegExp(REQ_ID_SRC_ + "[\\s:|.)\\-\\u2013\\u2014]*([^\\n|]{4,})", "gi"), m;
   while ((m = re.exec(text))) {
-    var key = m[1].toUpperCase() + "-" + ("0" + m[2]).slice(-2);
+    var key = reqIdKey_(m[1], m[2]);
     var desc = m[3].replace(/\s+/g, " ").trim().replace(/[\s.;,:]+$/, "");
-    if (!gl[key] && desc.length >= 4 && !/^(FR|NFR|UC)\s*-?\s*\d/i.test(desc)) gl[key] = desc.length > 90 ? desc.slice(0, 87) + "…" : desc;
+    if (!gl[key] && desc.length >= 4 && !new RegExp("^" + REQ_ID_SRC_, "i").test(desc)) gl[key] = desc.length > 90 ? desc.slice(0, 87) + "…" : desc;
   }
   try { if (cache) cache.put(ck, JSON.stringify(gl), 600); } catch (e) {}
   return gl;
@@ -578,8 +591,8 @@ function reqGlFor_(teamId) { var k = String(teamId || ""); return REQ_GL_MEMO_[k
 function explainIds_(text, gl) {
   if (!text || !gl) return text;
   var seen = {};
-  return String(text).replace(/\b(FR|NFR|UC)(\s*-?\s*)0*(\d{1,3})\b(?!\s*[(:\-\u2013])/gi, function (all, kind, sep, num) {
-    var key = kind.toUpperCase() + "-" + ("0" + num).slice(-2);
+  return String(text).replace(new RegExp(REQ_ID_SRC_ + "(?!\\s*[(:\\-\\u2013])", "gi"), function (all, kind, num) {
+    var key = reqIdKey_(kind, num);
     if (seen[key] || !gl[key]) return all;
     seen[key] = true;
     return all + " (" + gl[key] + ")";
@@ -1348,8 +1361,10 @@ function callGeminiGenerateBank_(teamId, stage, personaId, stageInfo, apiKey, co
     "- Do NOT use industry or production-system jargon (for example: heartbeat, microservices, connection pooling, idempotency, sharding, circuit breaker, p99 latency, gRPC, cache invalidation, schema migration) unless the students used that word themselves.\n" +
     "- If a technical term is needed, add its plain meaning in brackets, e.g. 'deadlock (two processes each waiting for the other)'.\n" +
     "- Keep every question under 30 words, in simple English that a student who knows the project understands on first reading.\n" +
-    "- When a question names a requirement or use case by its ID (FR-03, NFR-02, UC-01), also give its short description in brackets, e.g. 'FR-03 (Book an appointment)'.\n" +
-    "- Difficulty means: simple = what their document says or what one component does; medium = why they chose something or how one step works; complex = a short 'what if' about their own project (e.g. 'what happens in your app if two users book the same slot at once?').\n\n" +
+    "- Never refer to a requirement, user story or use case by its ID alone (FR-03, NFR-02, UC-01, US-02): always say what it is, e.g. 'FR-03 (book an appointment)', or just describe it in words.\n" +
+    "- Do NOT ask what a requirement, user story or use case says, specifies or lists, or its exact numbers (no 'according to NFR-01, what is the target…', no 'what flow is specified in US-02'). " +
+    "Ask why it is needed, how their design or code meets it, or what happens in their project in a situation it covers.\n" +
+    "- Difficulty means: simple = what one part of their project does and why; medium = why they chose something or how one step works; complex = a short 'what if' about their own project (e.g. 'what happens in your app if two users book the same slot at once?').\n\n" +
     "EXAMINATION MANDATE:\n" +
     "Generate a 100% project-grounded question bank based directly on what the students have written in their project deliverables above:\n" +
     "1. Exactly " + counts.total + " Multiple Choice Questions (MCQs): " + counts.simple + " Simple, " + counts.medium + " Medium, " + counts.complex + " Complex.\n" +
@@ -1594,6 +1609,8 @@ function pickQuestionsForStudent_(questions, mix, usage, seed, seenTexts) {
     });
     cands.sort(function (a, b) {
       // Teammates getting different questions comes first; among equally used ones, unlike ones first.
+      var ra = isRecallQuestion_(a.questionText) ? 1 : 0, rb = isRecallQuestion_(b.questionText) ? 1 : 0;
+      if (ra !== rb) return ra - rb; // "what does NFR-01 specify" questions only when nothing else is left
       var ua = usage[a.questionId] || 0;
       var ub = usage[b.questionId] || 0;
       if (ua !== ub) return ua - ub;
