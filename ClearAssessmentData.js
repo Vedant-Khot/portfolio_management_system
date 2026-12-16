@@ -243,13 +243,36 @@ function clearAllStage3() {
   return withLock_(function () { return clearAllStage3_(); });
 }
 /**
- * Editor (Run menu): remove every Stage 3 question set (team and per-student), after backups, so each is
+ * Editor (Run menu): remove the REAL test's Stage 3 question sets (team and per-student; mock sets stay), after backups, so each is
  * made again with the current rules. Students' test attempts (CodingTests) are kept; a part already
  * started keeps its own questions. Then press "Generate for all teams" on the GitHub Repo Test page.
  */
 function regenerateStage3Sets() {
   assertOwnerContext_();
-  return withLock_(function () { return clearAllStage3_(["RepoQuestions", "StudentRepoQuestions"]); });
+  return withLock_(function () { return regenerateRealStage3Sets_(); });
+}
+/** Real test only: every team set, and the per-student sets except the mock ones (key ends with ~MOCK). */
+function regenerateRealStage3Sets_() {
+  var report = clearAllStage3_(["RepoQuestions"]).report;
+  var ss = getMasterSpreadsheet_(), sheet = ss.getSheetByName("StudentRepoQuestions");
+  if (sheet && sheet.getLastRow() > 1) {
+    var values = sheet.getDataRange().getValues(), head = values[0], ki = head.indexOf("key");
+    var keep = [head].concat(values.slice(1).filter(function (r) { return /~MOCK$/i.test(String(r[ki] || "")); }));
+    var removed = values.length - keep.length;
+    if (removed) {
+      var copy = sheet.copyTo(ss); // backup first; if it fails, nothing is removed
+      copy.setName("StudentRepoQuestions_backup_" + Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss"));
+      var last = sheet.getLastRow();
+      if (keep.length > 1) {
+        sheet.getRange(2, 1, keep.length - 1, head.length).setValues(keep.slice(1));
+        if (last > keep.length) sheet.deleteRows(keep.length + 1, last - keep.length);
+      } else sheet.getRange(2, 1, last - 1, head.length).clearContent();
+      report.push({ table: "StudentRepoQuestions", rowsRemoved: removed, mockSetsKept: keep.length - 1, backup: copy.getName() });
+    }
+  }
+  try { clearTableMemo_(); } catch (e) {}
+  Logger.log("regenerateStage3Sets (real test only): " + JSON.stringify(report));
+  return { success: true, report: report };
 }
 
 function clearAllStage3_(tables) {

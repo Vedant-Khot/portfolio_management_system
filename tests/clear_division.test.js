@@ -94,3 +94,16 @@ test("regenerating Stage 3 sets clears only the question-set tabs; attempts stay
   assert.deepEqual(Array.from(r.report, x => x.table), ["RepoQuestions", "StudentRepoQuestions"]);
   assert.equal(ct.getDataRange().getValues()[1][0], "T1", "attempts kept");
 });
+
+test("regenerateStage3Sets (real only): team sets and real per-student sets go; mock sets and attempts stay", () => {
+  const g = createGas();
+  const ss = g.ctx.getMasterSpreadsheet_();
+  const put = (name, head, rows) => { const sh = ss.getSheetByName(name) || ss.insertSheet(name); sh.clearContents(); sh.appendRow(head); rows.forEach(r => sh.appendRow(r)); return sh; };
+  const ct = put("CodingTests", ["testId", "part"], [["T1", "MA"]]);
+  const rq = put("RepoQuestions", ["teamId", "status"], [["A-01", "done"]]);
+  const srq = put("StudentRepoQuestions", ["key", "status"], [["A-01|X", "done"], ["A-01|X~MOCK", "done"], ["A-01|Y", "done"]]);
+  g.ctx.regenerateRealStage3Sets_();
+  assert.equal(rq.getDataRange().getValues().slice(1).filter(r => r[0]).length, 0);
+  assert.deepEqual(srq.getDataRange().getValues().slice(1).map(r => r[0]).filter(Boolean), ["A-01|X~MOCK"]);
+  assert.equal(ct.getDataRange().getValues()[1][0], "T1");
+});
