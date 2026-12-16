@@ -5081,7 +5081,13 @@ window.toggleTheme = function () {
   // Per-part numbers for the results shown (search applies); a replaced 1st attempt is not counted
   function codingStatsHtml(tests) {
     const rows = ["A", "B", "C", "MA", "MB", "MC"].map(p => {
-      const ts = tests.filter(t => t.part === p && t.status !== "replaced");
+      // one row per student (the sheet can hold stray extra rows): graded first, then submitted, then in progress
+      const best = {}, rank = { graded: 0, submitted: 1, in_progress: 2 };
+      tests.filter(t => t.part === p && t.status !== "replaced").forEach(t => {
+        const k = String(t.studentUsn || "").toUpperCase(), o = best[k];
+        if (!o || (rank[t.status] ?? 3) < (rank[o.status] ?? 3)) best[k] = t;
+      });
+      const ts = Object.values(best);
       if (!ts.length) return "";
       const sc = ts.filter(t => t.status === "graded").map(t => Number(t.score || 0)), max = (ts[0] || {}).maxScore || 0;
       const avg = sc.length ? (sc.reduce((a, b) => a + b, 0) / sc.length).toFixed(1) : "–";

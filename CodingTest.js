@@ -94,10 +94,12 @@ function maxCodingScore_(tasks) {
 function findCodingTest_(usn, part) {
   var rows = getSheetRows_(CT_SHEET_) || [];
   part = String(part || "");
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].studentUsn || "").trim().toUpperCase() === usn && String(rows[i].part || "") === part && rows[i].status !== "replaced") return rows[i];
-  }
-  return null;
+  var found = rows.filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && r.status !== "replaced"; });
+  if (found.length > 1) console.warn("CodingTests: " + found.length + " active rows for " + usn + " part " + part + ": " + found.map(function (r) { return r.testId + "/" + r.status; }).join(", "));
+  // Stray extra rows: the finished one wins (graded, then submitted), so a done part never reopens
+  var rank = { graded: 0, submitted: 1, in_progress: 2 };
+  found.sort(function (a, b) { return (rank[a.status] == null ? 3 : rank[a.status]) - (rank[b.status] == null ? 3 : rank[b.status]); });
+  return found[0] || null;
 }
 
 function parseJsonOr_(raw, fallback) {

@@ -430,3 +430,16 @@ test("mock test closes at its deadline (shown on the card); a closed mock cannot
   assert.equal(st.parts.MA.closed, true);
   assert.match(call(ctx, "getCodingTest", { part: "MA" }, token).error, /Mock test closed/);
 });
+
+test("stray extra rows for a part: the graded row wins, so a finished part never reopens", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03);
+  const ma = ok(call(ctx, "getCodingTest", { part: "MA" }, token));
+  ok(call(ctx, "submitCodingTest", { part: "MA", answers: [] }, token));
+  ctx.appendRow_(ctx.CT_SHEET_, { testId: "CT_stray", studentUsn: LEAD_A03, part: "MA", status: "in_progress", tasksJson: "[]", answersJson: "[]", startedAt: new Date().toISOString() });
+  ctx.clearTableMemo_();
+  const row = ctx.findCodingTest_(LEAD_A03, "MA");
+  assert.equal(row.testId, ma.testId);
+  assert.notEqual(row.status, "in_progress");
+});
