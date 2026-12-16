@@ -59,7 +59,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 11; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 12; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
 // RQ_RULES_: bump when the set's shape changes, so saved sets are rebuilt
 
 function rqStageDoc_(teamId, stage) {
@@ -123,6 +123,8 @@ function rqPromptText_(teamId, repo, req, design) {
     "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
     "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.\n" +
     "4. " + RQ_MOD_ + " 'modTasks' (each student gets one and changes that real code in the test editor), each on a DIFFERENT file or function: 'file' = the exact path shown above; " +
+    "take them ONLY from program source files in the project's MAIN programming language (the one most of their source files use, e.g. Python, C++, C, Java, JavaScript/TypeScript); " +
+    "NEVER from SQL, Prisma or other schema files, config, HTML/CSS, JSON/YAML or docs; " +
     "'snippet' = 10-30 lines COPIED EXACTLY, character for character, from that file in the repository text above (no edits, no '...'); " +
     "'instruction' = ONE simple change to that code, e.g. replace the binary search with a linear search (or the reverse), change the sort to another sort, " +
     "store the items in a dict/map instead of a list, change a value's data type (int to float, string to date), add a missing check or edge case, " +
@@ -200,6 +202,17 @@ function resetLanguageTemplates() {
     });
   });
   Logger.log("Removed " + n + " saved templates; they are made again when a student picks the language.");
+}
+// Part C: only code in the team's main programming language (most common source extension in the file tree)
+var RQ_LANG_FAMILY_ = { py: "py", cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", h: "c", c: "c", java: "java", kt: "kt", js: "js", jsx: "js", mjs: "js", ts: "js", tsx: "js", go: "go", cs: "cs", rb: "rb", php: "php", rs: "rs", dart: "dart", swift: "swift" };
+function rqExtFamily_(path) { var m = String(path || "").toLowerCase().match(/\.([a-z0-9]+)$/); return m ? RQ_LANG_FAMILY_[m[1]] || "" : ""; }
+function rqMainLangMods_(mods, repoText) {
+  var tree = String(repoText || "").split("File tree:")[1] || "", count = {};
+  tree.split("\n").forEach(function (l) { var f = rqExtFamily_(l.trim()); if (f) count[f] = (count[f] || 0) + 1; });
+  var main = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; })[0] || "";
+  var code = mods.filter(function (m) { return rqExtFamily_(m.file); });
+  var mine = code.filter(function (m) { return rqExtFamily_(m.file) === main; });
+  return mine.length ? mine : code.length ? code : mods; // a repo with no program code keeps what it has
 }
 function rqCheckStarters_(items, onlyLang) {
   if (!PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY")) return items;
@@ -316,9 +329,9 @@ function rqNormalize_(raw, repoText, noMods) {
   var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
   var sql = raw.sqlTask && raw.sqlTask.prompt ? task(raw.sqlTask, "sql", "SQL query", RQ_CODE_MARKS_) : null;
   if (sql) codes = codes.slice(0, RQ_CODE_ - 1).concat([sql]); // project uses SQL: 2 code + 1 SQL
-  var mods = (raw.modTasks || []).filter(function (m) {
+  var mods = rqMainLangMods_((raw.modTasks || []).filter(function (m) {
     return m && m.file && m.instruction && rqSnippetInRepo_(m.snippet, repoText);
-  }).slice(0, RQ_MOD_).map(function (m) {
+  }), repoText).slice(0, RQ_MOD_).map(function (m) {
     return { type: "mod", title: "Modify " + String(m.file).split("/").pop(), file: String(m.file), snippet: String(m.snippet), prompt: String(m.instruction),
       rubric: (m.checks || []).map(String).slice(0, 4), hint: String(m.hint || ""), language: String(m.language || ""), marks: RQ_CODE_MARKS_, rules: RQ_RULES_ };
   });

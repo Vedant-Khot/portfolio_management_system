@@ -161,3 +161,12 @@ test("a language template that already prints the right answer is rejected; expl
   assert.equal(ctx.expectedOutput_("[64, 256]\n me Explanations: sorted."), "[64, 256]");
   assert.equal(ctx.expectedOutput_("2\nExplanation: found"), "2");
 });
+
+test("Part C modify tasks come only from the team's main programming language (no SQL/Prisma)", () => {
+  const { ctx } = setup();
+  const repo = "=== REPOSITORY ===\nFile tree:\nsrc/a.cpp\nsrc/b.cpp\nsrc/c.hpp\nweb/x.js\ndb/schema.sql\nprisma/schema.prisma\n\n=== FILE src/a.cpp ===";
+  const mods = [{ file: "db/schema.sql" }, { file: "web/x.js" }, { file: "src/a.cpp" }, { file: "prisma/schema.prisma" }, { file: "src/c.hpp" }];
+  assert.deepEqual(Array.from(ctx.rqMainLangMods_(mods, repo), (m) => m.file), ["src/a.cpp", "src/c.hpp"]);
+  assert.deepEqual(Array.from(ctx.rqMainLangMods_([{ file: "db/schema.sql" }, { file: "web/x.js" }], repo), (m) => m.file), ["web/x.js"], "no main-language task: other program code");
+  assert.deepEqual(Array.from(ctx.rqMainLangMods_([{ file: "db/schema.sql" }], repo), (m) => m.file), ["db/schema.sql"], "nothing else: kept");
+});
