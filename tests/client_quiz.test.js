@@ -1093,3 +1093,12 @@ test("launchpad greens completed MCQ / descriptive buttons without changing thei
   assert.match(sysDesc, /background:#2563eb/);
 
 });
+
+test("callServer retries 'Server is busy' automatically (nothing was written), other errors fail at once", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "client_app.source.js"), "utf8");
+  const re = new Function(src.match(/const SERVER_BUSY_RE = (\/.*\/i);/)[0] + "; return SERVER_BUSY_RE;")();
+  assert.ok(re.test("Server is busy handling other submissions. Please try again in a few seconds."));
+  assert.ok(re.test("Service invoked too many times for one day"));
+  assert.ok(!re.test("Part C opens after you submit Part B."));
+  assert.match(src, /callServerOnce\(fnName, payload\)\.catch/);
+});

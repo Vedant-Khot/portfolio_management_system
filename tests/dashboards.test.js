@@ -234,7 +234,7 @@ test("portfolio: a failed stage-data load retries once, then shows an error with
   let failures = 0;
   const app = loadClientApp({ runTimers: true, respond: req => {
     if (req.action !== "getTeamPortfolio") return undefined;
-    if (failures > 0) { failures--; throw new Error("Server is busy"); }
+    if (failures > 0) { failures--; throw new Error("Network error"); }
     return JSON.parse(JSON.stringify(server.getTeamPortfolio_(req.payload.teamId)));
   } });
   const { win } = app;
@@ -297,4 +297,20 @@ test("portfolio: sections say 'Loading data…' while the stage data is on its w
   assert.doesNotMatch(app.html(), /Loading data…/);
   assert.match(app.html(), /No Out-of-Scope exclusions documented yet/, "empty sections say so once loaded");
   assert.match(app.html(), /No use cases documented yet/);
+});
+
+test("callServer: 'Server is busy' (nothing written) is sent again automatically until it goes through", async () => {
+  let busy = 3, calls = 0, others = 0;
+  const app = loadClientApp({ runTimers: true, respond: req => {
+    if (req.action === "other") { others++; throw new Error("Network error"); }
+    if (req.action !== "saveCodingAnswers") return undefined;
+    calls++;
+    if (busy > 0) { busy--; throw new Error("Server is busy handling other submissions. Please try again in a few seconds."); }
+    return { success: true, saved: true };
+  } });
+  const res = await app.win.callServer("saveCodingAnswers", {});
+  assert.equal(res.saved, true);
+  assert.equal(calls, 4);
+  await assert.rejects(app.win.callServer("other", {}), /Network error/);
+  assert.equal(others, 1, "other errors are not retried");
 });

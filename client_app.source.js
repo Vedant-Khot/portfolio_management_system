@@ -543,7 +543,19 @@
   }
   window.applyRefreshedSessionToken_ = applyRefreshedSessionToken_;
 
-  function callServer(fnName, payload) {
+  // "Server is busy" = the lock was not free, so nothing was written: always safe to send again.
+  // Same for Apps Script's short-term overload errors. Retried for about 3 minutes, then the error shows.
+  const SERVER_BUSY_RE = /Server is busy|too many times|try again later|Service Spreadsheets (timed out|failed)|Lock timeout|temporarily unavailable/i;
+  const BUSY_WAITS_MS = [2000, 4000, 8000, 12000, 20000, 30000, 30000, 30000, 30000];
+  function callServer(fnName, payload, tryNo) {
+    tryNo = tryNo || 0;
+    return callServerOnce(fnName, payload).catch(err => {
+      if (!SERVER_BUSY_RE.test(String(err && err.message || err)) || tryNo >= BUSY_WAITS_MS.length) throw err;
+      try { window.dispatchEvent(new CustomEvent("pg-server-busy", { detail: { action: fnName, tryNo: tryNo + 1 } })); } catch (e) {}
+      return new Promise(r => setTimeout(r, BUSY_WAITS_MS[tryNo])).then(() => callServer(fnName, payload, tryNo + 1));
+    });
+  }
+  function callServerOnce(fnName, payload) {
     return new Promise((resolve, reject) => {
       if (typeof google === "undefined" || !google.script || !google.script.run) {
         return reject(new Error("Apps Script runtime unavailable."));
@@ -564,6 +576,7 @@
     });
   }
   window.callServer = callServer;
+  window.addEventListener("pg-server-busy", e => { if (e.detail.tryNo === 1 || e.detail.tryNo % 3 === 0) toast("Server is busy. Your work is safe, retrying automatically…"); });
 
   window.showDriveUploadLoader = function (fileName, customMessage) {
     let overlay = document.getElementById("pg-drive-upload-modal");
