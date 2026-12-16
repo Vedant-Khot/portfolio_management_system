@@ -344,14 +344,14 @@ test("Part B language: templates are made when the language is first chosen (Gro
   const { ctx } = gas;
   const real = ctx.callGeminiApiCascade_;
   let starterCalls = 0, groqCalls = 0;
-  ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ starters: ["public class Main { /*0*/ }", "public class Main { /*1*/ }", "public class Main {\n\t/*2*/ }"] }) }; };
-  ctx.callGeminiApiCascade_ = (payload) => (/Write a starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, { text: "{}" }) : real(payload));
+  ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ templates: [0, 1, 2].map(k => ({ imports: "import java.util.*;", signature: "public static int f" + k + "(int[] a) {", defaultReturn: "return 0;", main: "public static void main(String[] args) {\n\tSystem.out.println(f" + k + "(new int[0]));\n}" })) }) }; };
+  ctx.callGeminiApiCascade_ = (payload) => (/translate a Python starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, { text: "{}" }) : real(payload));
   const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
   assert.match(call(ctx, "getCodingTest", { part: "B", language: "Cobol" }, lead).error, /Choose the language for Part B/);
   const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, lead));
   assert.equal(t.language, "Java");
   assert.deepEqual(Array.from(t.tasks, (x) => x.language), ["Java", "Java", "Java"]);
-  assert.equal(t.tasks[2].starterCode, "public class Main {\n    /*2*/ }", "tabs become spaces");
+  assert.equal(t.tasks[2].starterCode, "import java.util.*;\n\npublic class Main {\n    public static int f2(int[] a) {\n        // Write your code here\n        return 0;\n    }\n\n    public static void main(String[] args) {\n        System.out.println(f2(new int[0]));\n    }\n}\n", "built around an empty body; tabs become spaces");
   assert.doesNotMatch(JSON.stringify(t), /"starters"/, "other languages are not sent");
   assert.equal(groqCalls, 1); assert.equal(starterCalls, 0, "Groq answered: Gemini not needed");
   ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
@@ -460,4 +460,12 @@ test("abandoned attempt: submitted as 0 by the background grader once time is ov
   const done = ctx.codingRowById_(row.testId);
   assert.equal(done.status, "graded"); assert.equal(Number(done.score), 0);
   assert.equal(ctx.codingRowById_("CT_stray2").status, "replaced");
+});
+
+test("templates are built from JSON parts with an empty body; logic in the return line is refused", () => {
+  const { ctx } = setup();
+  assert.equal(ctx.rqBuildStarter_("C", { imports: "#include <stdio.h>", signature: "int f(int a[], int n)", defaultReturn: "return 0;", main: "int main() {\n    printf(\"%d\\n\", f(0, 0));\n    return 0;\n}" }),
+    "#include <stdio.h>\n\nint f(int a[], int n) {\n    // Write your code here\n    return 0;\n}\n\nint main() {\n    printf(\"%d\\n\", f(0, 0));\n    return 0;\n}\n");
+  assert.equal(ctx.rqBuildStarter_("C", { signature: "int f()", defaultReturn: "for(;;){}", main: "int main(){}" }), "");
+  assert.equal(ctx.rqBuildStarter_("C", { signature: "int f()", defaultReturn: "return 0;", main: "" }), "");
 });

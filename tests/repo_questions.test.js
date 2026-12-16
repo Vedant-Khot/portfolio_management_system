@@ -147,7 +147,7 @@ test("Part C tasks: modify a real snippet; invented snippets are dropped; B task
 
 test("templates and tasks are asked to use beginner-level code only (no pair, struct, class)", () => {
   const src = require("fs").readFileSync(require("path").join(__dirname, "..", "RepoQuestions.js"), "utf8");
-  assert.match(src, /KEEP THE CODE BEGINNER-LEVEL[\s\S]*NEVER use pair, tuple, struct/);
+  assert.match(src, /Beginner-level code only[\s\S]*NEVER use pair, tuple, struct/);
   assert.match(src, /no pairs, structs or classes needed/);
 });
 

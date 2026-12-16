@@ -111,6 +111,7 @@ function rqPromptText_(teamId, repo, req, design) {
     "Indent with 4 spaces, never tabs; the template must run as it is (the empty function returns a default value). " +
     "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +
     "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
+    "(each example's 'output' holds ONLY the exact characters the program prints, nothing else, one format only; any explanation goes in its own 'explanation' field, never in 'output') " +
     "and 'output' is EXACTLY what the correct program prints (nothing else: the short explanation goes ONLY in 'explanation'); 'constraints' = 2-4 limits; " +
     "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
     "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 5-10 minutes.\n" +
@@ -239,7 +240,7 @@ function rqEnsureStarters_(teamId, language, optKey, usn) {
       try { res[0] = callGeminiApiCascade_(payload, keys[0], { deadlineMs: 60000, noGroq: true }); res[0].ok = true; } catch (e) { Logger.log("Starter templates (" + language + "): " + e.message); }
     }
     var got = [];
-    try { got = (parseGeminiJson_(res[0] && res[0].text) || {}).starters || []; } catch (e) {}
+    try { got = ((parseGeminiJson_(res[0] && res[0].text) || {}).templates || []).map(function (p) { return rqBuildStarter_(language, p); }); } catch (e) {}
     idx.forEach(function (i, k) { if (got[k] && String(got[k]).trim()) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); } });
     rqCheckStarters_(idx.map(function (i) { return set[i]; }), language);
   }
@@ -255,22 +256,42 @@ function rqEnsureStarters_(teamId, language, optKey, usn) {
 }
 
 function rqStarterPayload_(set, idx, language) {
-  var lang = { Python: "Python 3", Java: "Java (class Main with public static void main)", "C++": "C++17", C: "C (C11)", JavaScript: "JavaScript (Node.js)" }[language] || language;
+  var lang = { Python: "Python 3", Java: "Java", "C++": "C++17", C: "C (C11)", JavaScript: "JavaScript (Node.js)" }[language] || language;
   var tasks = idx.map(function (i, k) {
     var t = set[i];
-    return "=== TASK " + (k + 1) + " ===\n" + t.prompt + "\nExamples (stdin -> stdout):\n" + (t.examples || []).map(function (e) { return e.input + "\n->\n" + e.output; }).join("\n---\n") +
-      "\nPython template for reference:\n" + (t.starterCode || "");
+    return "=== TASK " + (k + 1) + " ===\n" + t.prompt + "\nExamples (stdin -> stdout):\n" + (t.examples || []).map(function (e) { return e.input + "\n->\n" + expectedOutput_(e.output); }).join("\n---\n") +
+      "\nPython template (same structure wanted):\n" + (t.starterCode || "");
   }).join("\n\n");
+  var java = language === "Java";
+  // The AI returns parts; rqBuildStarter_ puts them together around an EMPTY function body, so the solution can never be in it.
+  var text = "You translate a Python starter template into " + lang + " for each task below, in the same order. Return JSON only: {\"templates\": [ one object per task ]}. Each object has:\n" +
+    "- \"imports\": the import/include lines needed (" + (language === "C" ? "#include <stdio.h>, <string.h>, <stdlib.h> as needed" : language === "C++" ? "#include <iostream>, <vector>, <string>, <algorithm> as needed, plus 'using namespace std;'" : java ? "e.g. import java.util.*;" : language === "JavaScript" ? "usually empty" : "as needed") + ").\n" +
+    "- \"signature\": ONLY the first line of the function the student writes, ending with '{'" + (java ? ", as 'public static <type> name(<params>) {'" : "") + ". Same name and parameters as the Python function.\n" +
+    "- \"defaultReturn\": ONE statement returning a default value of the return type (e.g. 'return 0;', 'return -1;', 'return new ArrayList<>();', 'return \\\"\\\";'), or '' if it returns nothing.\n" +
+    "- \"main\": the complete main " + (java ? "method ('public static void main(String[] args) { ... }', it goes inside class Main)" : language === "JavaScript" ? "code (reads all of stdin with require('fs').readFileSync(0, 'utf8'))" : "function") + " that reads standard input EXACTLY like the examples, calls the function and prints the result in EXACTLY the examples' output format.\n" +
+    "RULES: never write the function body (we add '// Write your code here' and defaultReturn ourselves). Beginner-level code only: int, double, char, strings, booleans, plain arrays/lists" +
+    " (C++: vector and string; Java: arrays, String, ArrayList, HashMap; C: arrays and char strings), if/else, loops. NEVER use pair, tuple, struct, typedef, extra classes, templates/generics you define, " +
+    "pointers beyond what C's scanf needs, lambdas, streams, iterators or auto; pass data as simple parallel arrays. Indent with 4 spaces. Standard library only. The code must compile as it is.\n\n" + tasks;
   return {
-    contents: [{ role: "user", parts: [{ text: "Write a starter template in " + lang + " for each task below, in the same order. Each template: the function the student must write " +
-      "(signature, a short comment, an EMPTY body that returns a default value) plus a main part that reads standard input exactly as in the examples, calls the function and prints the result " +
-      "in the examples' format. It must compile and run as it is. " +
-      "KEEP THE CODE BEGINNER-LEVEL: only int, double, char, strings, booleans, plain arrays/lists (C++: vector and string; Java: arrays, String, ArrayList, HashMap; C: arrays and char strings), if/else, loops and simple functions. NEVER use pair, tuple, struct, typedef, class (except Java's Main), templates/generics you define, pointers beyond what C's scanf needs, lambdas, streams, iterators, auto, map/set of pairs, or any advanced feature; pass data as simple parallel arrays or lists of numbers/strings instead. " +
-      "NEVER write the solution: the function body must be ONLY a comment like '// write your code here' and a default return (0, -1, empty list/string, or nothing for void); " +
-      "no loops, conditions or logic inside it. A template that already prints the correct output is rejected. Copy the Python template's structure. Indent with 4 spaces, never tabs. Standard library only.\n\n" + tasks }] }],
-    generationConfig: { temperature: 0.2, responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties: { starters: { type: "ARRAY", items: { type: "STRING" } } }, required: ["starters"] } }
+    contents: [{ role: "user", parts: [{ text: text }] }],
+    generationConfig: { temperature: 0.1, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", required: ["templates"], properties: { templates: { type: "ARRAY", items: { type: "OBJECT", required: ["signature", "defaultReturn", "main"],
+        properties: { imports: { type: "STRING" }, signature: { type: "STRING" }, defaultReturn: { type: "STRING" }, main: { type: "STRING" } } } } } } }
   };
+}
+
+/** One template from the AI's parts, with an empty function body. "" if the parts are unusable. */
+function rqBuildStarter_(language, p) {
+  if (!p || typeof p !== "object") return "";
+  var sig = String(p.signature || "").trim().split("\n")[0].replace(/\s*\{?\s*$/, " {"), main = detab_(String(p.main || "")).replace(/\s+$/, "");
+  var ret = String(p.defaultReturn || "").trim().split("\n")[0];
+  if (!/\(/.test(sig) || !main || /\b(for|while|if)\b/.test(ret)) return "";
+  var ind = function (txt, n) { var pad = new Array(n + 1).join(" "); return txt.split("\n").map(function (l) { return l ? pad + l : l; }).join("\n"); };
+  var body = "    // Write your code here" + (ret ? "\n    " + ret : "");
+  var fn = sig + "\n" + body + "\n}";
+  var imports = String(p.imports || "").trim();
+  if (language === "Java") return (imports ? imports + "\n\n" : "") + "public class Main {\n" + ind(fn, 4) + "\n\n" + ind(main, 4) + "\n}\n";
+  return (imports ? imports + "\n\n" : "") + fn + "\n\n" + main + "\n";
 }
 
 /** AI reply -> 10 mcq + 3 code/sql (pick 2) + 1-4 mod tasks, or null when anything is missing. */
