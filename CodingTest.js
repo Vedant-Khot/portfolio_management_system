@@ -331,7 +331,8 @@ function sameOutput_(a, b) {
 
 /** The AI sometimes puts its "(Explanation: ...)" inside the expected output; it is not program output. */
 function expectedOutput_(out) {
-  return String(out || "").replace(/\n?\s*\(?\s*Explanation\s*:[\s\S]*$/i, "").replace(/\s+$/, "");
+  // the AI sometimes adds an explanation after the output ("Explanation:", "me Explanations: ..."): never part of it
+  return String(out || "").replace(/(^|\n)[^\n]*?\(?[ \t]*\bExplanations?[ \t]*:[\s\S]*$/i, "").replace(/\s+$/, "");
 }
 
 /** Runs the code on each example of a task: [{input, expected, ran, output, error, passed}]. */

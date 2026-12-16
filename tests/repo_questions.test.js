@@ -150,3 +150,14 @@ test("templates and tasks are asked to use beginner-level code only (no pair, st
   assert.match(src, /KEEP THE CODE BEGINNER-LEVEL[\s\S]*NEVER use pair, tuple, struct/);
   assert.match(src, /no pairs, structs or classes needed/);
 });
+
+test("a language template that already prints the right answer is rejected; explanations are cut from expected outputs", () => {
+  const { ctx } = setup();
+  const t = { type: "code", title: "T", examples: [{ input: "3 1 2", output: "1 2 3" }], starters: { Java: "solved", C: "empty" } };
+  ctx.PropertiesService.getScriptProperties().setProperty("ONLINE_COMPILER_KEY", "k");
+  ctx.runCodeOnline_ = (lang) => ({ ok: true, exitCode: 0, output: lang === "Java" ? "1 2 3\n" : "0\n" });
+  ctx.rqCheckStarters_([t]);
+  assert.deepEqual(Object.keys(t.starters), ["C"]);
+  assert.equal(ctx.expectedOutput_("[64, 256]\n me Explanations: sorted."), "[64, 256]");
+  assert.equal(ctx.expectedOutput_("2\nExplanation: found"), "2");
+});

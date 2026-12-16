@@ -179,6 +179,25 @@ function rqLanguages_(set) {
  * a template with an indentation, syntax or compile error is removed, so that language is not offered.
  * Runner not set up or not reachable: kept (checked when the student presses Run).
  */
+function rqSolves_(t, output) {
+  var want = expectedOutput_(t.examples && t.examples[0] && t.examples[0].output).replace(/\s+/g, " ").trim();
+  return want !== "" && String(output || "").replace(/\s+/g, " ").trim() === want;
+}
+/** Owner, from the editor: drops every saved non-Python Part B template (some held the solution); each is made again, and checked, when next chosen. */
+function resetLanguageTemplates() {
+  assertOwnerContext_();
+  var n = 0;
+  [[RQ_SHEET_, "teamId"], [SRQ_SHEET_, "key"]].forEach(function (s) {
+    (getSheetRows_(s[0]) || []).forEach(function (r) {
+      var set = parseJsonOr_(r.questionsJson, []), changed = false;
+      (Array.isArray(set) ? set : []).forEach(function (t) {
+        if (t && t.starters) Object.keys(t.starters).forEach(function (l) { if (l !== "Python") { delete t.starters[l]; changed = true; n++; } });
+      });
+      if (changed) updateRow_(s[0], s[1], r[s[1]], { questionsJson: JSON.stringify(set) });
+    });
+  });
+  Logger.log("Removed " + n + " saved templates; they are made again when a student picks the language.");
+}
 function rqCheckStarters_(items, onlyLang) {
   if (!PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY")) return items;
   (items || []).forEach(function (t) {
@@ -189,6 +208,9 @@ function rqCheckStarters_(items, onlyLang) {
       try { r = runCodeOnline_(l, t.starters[l], input, "", true); } catch (e) {}
       if (r && r.ok && r.exitCode !== 0) {
         Logger.log("Starter removed (" + l + ", " + t.title + "): " + String(r.error).slice(0, 200));
+        delete t.starters[l];
+      } else if (r && r.ok && rqSolves_(t, r.output)) { // the template already prints the right answer: it holds the solution
+        Logger.log("Starter removed (" + l + ", " + t.title + "): it contains the solution");
         delete t.starters[l];
       }
     });
@@ -244,7 +266,8 @@ function rqStarterPayload_(set, idx, language) {
       "(signature, a short comment, an EMPTY body that returns a default value) plus a main part that reads standard input exactly as in the examples, calls the function and prints the result " +
       "in the examples' format. It must compile and run as it is. " +
       "KEEP THE CODE BEGINNER-LEVEL: only int, double, char, strings, booleans, plain arrays/lists (C++: vector and string; Java: arrays, String, ArrayList, HashMap; C: arrays and char strings), if/else, loops and simple functions. NEVER use pair, tuple, struct, typedef, class (except Java's Main), templates/generics you define, pointers beyond what C's scanf needs, lambdas, streams, iterators, auto, map/set of pairs, or any advanced feature; pass data as simple parallel arrays or lists of numbers/strings instead. " +
-      "Never write the solution. Indent with 4 spaces, never tabs. Standard library only.\n\n" + tasks }] }],
+      "NEVER write the solution: the function body must be ONLY a comment like '// write your code here' and a default return (0, -1, empty list/string, or nothing for void); " +
+      "no loops, conditions or logic inside it. A template that already prints the correct output is rejected. Copy the Python template's structure. Indent with 4 spaces, never tabs. Standard library only.\n\n" + tasks }] }],
     generationConfig: { temperature: 0.2, responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: { starters: { type: "ARRAY", items: { type: "STRING" } } }, required: ["starters"] } }
   };
