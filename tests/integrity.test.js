@@ -917,3 +917,8 @@ test("Run my input sends the student's input (first example by default) and show
   await m.win.codingRun();
   assert.equal("input" in sent[2], false);
 });
+
+test("Stage 3 editor: the page's .main padding is undone inside the editor (it cut the suggestions in half)", () => {
+  const css = require("fs").readFileSync(require("path").join(__dirname, "..", "styles.html"), "utf8");
+  assert.match(css, /html body \.monaco-editor \.main \{ padding: 0 !important;/);
+});
