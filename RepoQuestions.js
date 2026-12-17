@@ -15,6 +15,7 @@ var RQ_LANGS_ = ["Python", "Java", "C++", "C", "JavaScript"];
 var RQ_PREPARING_ = "PREPARING: Your team's GitHub test questions are being prepared. This page keeps trying by itself.";
 var RQ_LANG_KEYS_ = { Python: "Python", Java: "Java", "C++": "Cpp", C: "C", JavaScript: "JavaScript" };
 var RQ_MAX_ATTEMPTS_ = 3;
+var RQ_CHECK_MS_ = 90000; // extra time after the queue's deadline for running new tasks (the whole run has 6 minutes)
 
 function ensureRepoQuestionsTable_() {
   var ss = getMasterSpreadsheet_();
@@ -61,7 +62,7 @@ function queueRepoQuestions_(caller, payload) {
   return { success: true, queued: queued, noLink: noLink };
 }
 
-var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 12; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
+var RQ_MCQ_ = 10, RQ_CODE_ = 3, RQ_CODE_MARKS_ = 10, RQ_PICK_ = 2, RQ_MOD_ = 4, RQ_RULES_ = 13, RQ_SPARE_ = 2; // A 10 x 1; B 2 of 3 x 10; C 1 x 10
 // RQ_RULES_: bump when the set's shape changes, so saved sets are rebuilt
 
 function rqStageDoc_(teamId, stage) {
@@ -100,7 +101,7 @@ function rqPromptText_(teamId, repo, req, design) {
     "  10) 'Architecture to code': how the parts are split and talk, e.g. 'How does the frontend talk to the backend?' (options name parts and how they communicate: REST, queue, database)\n" +
     "   Use only names that really appear in the repo or their documents. Simple English, nothing about libraries. " +
     "If their documents are not written, ask questions 7 and 8 about the code alone.\n" +
-    "2. " + RQ_CODE_ + " code tasks on the ALGORITHMS AND DATA STRUCTURES their project's CODE really uses: find, in the source files shown above (not the design documents, not the file names alone), where their code uses hashing / a hash map or dictionary " +
+    "2. " + (RQ_CODE_ + RQ_SPARE_) + " code tasks on the ALGORITHMS AND DATA STRUCTURES their project's CODE really uses: find, in the source files shown above (not the design documents, not the file names alone), where their code uses hashing / a hash map or dictionary " +
     "for lookups, searching (linear or binary search), sorting, a stack or queue, or counting/grouping/totals (no trees, graphs, BFS/DFS, shortest paths or recursion). " +
     "FIRST use algorithms you can SEE in the code shown, naming the exact file and function (one of the FILE blocks above). " +
     "Prefer a different algorithm for each task; if the code shows fewer, reuse one on different data or as a variation (sort by another field, search for another value, count another thing), " +
@@ -114,16 +115,19 @@ function rqPromptText_(teamId, repo, req, design) {
     "Each student chooses their language later: write each task as a language-neutral problem, give 'starterCode' and 'modelAnswer' in Python 3 and set 'language' to Python. " +
     "Indent with 4 spaces, never tabs; the template must run as it is (the empty function returns a default value). " +
     "The code will be RUN: the program reads its input from standard input and prints the answer. Write each like a LeetCode problem: " +
+    "The input is only PLAIN VALUES, one item or one list per line (numbers or words separated by spaces, counts first when needed), e.g. '3\\nR1 60\\nR2 30\\nR3 50\\n40'; " +
+    "NEVER 'name = value', never Python/JSON text like [{'id': 1}], never empty. The output is plain values too (no lists in brackets, no dictionaries, no sentences). " +
     "'prompt' = the problem statement (what the program reads and must print, in their project's terms); 'examples' = 2-3 examples where 'input' is EXACTLY the text typed on standard input " +
     "(each example's 'output' holds ONLY the exact characters the program prints, nothing else, one format only; any explanation goes in its own 'explanation' field, never in 'output') " +
     "and 'output' is EXACTLY what the correct program prints (nothing else: the short explanation goes ONLY in 'explanation'); 'constraints' = 2-4 limits; " +
     "'starterCode' = a complete runnable template: the function to write (signature, a comment, empty body that returns a default) plus the main part that already reads " +
     "standard input, calls the function and prints the result (for Java: public class Main). The student only fills in the function. Solvable in about 5-10 minutes.\n" +
-    "3. ONLY IF the project uses a SQL database (SQL files, CREATE TABLE, or SQL/ORM models): make just 2 code tasks above plus 1 'sqlTask' on THEIR tables " +
+    "3. ONLY IF the project uses a SQL database (SQL files, CREATE TABLE, or SQL/ORM models): also make 1 'sqlTask' on THEIR tables " +
     "(an easy query: a filter, a count, or one simple join or group by; never nested subqueries). It is run on SQLite 3: 'starterCode' = CREATE TABLE statements for the needed tables (SQLite types) + INSERT of 4-8 sample rows " +
     "+ a comment '-- write your query below'; 'examples' = 1 example with input '' and 'output' = EXACTLY what SQLite prints for the correct query (columns separated by |, one row per line, no header); " +
-    "language 'SQL'. If the project has NO SQL database, make 3 code tasks and NO sqlTask.\n" +
-    "For tasks give 'modelAnswer' (a correct solution) and 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.\n" +
+    "language 'SQL'. If the project has NO SQL database, give NO sqlTask.\n" +
+    "For code tasks 'modelAnswer' = the COMPLETE correct Python 3 program: the same as 'starterCode' (same input reading and printing) with the function written; we RUN it on every example, and a task whose program fails is thrown away. " +
+    "For the sqlTask 'modelAnswer' = only the correct query. Also give 'rubric' (2-4 short points a correct answer must meet). Never put the answer in the prompt or starterCode. Plain English.\n" +
     "4. " + RQ_MOD_ + " 'modTasks' (each student gets one and changes that real code in the test editor), each on a DIFFERENT file or function: 'file' = the exact path shown above; " +
     "take them ONLY from program source files in the project's MAIN programming language (the one most of their source files use, e.g. Python, C++, C, Java, JavaScript/TypeScript); " +
     "NEVER from SQL, Prisma or other schema files, config, HTML/CSS, JSON/YAML or docs; " +
@@ -186,9 +190,87 @@ function rqLanguages_(set) {
  * a template with an indentation, syntax or compile error is removed, so that language is not offered.
  * Runner not set up or not reachable: kept (checked when the student presses Run).
  */
-function rqSolves_(t, output) {
-  var want = expectedOutput_(t.examples && t.examples[0] && t.examples[0].output).replace(/\s+/g, " ").trim();
+function rqSolves_(t, output, n) {
+  var e = t.examples && t.examples[n || 0], want = expectedOutput_(e && e.output).replace(/\s+/g, " ").trim();
   return want !== "" && String(output || "").replace(/\s+/g, " ").trim() === want;
+}
+/** True when the template gives the right answer on EVERY example (a default "return 0" may be right on one by luck). */
+function rqTemplateSolves_(t, language, code, firstOutput) {
+  if (!rqSolves_(t, firstOutput)) return false;
+  for (var i = 1; i < t.examples.length; i++) {
+    var r = runCodeOnline_(language, code, t.examples[i].input, "", true);
+    if (!r.ok || !rqSolves_(t, r.output, i)) return false;
+  }
+  return true;
+}
+
+// A template must read the input and print the answer itself; the student only writes the function.
+var RQ_IO_ = {
+  Python: [/\binput\s*\(|\bstdin\b|open\s*\(\s*0/, /\bprint\s*\(|\bstdout\b/],
+  Java: [/System\.in\b/, /System\.out\b/],
+  "C++": [/\bcin\b|\bgetline\s*\(|\bscanf\s*\(/, /\bcout\b|\bprintf\s*\(|\bputs\s*\(/],
+  C: [/\bscanf\s*\(|\bfgets\s*\(|\bgetchar\s*\(|\bgetline\s*\(/, /\bprintf\s*\(|\bputs\s*\(|\bputchar\s*\(/],
+  JavaScript: [/readFileSync|readline|\bstdin\b/, /console\.log|\bstdout\b/]
+};
+function rqReadsAndPrints_(language, code) {
+  var io = RQ_IO_[language], c = String(code || "");
+  return !io || (io[0].test(c) && io[1].test(c));
+}
+/** Example input written as Python/JSON code (rooms = [{'id': 1}]) instead of the text a program reads. */
+function rqInputIsCode_(input) { return /(^|[\n,]\s*)[A-Za-z_]\w*\s*=\s*\S/.test(String(input || "")) || /[{}]/.test(String(input || "")); }
+
+/**
+ * Runs one new task's own solution on its examples. Returns "" when the task is good, else why not. The solution's real
+ * output becomes the expected output, so what students are compared with is always what a correct program prints.
+ */
+function rqTaskProblem_(t) {
+  var ex = t.examples || [], sql = t.type === "sql", lang = sql ? "SQL" : "Python";
+  if (!ex.length) return "no examples";
+  if (sql) {
+    if (!/create\s+table/i.test(t.starterCode)) return "the SQL starter creates no tables";
+  } else {
+    if (ex.some(function (e) { return !e.input.trim() || rqInputIsCode_(e.input); })) return "an example input is empty or written as code";
+    if (!rqReadsAndPrints_("Python", t.starterCode)) return "the template does not read input and print";
+  }
+  var answer = sql && !/create\s+table/i.test(t.modelAnswer) ? t.starterCode + "\n" + t.modelAnswer : t.modelAnswer;
+  for (var i = 0; i < ex.length; i++) {
+    var r = runCodeOnline_(lang, answer, ex[i].input, "", true);
+    if (!r.ok) throw new Error("code runner: " + r.error);
+    if (r.exitCode !== 0 || r.error.trim() || !r.output.trim()) return "its solution fails on example " + (i + 1) + " " + r.error.slice(0, 120);
+    if (!sameOutput_(r.output, ex[i].output)) ex[i].explanation = ""; // it explained another answer
+    ex[i].output = r.output.replace(/\s+$/, "");
+  }
+  var s = runCodeOnline_(lang, t.starterCode, ex[0].input, "", true);
+  if (!s.ok) throw new Error("code runner: " + s.error);
+  if (s.exitCode !== 0 || s.error.trim()) return "its template does not run " + s.error.slice(0, 120);
+  if (rqTemplateSolves_(t, lang, t.starterCode, s.output)) return "its template already holds the solution";
+  return "";
+}
+
+/**
+ * Checks every Part B task of a new set by running it; a bad one is replaced by a spare the AI gave, then by one of the
+ * team's checked tasks. Returns the set, or null when there are not enough good tasks. Throws when the runner is down.
+ */
+function rqVerifyTasks_(items, teamSet) {
+  if (!items || !PropertiesService.getScriptProperties().getProperty("ONLINE_COMPILER_KEY")) return items;
+  var isB = function (t) { return t.type === "code" || t.type === "sql"; };
+  var spares = (items.spares || []).slice(), used = {};
+  var backup = (teamSet || []).filter(function (t) { return isB(t) && t.rules === RQ_RULES_; }); // checked the same way
+  var mine = items.filter(isB), good = [];
+  mine.concat(spares).forEach(function (t) {
+    if (good.length >= mine.length) return;
+    var why = rqTaskProblem_(t);
+    if (why) Logger.log("Task dropped (" + t.title + "): " + why); else { good.push(t); used[t.prompt] = 1; }
+  });
+  backup.forEach(function (t) {
+    if (good.length >= mine.length || used[t.prompt] || (t.type === "sql" && good.some(function (g) { return g.type === "sql"; }))) return;
+    good.push(JSON.parse(JSON.stringify(t)));
+  });
+  if (good.length < mine.length) return null;
+  good.sort(function (a, b) { return (a.type === "sql" ? 1 : 0) - (b.type === "sql" ? 1 : 0); }); // SQL last, as before
+  good.forEach(function (t, i) { if (t.type === "code") t.title = "Code " + (i + 1) + String(t.title).replace(/^Code \d+/, ""); });
+  var k = 0;
+  return items.map(function (t) { return isB(t) ? good[k++] : t; });
 }
 /** Owner, from the editor: drops every saved non-Python Part B template (some held the solution); each is made again, and checked, when next chosen. */
 function resetLanguageTemplates() {
@@ -241,7 +323,7 @@ function rqCheckStarters_(items, onlyLang) {
       if (r && r.ok && r.exitCode !== 0) {
         Logger.log("Starter removed (" + l + ", " + t.title + "): " + String(r.error).slice(0, 200));
         delete t.starters[l];
-      } else if (r && r.ok && rqSolves_(t, r.output)) { // the template already prints the right answer: it holds the solution
+      } else if (r && r.ok && rqTemplateSolves_(t, l, t.starters[l], r.output)) { // the template already prints the right answer: it holds the solution
         Logger.log("Starter removed (" + l + ", " + t.title + "): it contains the solution");
         delete t.starters[l];
       }
@@ -272,7 +354,7 @@ function rqEnsureStarters_(teamId, language, optKey, usn) {
     }
     var got = [];
     try { got = ((parseGeminiJson_(res[0] && res[0].text) || {}).templates || []).map(function (p) { return rqBuildStarter_(language, p); }); } catch (e) {}
-    idx.forEach(function (i, k) { if (got[k] && String(got[k]).trim()) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); } });
+    idx.forEach(function (i, k) { if (got[k] && rqReadsAndPrints_(language, got[k])) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); } });
     rqCheckStarters_(idx.map(function (i) { return set[i]; }), language);
   }
   if (need().length) throw new Error(RQ_PREPARING_);
@@ -342,9 +424,10 @@ function rqNormalize_(raw, repoText, noMods) {
       examples: (t.examples || []).slice(0, 3).map(function (e) { return { input: String(e.input || ""), output: expectedOutput_(e.output), explanation: String(e.explanation || "") }; }),
       constraints: (t.constraints || []).map(String).slice(0, 6) } : null;
   }
-  var codes = (raw.codeTasks || []).slice(0, RQ_CODE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
+  var codes = (raw.codeTasks || []).slice(0, RQ_CODE_ + RQ_SPARE_).map(function (t, i) { return task(t, "code", "Code " + (i + 1) + (t && t.title ? ": " + t.title : ""), RQ_CODE_MARKS_); });
   var sql = raw.sqlTask && raw.sqlTask.prompt ? task(raw.sqlTask, "sql", "SQL query", RQ_CODE_MARKS_) : null;
-  if (sql) codes = codes.slice(0, RQ_CODE_ - 1).concat([sql]); // project uses SQL: 2 code + 1 SQL
+  var nCode = sql ? RQ_CODE_ - 1 : RQ_CODE_, spares = codes.slice(nCode).filter(Boolean); // project uses SQL: 2 code + 1 SQL
+  codes = codes.slice(0, nCode).concat(sql ? [sql] : []);
   var mods = rqMainLangMods_((raw.modTasks || []).filter(function (m) {
     return m && m.file && m.instruction && rqSnippetInRepo_(m.snippet, repoText);
   }), repoText).slice(0, RQ_MOD_).map(function (m) {
@@ -352,7 +435,9 @@ function rqNormalize_(raw, repoText, noMods) {
       rubric: (m.checks || []).map(String).slice(0, 4), hint: String(m.hint || ""), language: String(m.language || ""), marks: RQ_CODE_MARKS_, rules: RQ_RULES_ };
   });
   if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || (!mods.length && !noMods)) return null;
-  return mcqs.concat(codes, mods);
+  var set = mcqs.concat(codes, mods);
+  set.spares = spares; // used by rqVerifyTasks_ only; never saved (JSON.stringify skips it)
+  return set;
 }
 
 /** The team's Stage 3 test set: the saved one, or made now (a student opening the test before the HOD queued it). */
@@ -376,8 +461,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   for (var k = 0; k < keys.length && k < 1; k++) {
     try {
       var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 75000 });
-      var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary);
-      if (items) rqCheckStarters_(items);
+      var items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(res.text), repo.summary));
       if (items) {
         rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
         cache.remove(mk);
@@ -443,7 +527,7 @@ function getStudentRepoTestSet_(teamId, usn, optKey) {
   for (var k = 0; k < keys.length && k < 1; k++) { // one quick try; otherwise the team's set, so the test opens now
     try {
       var res = callGeminiApiCascade_(rqPayload_(tid, repo, opts), keys[k], { deadlineMs: 60000 });
-      var items = rqNormalize_(parseGeminiJson_(res.text), repo.summary, true);
+      var items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(res.text), repo.summary, true), team);
       if (items) { srqSave_(tid, usn, { status: "done", error: "", questionsJson: JSON.stringify(items) }); return items; }
     } catch (e) { Logger.log("Student set " + opts.forStudent + ": " + e.message); }
   }
@@ -467,14 +551,14 @@ function processRepoQuestionQueue_(deadline) {
     var results = key ? callGeminiParallel_(ready.map(function (x) { return rqPayload_(x.teamId, x.repo); }), key, { deadlineMs: 150000 }) :
       ready.map(function () { return { ok: false, error: "no Gemini API key available" }; });
     ready.forEach(function (x, i) {
-      var res = results[i], items = null;
-      try { if (res.ok) items = rqNormalize_(parseGeminiJson_(res.text), x.repo.summary); } catch (e) {}
-      if (items) rqCheckStarters_(items);
+      if (i && deadline && Date.now() > deadline + RQ_CHECK_MS_) return; // stays queued for the next run
+      var res = results[i], items = null, runErr = "";
+      try { if (res.ok) items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(res.text), x.repo.summary)); } catch (e) { runErr = String(e.message || e).slice(0, 200); }
       if (items) {
         rqSave_(x.teamId, { status: "done", error: "", attempts: x.attempts, repoUrl: x.repo.url, questionsJson: JSON.stringify(items) });
         done++;
       } else {
-        var why = res.ok ? "AI returned an incomplete set" : String(res.error || "AI failed").slice(0, 300);
+        var why = res.ok ? runErr || "AI returned an incomplete set" : String(res.error || "AI failed").slice(0, 300);
         var giveUp = x.attempts >= RQ_MAX_ATTEMPTS_;
         rqSave_(x.teamId, { status: giveUp ? "error" : "queued", error: why, attempts: x.attempts });
         if (giveUp) done++;
@@ -496,7 +580,7 @@ function processStudentRepoQueue_(deadline, max) {
     if (!team || !team.length) return; // team set first
     var repo = readTeamRepo_(r.teamId);
     if (!repo.ok) { srqSave_(r.teamId, r.studentUsn, { status: "error", error: repo.error }); return; }
-    ready.push({ r: r, repo: repo, opts: { forStudent: String(r.studentUsn), avoid: rqAvoidList_(r.teamId, r.studentUsn, team) } });
+    ready.push({ r: r, repo: repo, team: team, opts: { forStudent: String(r.studentUsn), avoid: rqAvoidList_(r.teamId, r.studentUsn, team) } });
   });
   if (!ready.length) return { done: 0, remaining: queued.length };
   var key = geminiKeyCandidates_(null, ready[0].r.teamId, true)[0];
@@ -504,10 +588,11 @@ function processStudentRepoQueue_(deadline, max) {
     ready.map(function () { return { ok: false, error: "no Gemini API key available" }; });
   var done = 0;
   ready.forEach(function (x, i) {
-    var items = null, attempts = Number(x.r.attempts || 0) + 1;
-    try { if (results[i].ok) items = rqNormalize_(parseGeminiJson_(results[i].text), x.repo.summary, true); } catch (e) {}
+    if (i && deadline && Date.now() > deadline + RQ_CHECK_MS_) return; // stays queued for the next run
+    var items = null, runErr = "", attempts = Number(x.r.attempts || 0) + 1;
+    try { if (results[i].ok) items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(results[i].text), x.repo.summary, true), x.team); } catch (e) { runErr = String(e.message || e).slice(0, 200); }
     if (items) { srqSave_(x.r.teamId, x.r.studentUsn, { status: "done", error: "", attempts: attempts, questionsJson: JSON.stringify(items) }); done++; }
-    else srqSave_(x.r.teamId, x.r.studentUsn, { status: attempts >= RQ_MAX_ATTEMPTS_ ? "error" : "queued", attempts: attempts, error: results[i].ok ? "AI returned an incomplete set" : String(results[i].error || "").slice(0, 200) });
+    else srqSave_(x.r.teamId, x.r.studentUsn, { status: attempts >= RQ_MAX_ATTEMPTS_ ? "error" : "queued", attempts: attempts, error: results[i].ok ? runErr || "AI returned an incomplete set" : String(results[i].error || "").slice(0, 200) });
   });
   return { done: done, remaining: queued.length - done };
 }

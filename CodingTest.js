@@ -39,7 +39,7 @@ var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow ne
 var CT_MARKS_PER_TASK_ = 2.5;          // old 4-task tests only (no "marks" on their tasks)
 var CT_MAX_CODE_CHARS_ = 8000;
 function codingAttempts_(usn, part) {
-  return (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part; }).length;
+  return (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && !/_dup\d+$/.test(String(r.testId)); }).length; // _dup: a copied row, not an attempt (repairStage3Rows)
 }
 
 /** Student: after a graded part, start it once more (the old one stays for staff as "replaced"; the latest score counts). */
@@ -303,13 +303,19 @@ function runCodeOnline_(language, code, input, teamKey, onlyThisKey) {
   if (!key) return { ok: false, error: "Code running is not set up (no ONLINE_COMPILER_KEY)." };
   var compiler = compilerFor_(language);
   if (!compiler) return { ok: false, error: "Running " + language + " is not supported." };
-  var res = UrlFetchApp.fetch("https://api.onlinecompiler.io/api/run-code-sync/", {
-    method: "post", contentType: "application/json", muteHttpExceptions: true, headers: { Authorization: key },
-    payload: JSON.stringify({ compiler: compiler, code: String(code || ""), input: String(input || ""), time_limit: 5 })
-  });
-  var http = res.getResponseCode(), body = parseJsonOr_(res.getContentText(), {});
+  var res, http, body, canUseSpare = teamKey && !onlyThisKey && spare && spare !== teamKey;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    res = UrlFetchApp.fetch("https://api.onlinecompiler.io/api/run-code-sync/", {
+      method: "post", contentType: "application/json", muteHttpExceptions: true, headers: { Authorization: key },
+      payload: JSON.stringify({ compiler: compiler, code: String(code || ""), input: String(input || ""), time_limit: 5 })
+    });
+    http = res.getResponseCode(); body = parseJsonOr_(res.getContentText(), {});
+    if (attempt || !(http >= 500 || (http === 429 && !canUseSpare))) break;
+    Utilities.sleep(1500); // busy or down for a moment: once more
+  }
   // the team's key is busy (4 at once) or not working: try the department's key once
-  if (teamKey && !onlyThisKey && spare && spare !== teamKey && (http === 429 || http === 401 || http === 403 || http === 402)) return runCodeOnline_(language, code, input, spare, true);
+  // (the runner answers 404 "Invalid or inactive API key" for a switched-off key)
+  if (canUseSpare && (http === 429 || http === 401 || http === 403 || http === 402 || http === 404 || http >= 500)) return runCodeOnline_(language, code, input, spare, true);
   if (http === 429) return { ok: false, error: "The code runner is busy. Try again in a few seconds." };
   if (http !== 200) return { ok: false, error: "Code runner error " + http + ": " + String(body.error || body.detail || "").slice(0, 160) };
   var exit = Number(body.exit_code || 0), err = String(body.error || "").slice(0, 2000);
@@ -318,11 +324,11 @@ function runCodeOnline_(language, code, input, teamKey, onlyThisKey) {
   return { ok: true, output: String(body.output || "").slice(0, 4000), error: err, exitCode: exit, time: String(body.time || "") };
 }
 
-/** Same answer, small format differences accepted: spaces, separators | and ,, letter case, 13000 vs 13000.0, blank lines. */
+/** Same answer, small format differences accepted: spaces, separators, brackets and quotes ([1, 2] = 1 2), letter case, 13000 vs 13000.0, blank lines. */
 function sameOutput_(a, b) {
   var lines = function (s) {
     return String(s || "").replace(/\r/g, "").split("\n").map(function (l) { return l.trim(); }).filter(function (l) { return l; })
-      .map(function (l) { return l.split(/\s*[|,]\s*|\s+/).filter(function (t) { return t !== ""; }); });
+      .map(function (l) { var t = l.split(/[\s|,:;\[\](){}'"]+/).filter(function (x) { return x !== ""; }); return t.length ? t : [l]; }); // only punctuation, e.g. []: kept
   };
   var num = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
   var x = lines(a), y = lines(b);
@@ -514,7 +520,9 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
       "STUDENT'S CODE:\n" + (String(answers[i] || "").trim() || "(nothing written)") +
       (t.runs && t.runs.some(function (r) { return r.ran; }) ? "\nRESULT OF RUNNING IT ON THE EXAMPLES:\n" + t.runs.map(function (r, k) {
         return "Example " + (k + 1) + ": " + (r.passed ? "PASSED" : "FAILED") + "; printed: " + String(r.output).slice(0, 300) + (r.error ? "; error: " + String(r.error).slice(0, 300) : "");
-      }).join("\n") : "");
+      }).join("\n") : "") +
+      (t.runs && t.runs.length && !t.runs.some(function (r) { return r.ran; }) ? "\nThe code runner was not available for this answer. That is not the student's fault: judge by reading." : "") +
+      (t.note ? "\nNOTE: " + t.note : "");
   });
   var prompt = "You are grading a proctored coding test of 5th-semester B.E. CSE (AI) students. The tasks come from their own team's project.\n" +
     "The code is NOT run: judge by reading it. Grade each task out of the marks shown for it, in steps of 0.5:\n" +
@@ -636,4 +644,103 @@ function checkGroqConsistency() {
   runs("GEMINI", false);
   Logger.log(out.join("\n\n"));
   return out.join("\n\n");
+}
+
+/* ---------- Clean-up after the 16 Dec test (owner, from the editor) ---------- */
+
+/** Owner: one test saved on several lines (a write landed one line off) -> the best line stays, the copies become "replaced". Backs up first. */
+function repairStage3Rows() { assertOwnerContext_(); return repairStage3Rows_(); }
+function repairStage3Rows_() {
+  return withLock_(function () {
+    var table = readTableValues_(CT_SHEET_), v = table.values, h = v[0], col = {}, byId = {};
+    h.forEach(function (n, i) { col[n] = i; });
+    var get = function (i, n) { return String(v[i][col[n]] == null ? "" : v[i][col[n]]); };
+    for (var i = 1; i < v.length; i++) if (get(i, "testId")) (byId[get(i, "testId")] = byId[get(i, "testId")] || []).push(i);
+    var rank = { graded: 0, submitted: 1, in_progress: 2 }, fixed = [];
+    var better = function (a, b) { // graded first, then the higher score, then the newer
+      var ra = rank[get(a, "status")], rb = rank[get(b, "status")];
+      return (ra == null ? 3 : ra) - (rb == null ? 3 : rb) || Number(get(b, "score") || 0) - Number(get(a, "score") || 0) || (get(a, "submittedAt") < get(b, "submittedAt") ? 1 : -1);
+    };
+    var ids = Object.keys(byId).filter(function (id) { return byId[id].length > 1; });
+    if (ids.length) table.sheet.copyTo(getMasterSpreadsheet_()).setName("CodingTests_backup_" + Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss"));
+    ids.forEach(function (id) {
+      byId[id].slice().sort(better).slice(1).forEach(function (i, k) {
+        v[i][col.testId] = id + "_dup" + (k + 1); // its own id, so later saves always reach the kept line
+        v[i][col.status] = "replaced";
+        v[i][col.gradeError] = "Copy of " + id + " (saved twice by mistake).";
+        table.sheet.getRange(i + 1, 1, 1, h.length).setValues([v[i]]);
+        fixed.push(id);
+      });
+    });
+    invalidateTable_(CT_SHEET_);
+    // Only a look: students whose part may have been written over (compare with File > Version history)
+    var seen = {}, check = [];
+    for (i = 1; i < v.length; i++) {
+      var p = get(i, "part"), u = get(i, "studentUsn");
+      if (!p || isMockP_(p) || !u) continue;
+      seen[u] = seen[u] || {};
+      if (seen[u][p] !== "ok") seen[u][p] = get(i, "status") === "replaced" ? "replaced" : "ok";
+    }
+    Object.keys(seen).forEach(function (u) {
+      ["A", "B", "C"].forEach(function (p) { if (seen[u][p] === "replaced") check.push(u + " part " + p + ": only old attempts left"); });
+      if (!seen[u].A) check.push(u + " part A: no row");
+      if (seen[u].C && !seen[u].B) check.push(u + " part B: no row");
+    });
+    try { ensureGraderTrigger_(); } catch (e) {} // a kept "submitted" line is marked by the background grader
+    Logger.log("Copies retired: " + fixed.length + " (" + ids.length + " tests). Please check:\n" + (check.join("\n") || "nobody"));
+    return { retired: fixed.length, tests: ids.length, check: check };
+  });
+}
+
+/** Why a marked Part B answer may have been failed by OUR question or runner, or "". */
+function partBFault_(t, grade) {
+  var ex = t.examples || [], why = [], sql = t.type === "sql", runs = grade.runs || [];
+  if (runs.length && runs.every(function (r) { return r.passed; })) return "";
+  if (sql && !/create\s+table/i.test(t.starterCode || "")) why.push("the SQL question had no tables");
+  if (!sql && ex.some(function (e) { return rqInputIsCode_(e.input); })) why.push("the example input was not real input");
+  if (!sql && !rqReadsAndPrints_(t.language, t.starterCode)) why.push("the template did not read input or print");
+  if (ex.some(function (e) { return /EXPLANATION|actual output|expected format|function returns|correctly|\bbecomes\b|\(and |sorted by|ordered by|ordered from|filtered/i.test(String(e.output)); })) why.push("the expected output had text in it");
+  if (runs.some(function (r) { return !r.ran; })) why.push("the code runner did not work");
+  return why.join("; ");
+}
+
+/** Owner: lists the Part B answers our faults may have cost marks. Changes nothing. */
+function previewRegradeFaultyPartB() { assertOwnerContext_(); return regradeFaultyPartB_(false); }
+/** Owner: marks those answers again by reading them, without the faulty run results. A mark can only go up. Run again if it says some are left. */
+function regradeFaultyPartB() { assertOwnerContext_(); return regradeFaultyPartB_(true); }
+function regradeFaultyPartB_(apply) {
+  var until = Date.now() + 240000, list = [], left = 0;
+  (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return r.part === "B" && r.status === "graded"; }).forEach(function (r) {
+    var tasks = parseJsonOr_(r.tasksJson, []), answers = cleanCodingAnswers_(parseJsonOr_(r.answersJson, [])), grades = parseJsonOr_(r.gradesJson, []);
+    var todo = [];
+    tasks.forEach(function (t, i) {
+      var g = grades[i], a = String(answers[i] || "").trim();
+      if (!g || g.rechecked !== undefined || g.feedback === "Not chosen." || !a || a === String(t.starterCode || "").trim() || Number(g.score) >= taskMarks_(t)) return;
+      var why = partBFault_(t, g);
+      if (why) todo.push({ i: i, why: why });
+    });
+    if (!todo.length) return;
+    var line = function (x, now) { return { student: r.studentUsn, team: r.teamId, testId: r.testId, question: x.i + 1, old: Number(grades[x.i].score), now: now, why: x.why }; };
+    if (!apply) { todo.forEach(function (x) { list.push(line(x)); }); return; }
+    if (Date.now() > until) { left += todo.length; return; }
+    var fresh = null, keys = geminiKeyCandidates_(null, r.teamId, true);
+    for (var k = 0; k < keys.length && k < 3 && !fresh; k++) {
+      try {
+        fresh = callGeminiGradeCoding_(todo.map(function (x) {
+          return Object.assign({}, tasks[x.i], { note: "this question was faulty on our side (" + x.why + "). Judge only whether the student's logic solves the task described; do not take marks for input reading, printing or output format." });
+        }), todo.map(function (x) { return answers[x.i]; }), keys[k], true);
+      } catch (e) { Logger.log(r.testId + ": " + e.message); }
+    }
+    if (!fresh) { left += todo.length; return; }
+    todo.forEach(function (x, j) {
+      var g = grades[x.i], old = Number(g.score) || 0, up = fresh[j].score > old;
+      list.push(line(x, up ? fresh[j].score : old));
+      if (up) { g.score = fresh[j].score; g.feedback = fresh[j].feedback + " (Marked again: " + x.why + ".)"; }
+      g.rechecked = old; // the mark before; also: never marked again
+    });
+    updateRow_(CT_SHEET_, "testId", r.testId, { gradesJson: JSON.stringify(grades), score: grades.reduce(function (s, g) { return s + (Number(g && g.score) || 0); }, 0) });
+  });
+  Logger.log((apply ? "Marked again: " : "Would be marked again: ") + list.length + (left ? ", left for the next run: " + left : "") + "\n" +
+    list.map(function (x) { return x.team + " " + x.student + " Q" + x.question + ": " + x.old + (apply ? " -> " + x.now : "") + " (" + x.why + ")"; }).join("\n"));
+  return { list: list, left: left };
 }

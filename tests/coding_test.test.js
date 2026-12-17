@@ -195,6 +195,7 @@ test("Stage 3 has no Stage Viva: the server refuses it", () => {
 test("Part B: Run executes the student's code on the examples (onlinecompiler.io); results also go to the AI grader", () => {
   const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock_test" } });
   const { ctx } = gas;
+  ctx.rqVerifyTasks_ = (x) => x; // tested on its own
   const sent = [];
   ctx.UrlFetchApp.fetch = (url, opt) => {
     sent.push({ url, opt });
@@ -317,6 +318,7 @@ test("Run accepts small format differences (spaces around |, 13000 vs 13000.0, c
 test("team code runner key: saved once per team, used for Run; busy (429) falls back to the department key", () => {
   const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock_department" } });
   const { ctx } = gas;
+  ctx.rqVerifyTasks_ = (x) => x; // tested on its own
   const auth = [];
   let busy = false;
   ctx.UrlFetchApp.fetch = (url, opt) => {
@@ -345,13 +347,13 @@ test("Part B language: the team's main language (no choice); templates made on f
   ctx.teamMainLanguage_ = () => "Java";
   const real = ctx.callGeminiApiCascade_;
   let starterCalls = 0, groqCalls = 0;
-  ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ templates: [0, 1, 2].map(k => ({ imports: "import java.util.*;", signature: "public static int f" + k + "(int[] a) {", defaultReturn: "return 0;", main: "public static void main(String[] args) {\n\tSystem.out.println(f" + k + "(new int[0]));\n}" })) }) }; };
+  ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ templates: [0, 1, 2].map(k => ({ imports: "import java.util.*;", signature: "public static int f" + k + "(int[] a) {", defaultReturn: "return 0;", main: "public static void main(String[] args) {\n\tScanner s = new Scanner(System.in);\n\tSystem.out.println(f" + k + "(new int[0]));\n}" })) }) }; };
   ctx.callGeminiApiCascade_ = (payload) => (/translate a Python starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, { text: "{}" }) : real(payload));
   const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
   const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Python" }, lead)); // the student's choice is ignored
   assert.equal(t.language, "Java");
   assert.deepEqual(Array.from(t.tasks, (x) => x.language), ["Java", "Java", "Java"]);
-  assert.equal(t.tasks[2].starterCode, "import java.util.*;\n\npublic class Main {\n    public static int f2(int[] a) {\n        // Write your code here\n        return 0;\n    }\n\n    public static void main(String[] args) {\n        System.out.println(f2(new int[0]));\n    }\n}\n", "built around an empty body; tabs become spaces");
+  assert.equal(t.tasks[2].starterCode, "import java.util.*;\n\npublic class Main {\n    public static int f2(int[] a) {\n        // Write your code here\n        return 0;\n    }\n\n    public static void main(String[] args) {\n        Scanner s = new Scanner(System.in);\n        System.out.println(f2(new int[0]));\n    }\n}\n", "built around an empty body; tabs become spaces");
   assert.doesNotMatch(JSON.stringify(t), /"starters"/, "other languages are not sent");
   assert.equal(groqCalls, 1); assert.equal(starterCalls, 0, "Groq answered: Gemini not needed");
   ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
@@ -530,4 +532,77 @@ test("slow set: one quick try, then the team is queued and the page is told to k
   assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /PREPARING/);
   assert.equal(ctx.rqRow_("A-03").status, "queued", "the background run will make it");
   assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /PREPARING/, "a teammate meanwhile waits too");
+});
+
+test("Run: [1, 2] is the same as 1 2; another order, or nothing printed for [], is not", () => {
+  const { ctx } = setup();
+  assert.equal(ctx.sameOutput_("1 2", "[1, 2]"), true);
+  assert.equal(ctx.sameOutput_('{"a":1}', "{'a': 1}"), true);
+  assert.equal(ctx.sameOutput_("2 1", "[1, 2]"), false);
+  assert.equal(ctx.sameOutput_("", "[]"), false);
+});
+
+test("a switched-off team runner key (404) uses the department key; a 502 is tried once more", () => {
+  const { ctx } = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "dept" } });
+  const seen = [];
+  let dept = [502, 200];
+  ctx.UrlFetchApp.fetch = (url, o) => {
+    const key = o.headers.Authorization, http = key === "dead" ? 404 : dept.shift();
+    seen.push(key);
+    return { getResponseCode: () => http, getContentText: () => JSON.stringify({ output: "1", error: http === 404 ? "Invalid or inactive API key" : "", exit_code: 0 }) };
+  };
+  assert.equal(ctx.runCodeOnline_("Python", "x", "", "dead").ok, true);
+  assert.deepEqual(seen, ["dead", "dept", "dept"]);
+});
+
+test("a save never lands on another student's line when a row was removed in the sheet meanwhile", () => {
+  const { ctx } = setup();
+  ctx.ensureCodingTestTable_();
+  ["T1", "T2", "T3"].forEach((id) => ctx.appendRow_("CodingTests", { testId: id, studentUsn: "U" + id, status: "in_progress" }));
+  const real = ctx.readTableValues_, sheet = ctx.getMasterSpreadsheet_().getSheetByName("CodingTests");
+  const after = (cut) => { let once = true; ctx.readTableValues_ = (n) => { const t = real(n); if (once) { once = false; cut(); return { sheet: t.sheet, values: t.values.map((r) => r.slice()) }; } return t; }; };
+  after(() => sheet.deleteRow(2)); // T1 removed by hand
+  assert.equal(ctx.updateRow_("CodingTests", "testId", "T2", { status: "graded" }), true);
+  const rows = () => sheet.getDataRange().getValues().slice(1).map((r) => r[0] + ":" + r[9]);
+  assert.deepEqual(rows(), ["T2:graded", "T3:in_progress"]);
+  after(() => sheet.deleteRow(3));
+  assert.throws(() => ctx.updateRow_("CodingTests", "testId", "T3", { status: "graded" }), /moved or deleted/);
+  assert.deepEqual(rows(), ["T2:graded"]);
+});
+
+test("repair: one line per test stays (graded, best score); copies are retired and are not counted as attempts", () => {
+  const { ctx } = setup();
+  ctx.ensureCodingTestTable_();
+  const add = (o) => ctx.appendRow_("CodingTests", Object.assign({ studentUsn: "U1", part: "B" }, o));
+  add({ testId: "X", status: "submitted" }); add({ testId: "X", status: "graded", score: 12 }); add({ testId: "X", status: "graded", score: 15 });
+  add({ testId: "Y", status: "graded", score: 5, studentUsn: "U2", part: "A" });
+  const r = ctx.repairStage3Rows_();
+  assert.equal(r.retired, 2);
+  const row = ctx.findCodingTest_("U1", "B");
+  assert.equal(row.testId, "X"); assert.equal(row.score, 15);
+  assert.equal(ctx.codingAttempts_("U1", "B"), 1);
+  assert.deepEqual(Array.from(r.check), ["U1 part A: no row"]);
+  assert.ok(Object.keys(ctx.getMasterSpreadsheet_().sheets).some((n) => /^CodingTests_backup_/.test(n)));
+  assert.equal(ctx.repairStage3Rows_().retired, 0, "safe to run again");
+});
+
+test("re-marking faulty Part B questions: preview changes nothing; a mark only goes up; done once", () => {
+  const { ctx } = setup();
+  ctx.ensureCodingTestTable_();
+  const bare = { type: "code", language: "Python", prompt: "p", starterCode: "def f():\n    pass", marks: 10, examples: [{ input: "1", output: "1" }] };
+  const fine = Object.assign({}, bare, { starterCode: "print(input())" });
+  const fail = { ran: true, passed: false };
+  ctx.appendRow_("CodingTests", { testId: "X", studentUsn: "U1", part: "B", status: "graded", score: 12, tasksJson: JSON.stringify([bare, bare, fine]), answersJson: JSON.stringify(["a1", "a2", "a3"]),
+    gradesJson: JSON.stringify([{ score: 3, feedback: "f", runs: [fail] }, { score: 7, feedback: "f", runs: [fail] }, { score: 2, feedback: "f", runs: [fail] }]) });
+  assert.deepEqual(Array.from(ctx.regradeFaultyPartB_(false).list, (x) => x.question), [1, 2], "the good question is left alone");
+  assert.equal(ctx.codingRowById_("X").score, 12);
+  let prompt = "", calls = 0;
+  ctx.callGeminiApiCascade_ = (p) => { calls++; prompt = p.contents[0].parts[0].text; return { text: JSON.stringify({ grades: [{ score: 9, feedback: "ok" }, { score: 4, feedback: "lower" }] }) }; };
+  ctx.regradeFaultyPartB_(true);
+  assert.match(prompt, /faulty on our side/); assert.doesNotMatch(prompt, /RESULT OF RUNNING/);
+  const g = JSON.parse(ctx.codingRowById_("X").gradesJson);
+  assert.deepEqual(g.map((x) => x.score), [9, 7, 2]);
+  assert.equal(ctx.codingRowById_("X").score, 18);
+  ctx.regradeFaultyPartB_(true);
+  assert.equal(calls, 1);
 });

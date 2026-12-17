@@ -113,7 +113,7 @@ test("questions check the code against the team's own requirements and design; r
 
 test("project with a SQL database: 2 code + 1 SQL choice (run on SQLite); without: 3 code", () => {
   const gas = setup(), { ctx } = gas;
-  assert.match(ctx.rqPrompt_("A-01", { summary: "x" }), /ONLY IF the project uses a SQL database[\s\S]*SQLite 3[\s\S]*make 3 code tasks and NO sqlTask/);
+  assert.match(ctx.rqPrompt_("A-01", { summary: "x" }), /ONLY IF the project uses a SQL database[\s\S]*SQLite 3[\s\S]*give NO sqlTask/);
   const mcqs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ question: "Q" + n, options: ["a", "b", "c", "d"], correctIndex: 0 }));
   const c = (p) => ({ prompt: p, starterCode: "", modelAnswer: "m", rubric: ["r"] });
   const withSql = ctx.rqNormalize_({ mcqs, codeTasks: [c("a"), c("b")], sqlTask: c("count orders"), modTasks: MOD }, REPO);
@@ -169,4 +169,32 @@ test("Part C modify tasks come only from the team's main programming language (n
   assert.deepEqual(Array.from(ctx.rqMainLangMods_(mods, repo), (m) => m.file), ["src/a.cpp", "src/c.hpp"]);
   assert.deepEqual(Array.from(ctx.rqMainLangMods_([{ file: "db/schema.sql" }, { file: "web/x.js" }], repo), (m) => m.file), ["web/x.js"], "no main-language task: other program code");
   assert.deepEqual(Array.from(ctx.rqMainLangMods_([{ file: "db/schema.sql" }], repo), (m) => m.file), ["db/schema.sql"], "nothing else: kept");
+});
+
+test("every new task's solution is run: its real output becomes the expected one; bad tasks are replaced by spares, then team tasks", () => {
+  const { ctx } = setup();
+  ctx.PropertiesService.getScriptProperties().setProperty("ONLINE_COMPILER_KEY", "k");
+  const T = "print(f(input()))";
+  const mk = (p, o) => Object.assign({ type: "code", title: "Code 9: " + p, prompt: p, rules: ctx.RQ_RULES_, language: "Python", starterCode: T, modelAnswer: "SOLVED " + p, examples: [{ input: "1 2", output: "prose about it", explanation: "x" }] }, o);
+  ctx.runCodeOnline_ = (l, code) => /down/.test(code) ? { ok: false, error: "502" } : { ok: true, exitCode: /crash/.test(code) ? 1 : 0, error: "", output: /SOLVED|SELECT/.test(code) ? "3\n" : "0\n" };
+  const set = (tasks, spares) => Object.assign([{ type: "mcq" }].concat(tasks, [{ type: "mod" }]), { spares });
+  const sql = mk("sql", { type: "sql", title: "SQL query", starterCode: "CREATE TABLE a(x);", modelAnswer: "SELECT 1", examples: [{ input: "", output: "rows" }] });
+  let r = ctx.rqVerifyTasks_(set([mk("a"), mk("bare", { starterCode: "def f():\n    pass" }), sql], [mk("crash"), mk("spare")]));
+  assert.deepEqual(Array.from(r, (t) => t.title || t.type), ["mcq", "Code 1: a", "Code 2: spare", "SQL query", "mod"]);
+  assert.equal(r[1].examples[0].output, "3");
+  assert.equal(r[1].examples[0].explanation, "", "it explained another answer");
+  const noTables = Object.assign({}, sql, { starterCode: "-- query" }), code = mk("dict", { examples: [{ input: "rooms = [{'id': 1}], n = 2", output: "1" }] });
+  assert.equal(ctx.rqVerifyTasks_(set([mk("a"), code, noTables], [])), null, "not enough good tasks");
+  r = ctx.rqVerifyTasks_(set([mk("a"), code, mk("b")], []), [mk("team")]);
+  assert.deepEqual(Array.from(r.slice(1, 4), (t) => t.prompt), ["a", "b", "team"]);
+  assert.equal(ctx.rqVerifyTasks_(set([mk("a"), code, mk("b")], []), [mk("old", { rules: 12 })]), null, "old unchecked team tasks are not used");
+  assert.throws(() => ctx.rqVerifyTasks_(set([mk("down")], [])), /code runner/, "runner down: not saved unchecked");
+});
+
+test("a template whose default value is right on only one example is kept", () => {
+  const { ctx } = setup();
+  ctx.runCodeOnline_ = () => ({ ok: true, exitCode: 0, output: "0\n" });
+  const t = (b) => ({ examples: [{ input: "1", output: "0" }, { input: "2", output: b }] });
+  assert.equal(ctx.rqTemplateSolves_(t("5"), "C", "x", "0\n"), false);
+  assert.equal(ctx.rqTemplateSolves_(t("0"), "C", "x", "0\n"), true);
 });

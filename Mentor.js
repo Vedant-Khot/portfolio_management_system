@@ -214,6 +214,8 @@ function appendRowsBatch_(tableName, rowsArray) {
       });
     });
     // Row position comes from data read inside the lock, so concurrent writers never collide.
+    // Rows someone added in the sheet itself meanwhile: read again, never write over them.
+    if (table.sheet.getLastRow() > table.values.length) { invalidateTable_(tableName); table = readTableValues_(tableName); }
     var lastRow = table.values.length;
     table.sheet.getRange(lastRow + 1, 1, values.length, headers.length).setValues(values);
     values.forEach(function (v) { table.values.push(v); });
@@ -230,6 +232,7 @@ function updateRow_(tableName, keyField, keyValue, updateObj) {
     var keyCol = headers.indexOf(keyField);
     if (keyCol === -1) return false;
 
+    var moved = 0;
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][keyCol]) === String(keyValue)) {
         var row = data[i].slice();
@@ -237,11 +240,21 @@ function updateRow_(tableName, keyField, keyValue, updateObj) {
           var colIdx = headers.indexOf(k);
           if (colIdx !== -1) row[colIdx] = updateObj[k];
         }
+        // The line may have moved since it was read (a row deleted in the sheet): never write over another student's row.
+        if (String(table.sheet.getRange(i + 1, keyCol + 1).getValue()) !== String(keyValue)) {
+          if (++moved > 2) break;
+          invalidateTable_(tableName);
+          table = readTableValues_(tableName);
+          data = table.values;
+          i = 0;
+          continue;
+        }
         table.sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
         data[i] = row;
         return true;
       }
     }
+    if (moved) throw new Error("The saved row was moved or deleted in the sheet. Nothing was changed; please try again.");
     return false;
   });
 }

@@ -1262,7 +1262,7 @@ function saveCompilerKey_(caller, payload) {
   var team = caller.teamId ? String(resolveTeamId_(caller.teamId)).toUpperCase() : "";
   if (!team) throw new Error("Your team was not found.");
   var r = runCodeOnline_("python", "print(6*7)", "", key, true);
-  if (!r.ok && /\b(401|403)\b/.test(r.error)) throw new Error("onlinecompiler.io rejected this key. Please check it and try again.");
+  if (!r.ok && /\b(401|403|404)\b/.test(r.error)) throw new Error("onlinecompiler.io rejected this key. Please check it and try again.");
   var ss = getMasterSpreadsheet_();
   var sheet = ss.getSheetByName(COMPILER_KEYS_SHEET_) || ss.insertSheet(COMPILER_KEYS_SHEET_);
   if (sheet.getLastRow() === 0) { sheet.getRange(1, 1, 1, COMPILER_KEY_COLUMNS_.length).setValues([COMPILER_KEY_COLUMNS_]); sheet.setFrozenRows(1); invalidateTable_(COMPILER_KEYS_SHEET_); }

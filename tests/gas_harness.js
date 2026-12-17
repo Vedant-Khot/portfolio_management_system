@@ -64,6 +64,7 @@ class FakeRange {
     }
     return out;
   }
+  getValue() { STATS.calls++; STATS.reads++; return this.sheet._get(this.row, this.col); }
   setBackground() { return this; }
   setFontColor() { return this; }
   setFontWeight() { return this; }
