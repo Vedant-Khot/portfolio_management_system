@@ -606,3 +606,22 @@ test("re-marking faulty Part B questions: preview changes nothing; a mark only g
   ctx.regradeFaultyPartB_(true);
   assert.equal(calls, 1);
 });
+
+test("Run on the student's own input: once, cut at 4000 characters, not compared; only for code questions in a running Part B", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03), runs = [];
+  ok(call(ctx, "getCodingTest", B, token));
+  ctx.runCodeOnline_ = (lang, code, input) => { runs.push(input); return { ok: true, output: "7\n", error: "", exitCode: 0 }; };
+  const res = ok(call(ctx, "runCodingCode", { part: "B", index: 2, code: "print(7)", input: "3 4" }, token));
+  assert.deepEqual(JSON.parse(JSON.stringify(res.own)), { ran: true, output: "7\n", error: "", exitCode: 0 });
+  assert.equal(res.results, undefined);
+  ok(call(ctx, "runCodingCode", { part: "B", index: 2, code: "print(7)", input: "x".repeat(9000) }, token));
+  assert.deepEqual(runs.map((x) => x.length), [3, 4000]);
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: ["", "", "print(7)"] }, token));
+  const graded = runs.length; // marking ran the examples
+  assert.match(call(ctx, "runCodingCode", { part: "B", index: 2, code: "print(7)", input: "1" }, token).error, /already submitted/);
+  ok(call(ctx, "getCodingTest", C, token));
+  assert.match(call(ctx, "runCodingCode", { part: "C", index: 0, code: "x", input: "1" }, token).error, /Only code questions/);
+  assert.equal(runs.length, graded, "refused before anything is run");
+});

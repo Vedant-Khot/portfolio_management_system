@@ -1418,9 +1418,7 @@
     const on = Boolean(RAG_STATE.sessionActive && !RAG_STATE.proctorEnded && ((step === "mcq" && !RAG_STATE.mcqSubmitted) ||
       ((step === "descriptive" || step === "descriptive_review") && !RAG_STATE.descSubmitted) ||
       (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress"))); // submitted: results show with the sidebar
-    const changed = document.documentElement.classList.contains("pg-test-focus") !== on;
     document.documentElement.classList.toggle("pg-test-focus", on);
-    if (changed) setTimeout(() => { try { RAG_STATE.codingCm && RAG_STATE.codingCm.refresh(); } catch (e) {} }, 60); // width changed: redraw the editor (line numbers were scrambled)
     // Inline !important as well: beats every stylesheet rule (the class alone still left the sidebar on some screens)
     const sb = document.getElementById("app-sidebar") || document.querySelector(".sidebar");
     const shell = document.getElementById("app-shell") || document.querySelector(".shell");
@@ -1569,7 +1567,7 @@
       if (PROCTORING_PAUSED || !isTestInProgress()) return;
       try { localStorage.setItem(vivaStoreKey() + "_left", String(Date.now())); } catch (e) {}
     });
-    document.addEventListener("fullscreenchange", () => checkProctor()); ["fullscreenchange", "resize"].forEach(ev => (ev === "resize" ? window : document).addEventListener(ev, () => setTimeout(() => { try { RAG_STATE.codingCm && RAG_STATE.codingCm.refresh(); } catch (e) {} }, 80)));
+    document.addEventListener("fullscreenchange", () => checkProctor());
     ["resize", "blur", "focus"].forEach(ev => window.addEventListener(ev, () => checkProctor()));
     // During a test the app sidebar is hidden so the test uses the whole width.
     setInterval(() => { syncTestFocus(); checkProctor(true); }, 1000);
@@ -2828,8 +2826,8 @@
       }
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
+      RAG_STATE.codingStdin = {}; RAG_STATE.ctQScroll = null;
       RAG_STATE.codingRuns = {}; // run logs belong to one test; another part starts clean
-      RAG_STATE.codingCmView = {};
       if (t.part) RAG_STATE.codingPart = t.part;
       patchCodingStatus(t);
       RAG_STATE.tabSwitches = Number(t.tabSwitches || 0);
@@ -2951,81 +2949,145 @@
     </div>`;
   }
 
-  // Code editor (CodeMirror 5 from cdnjs): colours, line numbers, auto-indent, brackets. Attached after every
-  // redraw; if it cannot load, the plain box underneath still works.
-  const CM_BASE = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/";
-  let cmLoading = null;
-  function loadCodeMirror() {
-    if (window.CodeMirror) return Promise.resolve();
-    if (cmLoading) return cmLoading;
-    const css = document.createElement("link");
-    css.rel = "stylesheet"; css.href = CM_BASE + "codemirror.min.css";
-    document.head.appendChild(css);
-    const theme = document.createElement("link");
-    theme.rel = "stylesheet"; theme.href = CM_BASE + "theme/material-darker.min.css";
-    document.head.appendChild(theme);
-    const js = src => new Promise((ok, bad) => { const s = document.createElement("script"); s.src = CM_BASE + src; s.onload = ok; s.onerror = bad; document.head.appendChild(s); });
-    cmLoading = js("codemirror.min.js")
-      .then(() => Promise.all(["mode/python/python.min.js", "mode/clike/clike.min.js", "mode/javascript/javascript.min.js", "mode/sql/sql.min.js",
-        "addon/edit/matchbrackets.min.js", "addon/edit/closebrackets.min.js", "addon/selection/active-line.min.js", "addon/comment/comment.min.js"].map(js)))
-      .catch(() => { cmLoading = null; });
-    return cmLoading;
+  // Code editor: Monaco (the VS Code editor) from jsdelivr. The screen is redrawn often, so ONE editor lives in its own
+  // element and is put back after each redraw, with one model per question (text, cursor and undo are kept).
+  // If it cannot load, the plain text box underneath still works.
+  const MONACO_BASE = "https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/";
+  let monacoLoading = null, ctEditor = null, ctHost = null, ctTest = null, ctModels = {}, ctViews = {}, ctIndex = -1, ctFocused = false;
+  const ctPref = (k, v) => { try { if (v === undefined) return localStorage.getItem("pg_ct_" + k); localStorage.setItem("pg_ct_" + k, v); } catch (e) {} return null; };
+  const ctDark = () => { if (RAG_STATE.ctDark === undefined) RAG_STATE.ctDark = ctPref("dark") === "1"; return RAG_STATE.ctDark; };
+  const ctFont = () => { if (!RAG_STATE.ctFont) RAG_STATE.ctFont = Math.max(11, Math.min(24, Number(ctPref("font")) || 14)); return RAG_STATE.ctFont; };
+
+  function loadMonaco() {
+    if (window.monaco) return Promise.resolve();
+    if (monacoLoading) return monacoLoading;
+    window.MonacoEnvironment = { getWorkerUrl: () => "data:text/javascript;charset=utf-8," +
+      encodeURIComponent("self.MonacoEnvironment={baseUrl:'" + MONACO_BASE + "'};importScripts('" + MONACO_BASE + "vs/base/worker/workerMain.js');") };
+    monacoLoading = new Promise((ok, bad) => {
+      const s = document.createElement("script");
+      s.src = MONACO_BASE + "vs/loader.js"; s.onerror = bad;
+      s.onload = () => { window.require.config({ paths: { vs: MONACO_BASE + "vs" } }); window.require(["vs/editor/editor.main"], ok, bad); };
+      document.head.appendChild(s);
+    }).then(() => {
+      // no language gets more help than another: colours and words already typed only
+      const js = window.monaco.languages.typescript && window.monaco.languages.typescript.javascriptDefaults;
+      if (js) { js.setModeConfiguration({}); js.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: true }); }
+    }).catch(() => { monacoLoading = null; });
+    return monacoLoading;
   }
-  function cmMode(lang) {
+  function monacoLang(lang) {
     const l = String(lang || "").toLowerCase();
-    if (/sql/.test(l)) return "text/x-sql";
+    if (/sql/.test(l)) return "sql";
     if (/python|py\b/.test(l)) return "python";
-    if (/java(?!script)/.test(l)) return "text/x-java";
-    if (/c\+\+|cpp/.test(l)) return "text/x-c++src";
-    if (/c#|csharp/.test(l)) return "text/x-csharp";
-    if (/^c$|\bc\b/.test(l)) return "text/x-csrc";
-    if (/kotlin/.test(l)) return "text/x-kotlin";
+    if (/java(?!script)/.test(l)) return "java";
+    if (/c\+\+|cpp/.test(l)) return "cpp";
+    if (/c#|csharp/.test(l)) return "csharp";
+    if (/^c$|\bc\b/.test(l)) return "c";
+    if (/kotlin/.test(l)) return "kotlin";
+    if (/typescript/.test(l)) return "typescript";
     return "javascript";
   }
+  function ctDropModels() {
+    if (ctEditor) ctEditor.setModel(null);
+    Object.keys(ctModels).forEach(k => ctModels[k].dispose());
+    ctModels = {}; ctViews = {}; ctIndex = -1;
+  }
+  function ctModel(c, i) {
+    if (ctModels[i]) return ctModels[i];
+    const m = window.monaco.editor.createModel(String(c.answers[i] || ""), monacoLang(c.tasks[i].language));
+    m.updateOptions({ tabSize: 4, insertSpaces: true });
+    let last = m.getValue();
+    m.onDidChangeContent(e => {
+      // Long text put in at once that is neither typing, undo, reset, nor code already there (moving a line): refused.
+      const typed = t => String(t || "").replace(/\r/g, "").trim();
+      const pasted = !PROCTORING_PAUSED && isTestInProgress() && !e.isFlush && !e.isUndoing && !e.isRedoing &&
+        (e.changes || []).some(ch => typed(ch.text).length > PASTE_LIMIT_ && last.indexOf(typed(ch.text)) < 0);
+      if (pasted) {
+        const back = last, at = ctEditor && ctEditor.getPosition();
+        setTimeout(() => { if (ctModels[i] !== m) return; m.setValue(back); if (ctEditor && at) ctEditor.setPosition(at); }, 0);
+        if (window.toast) window.toast("Copy and paste are disabled during the test.", true);
+        return;
+      }
+      last = m.getValue().replace(/\r/g, "");
+      if (RAG_STATE.coding !== c || c.status !== "in_progress") return;
+      c.answers[i] = last;
+      codingDirty = true;
+    });
+    return (ctModels[i] = m);
+  }
   function mountCodingEditor() {
-    const ta = document.getElementById("coding-editor");
-    if (!ta || ta.dataset.cm) return;
-    loadCodeMirror().then(() => {
-      if (!window.CodeMirror || !document.body.contains(ta) || ta.dataset.cm) return;
-      ta.dataset.cm = "1";
-      const cm = window.CodeMirror.fromTextArea(ta, { mode: cmMode(ta.dataset.lang), lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false,
-        smartIndent: true, matchBrackets: true, autoCloseBrackets: true, styleActiveLine: true, theme: "material-darker", lineWrapping: false,
-        extraKeys: {
-          Tab: e => e.somethingSelected() ? e.indentSelection("add") : e.replaceSelection("    "),
-          "Shift-Tab": e => e.indentSelection("subtract"),
-          "Ctrl-/": e => e.toggleComment && e.toggleComment(), "Cmd-/": e => e.toggleComment && e.toggleComment(),
-          "Ctrl-Enter": () => window.codingRun(), "Cmd-Enter": () => window.codingRun()
-        } });
-      cm.setSize("100%", RAG_STATE.codingQFolded ? "max(480px, 76vh)" : "max(420px, 64vh)");
-      cm.getWrapperElement().style.cssText += ";border:1.5px solid #334155;border-radius:10px;font-size:14.5px;line-height:1.55;font-family:Consolas,'Cascadia Code',Menlo,monospace";
-      cm.on("change", () => { ta.value = cm.getValue(); window.codingInput(ta); });
-      // keep the cursor and scroll position when the screen is redrawn (Run, saving, switching back)
-      const view = (RAG_STATE.codingCmView || {})[RAG_STATE.codingIndex || 0];
-      if (view) { cm.setCursor(view.cursor); cm.scrollTo(view.left, view.top); cm.focus(); }
-      const keep = () => { RAG_STATE.codingCmView = RAG_STATE.codingCmView || {}; const sc = cm.getScrollInfo(); RAG_STATE.codingCmView[RAG_STATE.codingIndex || 0] = { cursor: cm.getCursor(), left: sc.left, top: sc.top }; };
-      cm.on("cursorActivity", keep); cm.on("scroll", keep);
-      RAG_STATE.codingCm = cm;
-      // the editor's own paste / drop, and long text put in at once (phone clipboard): refused during the test
-      cm.on("beforeChange", (inst, ch) => {
-        if (PROCTORING_PAUSED || !isTestInProgress()) return;
-        const len = (ch.text || []).join("\n").length;
-        if (ch.origin === "paste" || ch.origin === "drop" || (ch.origin === "+input" && len > PASTE_LIMIT_)) {
-          ch.cancel();
-          if (window.toast) window.toast("Copy and paste are disabled during the test.", true);
-        }
-      });
-      setTimeout(() => { try { cm.refresh(); } catch (e) {} }, 60); // measured after the layout settles
+    const q = document.getElementById("ct-question");
+    if (q && RAG_STATE.ctQScroll && RAG_STATE.ctQScroll.i === (RAG_STATE.codingIndex || 0)) q.scrollTop = RAG_STATE.ctQScroll.top; // a redraw scrolled it back up
+    if (!document.getElementById("ct-monaco")) return;
+    loadMonaco().then(() => {
+      const box = document.getElementById("ct-monaco"), c = RAG_STATE.coding, i = RAG_STATE.codingIndex || 0;
+      if (!window.monaco || !box || !c || !c.tasks[i] || c.tasks[i].type === "mcq") return;
+      if (ctTest !== c) { ctDropModels(); ctTest = c; }
+      if (!ctEditor) {
+        ctHost = document.createElement("div");
+        ctHost.className = "ct-host";
+        box.appendChild(ctHost);
+        ctEditor = window.monaco.editor.create(ctHost, { model: null, theme: ctDark() ? "vs-dark" : "vs", automaticLayout: true, fontSize: ctFont(), lineHeight: 1.55,
+          minimap: { enabled: false }, scrollBeyondLastLine: false, contextmenu: false, dragAndDrop: false, dropIntoEditor: { enabled: false }, pasteAs: { enabled: false },
+          copyWithSyntaxHighlighting: false, padding: { top: 10 }, fixedOverflowWidgets: true, quickSuggestions: true, wordBasedSuggestions: "currentDocument", ariaLabel: "Your code" });
+        ctEditor.addCommand(window.monaco.KeyMod.CtrlCmd | window.monaco.KeyCode.Enter, () => window.codingRun());
+        document.addEventListener("focusin", e => { ctFocused = Boolean(ctHost.contains && ctHost.contains(e.target)); });
+      } else if (ctHost.parentNode !== box) box.appendChild(ctHost);
+      const ta = document.getElementById("coding-editor");
+      if (ta) ta.style.display = "none";
+      if (ctIndex !== i) {
+        if (ctIndex >= 0) ctViews[ctIndex] = ctEditor.saveViewState();
+        ctEditor.setModel(ctModel(c, i));
+        if (ctViews[i]) ctEditor.restoreViewState(ctViews[i]);
+        ctIndex = i;
+      }
+      ctEditor.layout();
+      if (ctFocused) ctEditor.focus(); // the student was typing when the screen was redrawn
     });
   }
-  window.codingRun = async function () {
+  window.codingTheme = function () {
+    RAG_STATE.ctDark = !ctDark(); ctPref("dark", RAG_STATE.ctDark ? "1" : "0");
+    if (window.monaco) window.monaco.editor.setTheme(RAG_STATE.ctDark ? "vs-dark" : "vs");
+    refreshMentorView();
+  };
+  window.codingFont = function (d) {
+    RAG_STATE.ctFont = Math.max(11, Math.min(24, ctFont() + d)); ctPref("font", String(RAG_STATE.ctFont));
+    if (ctEditor) ctEditor.updateOptions({ fontSize: RAG_STATE.ctFont });
+    const ta = document.getElementById("coding-editor"); if (ta) ta.style.fontSize = RAG_STATE.ctFont + "px";
+  };
+  // Drag bars: "v" question | editor (percent), "h" editor / output (pixels). Arrow keys work too.
+  function ctResize(kind, value) {
+    const g = document.getElementById("ct-work");
+    if (!g) return;
+    if (kind === "v") RAG_STATE.ctW = Math.max(22, Math.min(62, value)); else RAG_STATE.ctH = Math.round(Math.max(120, Math.min(g.getBoundingClientRect().height * 0.65, value)));
+    g.style.setProperty(kind === "v" ? "--ct-q" : "--ct-out", kind === "v" ? RAG_STATE.ctW + "%" : RAG_STATE.ctH + "px");
+  }
+  window.codingDrag = function (e, kind) {
+    const g = document.getElementById("ct-work");
+    if (!g) return;
+    e.preventDefault();
+    const r = g.getBoundingClientRect(), bar = e.currentTarget;
+    bar.classList.add("dragging");
+    const move = ev => ctResize(kind, kind === "v" ? (ev.clientX - r.left) / r.width * 100 : r.bottom - ev.clientY);
+    const up = () => { bar.classList.remove("dragging"); ["pointermove", "pointerup", "pointercancel"].forEach(n => window.removeEventListener(n, n === "pointermove" ? move : up)); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+  };
+  window.codingDragKey = function (e, kind) {
+    const d = kind === "v" ? { ArrowLeft: -2, ArrowRight: 2 }[e.key] : { ArrowUp: 20, ArrowDown: -20 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    ctResize(kind, (kind === "v" ? RAG_STATE.ctW || 39 : RAG_STATE.ctH || 240) + d);
+  };
+  window.codingStdin = function (el) { (RAG_STATE.codingStdin = RAG_STATE.codingStdin || {})[RAG_STATE.codingIndex || 0] = el.value; };
+  window.codingRun = async function (own) { // own: on the student's own input instead of the examples
     const c = RAG_STATE.coding, i = RAG_STATE.codingIndex || 0;
     if (!c || RAG_STATE.codingRunning || !c.tasks[i] || c.tasks[i].type === "mod") return; // Part C is not run
     RAG_STATE.codingRunning = true;
     RAG_STATE.codingRuns = RAG_STATE.codingRuns || {};
     refreshMentorView();
     try {
-      const res = await callServer("runCodingCode", { part: c.part || RAG_STATE.codingPart, index: i, code: c.answers[i] || "" });
-      RAG_STATE.codingRuns[i] = { results: (res && res.results) || [] };
+      const res = await callServer("runCodingCode", Object.assign({ part: c.part || RAG_STATE.codingPart, index: i, code: c.answers[i] || "" }, own ? { input: codingOwnInput(i) } : {}));
+      RAG_STATE.codingRuns[i] = own ? { own: (res && res.own) || {} } : { results: (res && res.results) || [] };
     } catch (e) {
       RAG_STATE.codingRuns[i] = { error: e.message || String(e), results: [] };
     } finally {
@@ -3033,6 +3095,12 @@
       refreshMentorView();
     }
   };
+
+  // The custom input box starts with the first example's input.
+  function codingOwnInput(i) {
+    const own = (RAG_STATE.codingStdin || {})[i], ex = ((RAG_STATE.coding || {}).tasks[i].examples || [])[0];
+    return own !== undefined ? own : (ex && ex.input) || "";
+  }
 
   window.codingFoldQuestion = function (fold) {
     RAG_STATE.codingQFolded = Boolean(fold);
@@ -3045,6 +3113,7 @@
     const t = c.tasks[RAG_STATE.codingIndex || 0];
     if (!(await pgConfirm("Replace your code with the starting template?", "Reset", "Cancel"))) return;
     c.answers[RAG_STATE.codingIndex || 0] = t.starterCode || "";
+    if (ctTest === c && ctModels[RAG_STATE.codingIndex || 0]) ctModels[RAG_STATE.codingIndex || 0].setValue(t.starterCode || "");
     codingDirty = true;
     refreshMentorView();
   };
@@ -3066,6 +3135,12 @@
   // Live Run results: a console-style panel, a pass count on top, each example with input / expected / output.
   function runPanel(run) {
     const box = (label, text, col) => `<div style="min-width:0"><div style="font-size:.68rem;font-weight:800;letter-spacing:.05em;color:#94a3b8;margin-bottom:3px">${label}</div><pre style="margin:0;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #1e293b;color:${col || "#e2e8f0"};padding:8px 10px;border-radius:6px;font-size:12.5px;font-family:ui-monospace,Consolas,monospace;max-height:180px;overflow:auto">${text}</pre></div>`;
+    if (run.own) {
+      const o = run.own, good = o.ran && !Number(o.exitCode);
+      return `<div aria-live="polite" class="ct-own"><div style="font-size:.82rem;font-weight:800;margin-bottom:6px;color:${good ? "#4ade80" : o.ran === false ? "#fbbf24" : "#f87171"}">${good ? "Ran on your input" : o.ran === false ? "⚠ Could not run" : "✗ Stopped with an error"}</div>
+        ${o.ran === false ? "" : box("OUTPUT", window.esc(o.output) || '<span style="color:#94a3b8">(nothing printed)</span>')}
+        ${o.error ? `<div style="margin-top:6px">${box("ERROR", window.esc(o.error), "#f87171")}</div>` : ""}</div>`;
+    }
     const rs = run.results || [], ok = rs.filter(r => r.passed).length, all = rs.length && ok === rs.length;
     return `<div aria-live="polite" style="background:#0f172a;border-radius:12px;margin-bottom:12px;overflow:hidden;border:1px solid #1e293b">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#111827;border-bottom:1px solid #1e293b;font-size:.8rem;font-weight:800">
@@ -3095,17 +3170,17 @@
     const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
     const isCode = t.type !== "mcq";
     const folded = isCode && RAG_STATE.codingQFolded; // question hidden: editor takes the full width
-    return `<div style="max-width:${isCode ? 1440 : 960}px;margin:16px auto 32px;padding:0 24px">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0">
+    return `<div style="max-width:${isCode ? "none" : "960px"};margin:${isCode ? "8px auto 12px" : "16px auto 32px"};padding:0 ${isCode ? 16 : 24}px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:${isCode ? 8 : 16}px;padding-bottom:${isCode ? 8 : 14}px;border-bottom:1px solid #e2e8f0">
         <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? partLabel(c.part) + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.language ? ` · ${window.esc(c.language)}` : ""}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:${isCode ? 8 : 20}px">
         ${c.tasks.length < 2 ? "" : c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
       </div>
-      <div style="${folded ? "display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;align-items:start" : isCode ? "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:28px;align-items:start" : ""}">
-      ${folded ? `<button type="button" onclick="codingFoldQuestion(false)" title="Show the question" aria-label="Show the question" style="height:74vh;border:1px solid #e9d5ff;background:#faf5ff;border-radius:12px;cursor:pointer;color:#6d28d9;font-weight:800;font-size:.8rem;writing-mode:vertical-rl;letter-spacing:.06em">▸ SHOW QUESTION</button>` : ""}
-      <div style="${folded ? "display:none" : isCode ? "max-height:74vh;overflow:auto;padding-right:6px" : ""}">
+      <div ${isCode ? `id="ct-work" class="ct-work${folded ? " folded" : ""}${t.type === "mod" ? " no-run" : ""}" style="--ct-q:${RAG_STATE.ctW || 39}%;--ct-out:${RAG_STATE.ctH || 240}px"` : ""}>
+      ${folded ? `<button type="button" class="ct-show" onclick="codingFoldQuestion(false)" title="Show the question" aria-label="Show the question">▸ SHOW QUESTION</button>` : ""}
+      <div ${isCode ? `id="ct-question" class="ct-question" onscroll="RAG_STATE.ctQScroll={i:${i},top:this.scrollTop}"` : ""}>
       <div style="border:1px solid #e9d5ff;background:#fdfbff;border-radius:14px;padding:22px 24px;margin-bottom:16px">
         <div style="font-size:.8rem;font-weight:800;color:#6d28d9;margin-bottom:12px;letter-spacing:.02em">${window.esc(t.title || "")} · ${marks(t)}${t.language ? " · " + window.esc(t.language) : ""}${t.file ? " · from " + window.esc(t.file) : ""}</div>
         ${t.choice ? `<div style="font-size:.82rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin-bottom:8px">${Number(t.pick || 1) > 1 ? `Answer any ${t.pick} of these ${c.tasks.filter(x => x.choice).length} coding questions; only the first ${t.pick} you write are marked.` : `Answer only ONE of the ${c.tasks.filter(x => x.choice).length} coding questions; only the first one you write is marked.`}</div>` : ""}
@@ -3114,28 +3189,39 @@
       ${t.type === "mod" && t.hint ? `<div style="font-size:.9rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;margin-bottom:16px">💡 ${window.esc(t.hint)}</div>` : ""}
       ${t.type === "mcq" || t.type === "mod" ? "" : renderProblemDetails(t)}
       </div>
-      <div>
+      ${isCode && !folded ? `<div class="ct-bar-v" role="separator" aria-orientation="vertical" aria-label="Resize the question panel" tabindex="0" onpointerdown="codingDrag(event,'v')" onkeydown="codingDragKey(event,'v')"></div>` : ""}
+      <div ${isCode ? `class="ct-right"` : ""}>
       ${t.type === "mcq" ? `<div role="radiogroup" aria-label="Options for question ${i + 1}" style="display:flex;flex-direction:column;gap:12px;margin:4px 0 20px">
         ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:14px 18px;border-radius:12px;cursor:pointer;font-size:.97rem;line-height:1.5;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
-      </div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <span style="font-size:.8rem;font-weight:800;color:#334155">&lt;/&gt; Code · ${window.esc(t.language || "")}</span>
-        <span style="display:flex;gap:6px">
-          <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="codingFoldQuestion(${!folded})">${folded ? "▸ Show question" : "◂ Hide question · bigger editor"}</button>
-          <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="codingResetTemplate()">↺ Reset to template</button>
+      </div>` : `<div class="ct-tools">
+        <span class="ct-lang">${window.esc(t.language || "Code")}</span>
+        <span class="ct-hint">Saved automatically${t.type === "mod" ? " · checked by the AI, not run" : " · Ctrl+Enter runs"} · Ctrl+/ comments a line</span>
+        <span class="ct-btns">
+          <button type="button" onclick="codingTheme()">${ctDark() ? "Light" : "Dark"} editor</button>
+          <button type="button" onclick="codingFont(-1)" aria-label="Smaller text">A-</button>
+          <button type="button" onclick="codingFont(1)" aria-label="Bigger text">A+</button>
+          <button type="button" onclick="codingFoldQuestion(${!folded})">${folded ? "Show question" : "Hide question"}</button>
+          <button type="button" onclick="codingResetTemplate()">Reset to template</button>
         </span>
       </div>
-      <textarea id="coding-editor" data-lang="${window.esc(t.language || "")}" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
-        style="width:100%;box-sizing:border-box;min-height:340px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:1.5;padding:12px;border-radius:10px;border:1.5px solid #94a3b8;background:#0f172a;color:#e2e8f0;tab-size:4"
-        aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0">
-        ${t.type === "mod" ? `<span style="font-size:.78rem;color:#64748b">Saved automatically. Change the code above as asked; it is checked by the AI (not run). <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents.</span>`
-          : `<span style="font-size:.78rem;color:#64748b">Saved automatically. <b>Ctrl+Enter</b> runs it on the examples · <b>Ctrl+/</b> comments a line · <b>Tab / Shift+Tab</b> indents. Any correct approach gets full marks.</span>
-        <button type="button" class="btn primary" style="padding:6px 16px;font-size:13px;background:#16a34a;border-color:#16a34a" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run"}</button>`}
+      <div id="ct-monaco" class="ct-monaco"><textarea id="coding-editor" data-lang="${window.esc(t.language || "")}" spellcheck="false" autocomplete="off" oninput="codingInput(this)" onkeydown="codingKey(event, this)"
+        style="font-size:${ctFont()}px" aria-label="Your code for question ${i + 1}">${window.esc(c.answers[i] || "")}</textarea></div>
+      ${t.type === "mod" ? "" : `<div class="ct-bar-h" role="separator" aria-orientation="horizontal" aria-label="Resize the output panel" tabindex="0" onpointerdown="codingDrag(event,'h')" onkeydown="codingDragKey(event,'h')"></div>
+      <div class="ct-console">
+        <div class="ct-tools">
+          <button type="button" class="ct-run" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun()">${RAG_STATE.codingRunning ? "Running…" : "▶ Run examples"}</button>
+          ${t.type === "sql" ? "" : `<button type="button" ${RAG_STATE.codingRunning ? "disabled" : ""} onclick="codingRun(true)">Run my input</button>`}
+          <span class="ct-hint">Any correct approach gets full marks.</span>
+        </div>
+        <div class="ct-io${t.type === "sql" ? " one" : ""}">
+          ${t.type === "sql" ? "" : `<div class="ct-stdin"><label for="ct-stdin">Custom input</label>
+            <textarea id="ct-stdin" spellcheck="false" maxlength="4000" oninput="codingStdin(this)">${window.esc(codingOwnInput(i))}</textarea></div>`}
+          <div class="ct-out">${(RAG_STATE.codingRuns || {})[i] ? runPanel(RAG_STATE.codingRuns[i]) : `<p class="ct-hint" style="margin:0">Run your code to see its output here.</p>`}</div>
+        </div>
+      </div>`}`}
       </div>
-      ${(RAG_STATE.codingRuns || {})[i] ? runPanel(RAG_STATE.codingRuns[i]) : ""}`}
       </div>
-      </div>
-      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:${isCode ? 10 : 0}px">
         <button type="button" class="btn secondary" ${i === 0 ? "disabled" : ""} onclick="codingGoTo(${i - 1})">← Previous</button>
         <div style="display:flex;gap:10px">
           ${i < c.tasks.length - 1 ? `<button type="button" class="btn secondary" onclick="codingGoTo(${i + 1})">Next →</button>`

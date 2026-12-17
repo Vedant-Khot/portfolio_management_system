@@ -370,6 +370,13 @@ function runCodingCode_(caller, payload) {
   if (!t || t.type === "mcq" || t.type === "mod") throw new Error("Only code questions can be run.");
   var code = String(payload && payload.code || "").slice(0, CT_MAX_CODE_CHARS_);
   if (!code.trim()) throw new Error("Write some code first.");
+  if (payload && typeof payload.input === "string") { // the student's own input: run once, not compared, not saved
+    if (t.type === "sql") throw new Error("SQL questions run on the given tables only.");
+    var key = "";
+    try { key = teamCompilerKey_(row.teamId); } catch (e) {}
+    var o = runCodeOnline_(t.language, code, payload.input.slice(0, 4000), key);
+    return { success: true, own: { ran: o.ok, output: o.output || "", error: o.error || "", exitCode: o.exitCode || 0 } };
+  }
   return { success: true, results: runTaskExamples_(t, code, row.teamId) };
 }
 

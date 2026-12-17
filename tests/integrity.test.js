@@ -774,7 +774,7 @@ test("Stage 3 GitHub test: code questions get a LeetCode-style screen (examples,
   assert.match(html, /Constraints:/);
   assert.match(html, /id="coding-editor" data-lang="Python"/);
   assert.match(html, /Reset to template/);
-  assert.match(html, /grid-template-columns:minmax\(0,1fr\) minmax\(0,1.25fr\)/, "problem left, editor right");
+  assert.match(html, /id="ct-question"[\s\S]*ct-bar-v[\s\S]*id="ct-monaco"[\s\S]*ct-bar-h[\s\S]*Run examples[\s\S]*Run my input/, "problem left; editor over output on the right");
   m.state.codingIndex = 0;
   html = m.win.renderMentorStudioPage();
   assert.match(html, /role="radio"/);
@@ -831,4 +831,89 @@ test("proctoring: a quick switch to another window counts at once; text put in w
   assert.equal(ev("insertFromPaste", "x").defaultPrevented, true);
   assert.equal(ev("insertText", "a phone clipboard chip pasting a long answer").defaultPrevented, true);
   assert.equal(ev("insertText", "a").defaultPrevented, false, "typing works");
+});
+
+/* Stage 3 editor: a fake Monaco, just enough to check our side of it */
+function editorMentor(callServer) {
+  const m = loadMentor(callServer || (() => Promise.resolve({})));
+  const made = { editors: 0, disposed: 0 };
+  const model = (text, lang) => {
+    const subs = [];
+    const fire = (e) => subs.forEach((f) => f(Object.assign({ changes: [] }, e)));
+    return { lang, getValue: () => text, updateOptions() {}, dispose() { made.disposed++; }, onDidChangeContent: (f) => subs.push(f),
+      setValue(v) { text = v; fire({ isFlush: true }); }, put(v) { text += v; fire({ changes: [{ text: v }] }); } };
+  };
+  m.win.monaco = { KeyMod: { CtrlCmd: 2048 }, KeyCode: { Enter: 3 }, editor: { createModel: model, setTheme() {}, create() {
+    made.editors++;
+    return (made.ed = { addCommand() {}, setModel(x) { made.model = x; }, saveViewState() { return {}; }, restoreViewState() {}, layout() {}, focus() {}, updateOptions() {}, getPosition() { return null; }, setPosition() {} });
+  } } };
+  const box = () => ({ style: {}, kids: [], appendChild(h) { h.parentNode = this; this.kids.push(h); } });
+  let cur = box();
+  const ta = { style: {} };
+  m.doc.getElementById = (id) => (id === "ct-monaco" ? cur : id === "coding-editor" ? ta : id === "mentor-split-pane" ? m.pane : null);
+  const code = (l, s, x) => Object.assign({ type: "code", title: "Code", prompt: "p", language: l, starterCode: s, examples: [{ input: "5 6", output: "11" }], marks: 10 }, x);
+  Object.assign(m.state, { sessionActive: true, activePersona: "coding", currentStep: "coding", codingIndex: 0, codingPart: "B",
+    coding: { part: "B", status: "in_progress", secondsLeft: 2700, tasks: [code("Python", "start A"), code("C++", "start B")], answers: ["start A", "start B"] } });
+  const draw = async () => { cur = box(); m.win.renderMentorStudioPage(); await flush(); return cur; };
+  return { m, made, ta, draw };
+}
+
+test("Stage 3 editor: one editor survives redraws; each question keeps its own text; typing is saved as the answer", async () => {
+  const { m, made, ta, draw } = editorMentor();
+  await draw();
+  assert.equal(made.model.lang, "python");
+  assert.equal(ta.style.display, "none", "the plain box is hidden once the editor is there");
+  made.model.put("\nx = 1");
+  assert.equal(m.state.coding.answers[0], "start A\nx = 1");
+  const first = made.model;
+  assert.equal((await draw()).kids.length, 1, "put back after a redraw");
+  m.state.codingIndex = 1; await draw();
+  assert.equal(made.model.lang, "cpp"); assert.equal(made.model.getValue(), "start B");
+  m.state.codingIndex = 0; await draw();
+  assert.equal(made.model, first);
+  assert.equal(made.editors, 1);
+  await m.win.codingResetTemplate();
+  assert.equal(first.getValue(), "start A"); assert.equal(m.state.coding.answers[0], "start A");
+  m.state.coding = Object.assign({}, m.state.coding, { answers: ["new test", ""] }); await draw();
+  assert.equal(made.disposed, 2, "another test starts with fresh text"); assert.equal(made.model.getValue(), "new test");
+});
+
+test("Stage 3 editor: long text put in at once is refused; moving a line already there is allowed", async () => {
+  const { m, made, draw } = editorMentor();
+  await draw();
+  const line = "total = first + second";
+  for (const ch of line) made.model.put(ch);
+  made.model.put("\n" + line + "                    ");
+  const before = m.state.coding.answers[0];
+  assert.match(before, /second\ntotal/);
+  made.model.put("def solve(a, b):\n    return sorted(a + b)[0] # from somewhere");
+  await flush();
+  assert.equal(m.state.coding.answers[0], before);
+  assert.equal(made.model.getValue(), before);
+  assert.match(m.toasts.join(), /disabled during the test/);
+});
+
+test("Stage 3 editor: if it cannot load, the plain text box still works", async () => {
+  const { m, ta, draw } = editorMentor();
+  delete m.win.monaco;
+  m.doc.createElement = () => ({ style: {} });
+  m.doc.head.appendChild = (s) => s.onerror && s.onerror(new Error("blocked"));
+  await draw();
+  assert.notEqual(ta.style.display, "none");
+  m.win.codingInput({ value: "typed" });
+  assert.equal(m.state.coding.answers[0], "typed");
+});
+
+test("Run my input sends the student's input (first example by default) and shows the output without pass/fail", async () => {
+  const sent = [];
+  const { m } = editorMentor((a, p) => { if (a === "runCodingCode") sent.push(p); return Promise.resolve({ own: { ran: true, output: "11 <b>", exitCode: 0 } }); });
+  await m.win.codingRun(true);
+  assert.equal(sent[0].input, "5 6");
+  m.win.codingStdin({ value: "1 2" });
+  await m.win.codingRun(true);
+  assert.equal(sent[1].input, "1 2");
+  const html = m.win.renderMentorStudioPage();
+  assert.match(html, /Ran on your input/); assert.match(html, />1 2<\/textarea>/); assert.doesNotMatch(html, /examples passed/);
+  await m.win.codingRun();
+  assert.equal("input" in sent[2], false);
 });
