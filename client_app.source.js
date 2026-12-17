@@ -5218,7 +5218,7 @@ window.toggleTheme = function () {
       .sort((a, b) => String(a.teamId).localeCompare(String(b.teamId)));
     const hod = window.isHodRole_();
     const qList = list => `<ol style="margin:0;padding-left:20px">${list.map(x => `
-            <li style="margin-bottom:12px"><b>${esc(x.title || "")}</b> <span style="color:#64748b">(${esc(x.marks || 1)} mark${Number(x.marks) === 1 ? "" : "s"})</span>${x.file ? ` <code style="font-size:11.5px;color:#475569">${esc(x.file)}</code>` : ""}
+            <li style="margin-bottom:12px"><b>${esc(x.title || "")}</b> <span style="color:#64748b">(${esc(x.marks || 1)} mark${Number(x.marks) === 1 ? "" : "s"})</span>${x.file ? ` <code style="font-size:11.5px;color:#475569">${esc(x.file)}</code>` : ""}${x.ai ? ` <span style="font-size:11.5px;color:#64748b">· Written by ${esc(x.ai)}${Object.keys(x.starterAi || {}).map(l => `; ${esc(l)} template by ${esc(x.starterAi[l] || "unknown")}`).join("")}</span>` : ""}
               <div style="white-space:pre-wrap;margin-top:3px">${esc(x.prompt || x.question || "")}</div>
               ${x.type === "mcq" ? renderMcqOptions(x.options, x.correctIndex) : x.modelAnswer ? `<pre style="background:#f1f5f9;padding:8px;border-radius:6px;overflow:auto;font-size:12px;margin:4px 0">${esc(x.modelAnswer)}</pre>` : x.expectedAnswer ? `<div style="color:#334155;margin-top:3px">✔ ${esc(x.expectedAnswer)}</div>` : ""}
             </li>`).join("")}</ol>`;

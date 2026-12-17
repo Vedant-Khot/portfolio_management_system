@@ -341,25 +341,29 @@ test("team code runner key: saved once per team, used for Run; busy (429) falls 
   assert.throws(() => ok(call(ctx, "saveCompilerKey", { key: "x" }, token)), /does not look like/);
 });
 
-test("Part B language: the team's main language (no choice); templates made on first use (Groq first), saved for teammates", () => {
+test("Part B language: the team's main language (no choice); templates made on first use (Gemini; Groq only if it fails), saved for teammates", () => {
   const gas = setup();
   const { ctx } = gas;
   ctx.teamMainLanguage_ = () => "Java";
   const real = ctx.callGeminiApiCascade_;
   let starterCalls = 0, groqCalls = 0;
-  ctx.groqFallback_ = (payloads, idxs, results) => { groqCalls++; results[0] = { ok: true, text: JSON.stringify({ templates: [0, 1, 2].map(k => ({ imports: "import java.util.*;", signature: "public static int f" + k + "(int[] a) {", defaultReturn: "return 0;", main: "public static void main(String[] args) {\n\tScanner s = new Scanner(System.in);\n\tSystem.out.println(f" + k + "(new int[0]));\n}" })) }) }; };
-  ctx.callGeminiApiCascade_ = (payload) => (/translate a Python starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, { text: "{}" }) : real(payload));
+  const templates = { text: JSON.stringify({ templates: [0, 1, 2].map(k => ({ imports: "import java.util.*;", signature: "public static int f" + k + "(int[] a) {", defaultReturn: "return 0;", main: "public static void main(String[] args) {\n\tScanner s = new Scanner(System.in);\n\tSystem.out.println(f" + k + "(new int[0]));\n}" })) }) };
+  ctx.groqFallback_ = () => { groqCalls++; };
+  ctx.callGeminiApiCascade_ = (payload) => (/translate a Python starter template/.test(payload.contents[0].parts[0].text) ? (starterCalls++, Object.assign({ model: "gemini-x" }, templates)) : Object.assign({ model: "groq:y" }, real(payload)));
   const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
   const t = ok(call(ctx, "getCodingTest", { part: "B", language: "Python" }, lead)); // the student's choice is ignored
   assert.equal(t.language, "Java");
   assert.deepEqual(Array.from(t.tasks, (x) => x.language), ["Java", "Java", "Java"]);
   assert.equal(t.tasks[2].starterCode, "import java.util.*;\n\npublic class Main {\n    public static int f2(int[] a) {\n        // Write your code here\n        return 0;\n    }\n\n    public static void main(String[] args) {\n        Scanner s = new Scanner(System.in);\n        System.out.println(f2(new int[0]));\n    }\n}\n", "built around an empty body; tabs become spaces");
   assert.doesNotMatch(JSON.stringify(t), /"starters"/, "other languages are not sent");
-  assert.equal(groqCalls, 1); assert.equal(starterCalls, 0, "Groq answered: Gemini not needed");
+  assert.equal(starterCalls, 1); assert.equal(groqCalls, 0, "Gemini answered: Groq not needed");
+  assert.doesNotMatch(JSON.stringify(t), /gemini-x|groq:y/, "students are not told which AI wrote it");
+  const kept = JSON.parse(ctx.findCodingTest_(LEAD_A03, "B").tasksJson)[0], own = ctx.srqDone_("A-03", LEAD_A03).find((x) => x.type === "code");
+  assert.deepEqual([kept.ai, kept.starterAi, own.starterAi.Java], ["groq:y", "gemini-x", "gemini-x"], "but it is saved for staff");
   ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
-  assert.equal(groqCalls, 2, "the teammate has their own questions, so their own Java templates");
+  assert.equal(starterCalls, 2, "the teammate has their own questions, so their own Java templates");
   ok(call(ctx, "getCodingTest", { part: "B", language: "Java" }, member));
-  assert.equal(groqCalls, 2, "reopening reuses the saved templates");
+  assert.equal(starterCalls, 2, "reopening reuses the saved templates");
   assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.B.language, "Java");
 });
 
@@ -624,4 +628,14 @@ test("Run on the student's own input: once, cut at 4000 characters, not compared
   ok(call(ctx, "getCodingTest", C, token));
   assert.match(call(ctx, "runCodingCode", { part: "C", index: 0, code: "x", input: "1" }, token).error, /Only code questions/);
   assert.equal(runs.length, graded, "refused before anything is run");
+});
+
+test("templates with no Gemini key: Groq makes them", () => {
+  const { ctx } = setup();
+  const set = [{ type: "code", prompt: "p", starterCode: "x", examples: [] }];
+  ctx.srqDone_ = () => set; ctx.getStudentRepoTestSet_ = () => set; ctx.geminiKeyCandidates_ = () => []; ctx.srqRow_ = () => null;
+  ctx.callGeminiApiCascade_ = () => { throw new Error("not called"); };
+  ctx.groqFallback_ = (p, i, r) => { r[0] = { ok: true, model: "groq:z", text: JSON.stringify({ templates: [{ signature: "int f(int n) {", defaultReturn: "return 0;", main: 'int main() { int n; scanf("%d", &n); printf("%d", f(n)); }' }] }) }; };
+  ctx.rqEnsureStarters_("A-03", "C", "", LEAD_A03);
+  assert.equal(set[0].starterAi.C, "groq:z");
 });

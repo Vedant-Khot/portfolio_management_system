@@ -183,7 +183,7 @@ function partTasks_(set, part, teamId, usn, language) {
   if (part === "A") return shuffleForStudent_(set.filter(function (t) { return t.type === "mcq"; }));
   if (part === "B") return set.filter(function (t) { return t.type === "code" || t.type === "sql"; }).map(function (t) {
     t = JSON.parse(JSON.stringify(t));
-    if (t.type === "code" && language && t.starters && t.starters[language]) { t.language = language; t.starterCode = t.starters[language]; }
+    if (t.type === "code" && language && t.starters && t.starters[language]) { t.language = language; t.starterCode = t.starters[language]; t.starterAi = (t.starterAi || {})[language] || t.ai || ""; }
     delete t.starters; // only the chosen language is kept with the test
     return t;
   });

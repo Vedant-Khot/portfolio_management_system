@@ -333,7 +333,7 @@ function rqCheckStarters_(items, onlyLang) {
 }
 
 /**
- * Part B templates in one language, made when the first student of the team picks it (Groq first: fast; then Gemini),
+ * Part B templates in one language, made when the first student of the team needs it (Gemini; Groq only when Gemini fails),
  * run once to check they work (one more try for any that fail), and saved in the team's set for the teammates.
  * Python comes from the set's own template. Returns the set; throws if a template still cannot be made.
  */
@@ -348,20 +348,20 @@ function rqEnsureStarters_(teamId, language, optKey, usn) {
   var keys = geminiKeyCandidates_(optKey, tid, true);
   for (var attempt = 0; attempt < 2 && need().length; attempt++) {
     var idx = need(), payload = rqStarterPayload_(set, idx, language), res = [null];
-    if (attempt === 0) { try { groqFallback_([payload], [0], res, null, keys[0] || ""); } catch (e) {} } // Groq first
-    if (!(res[0] && res[0].ok) && keys.length) {
-      try { res[0] = callGeminiApiCascade_(payload, keys[0], { deadlineMs: 60000, noGroq: true }); res[0].ok = true; } catch (e) { Logger.log("Starter templates (" + language + "): " + e.message); }
-    }
+    try {
+      if (keys.length) res[0] = callGeminiApiCascade_(payload, keys[0], { deadlineMs: 45000 }); // falls back to Groq by itself
+      else groqFallback_([payload], [0], res, null, "");
+    } catch (e) { Logger.log("Starter templates (" + language + "): " + e.message); }
     var got = [];
     try { got = ((parseGeminiJson_(res[0] && res[0].text) || {}).templates || []).map(function (p) { return rqBuildStarter_(language, p); }); } catch (e) {}
-    idx.forEach(function (i, k) { if (got[k] && rqReadsAndPrints_(language, got[k])) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); } });
+    idx.forEach(function (i, k) { if (got[k] && rqReadsAndPrints_(language, got[k])) { set[i].starters = set[i].starters || {}; set[i].starters[language] = detab_(got[k]); (set[i].starterAi = set[i].starterAi || {})[language] = String(res[0].model || ""); } });
     rqCheckStarters_(idx.map(function (i) { return set[i]; }), language);
   }
   if (need().length) throw new Error(RQ_PREPARING_);
   withLock_(function () { // merge into the saved set (a teammate may have added another language meanwhile)
     var row = own ? srqRow_(tid, usn) : rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : [];
     if (saved.length !== set.length) return;
-    set.forEach(function (t, i) { if (t.type === "code" && t.starters && t.starters[language]) { saved[i].starters = saved[i].starters || {}; saved[i].starters[language] = t.starters[language]; } });
+    set.forEach(function (t, i) { if (t.type === "code" && t.starters && t.starters[language]) { saved[i].starters = saved[i].starters || {}; saved[i].starters[language] = t.starters[language]; if (t.starterAi) saved[i].starterAi = Object.assign(saved[i].starterAi || {}, t.starterAi); } });
     if (own) srqSave_(tid, usn, { questionsJson: JSON.stringify(saved) }); else rqSave_(tid, { questionsJson: JSON.stringify(saved) });
     set = saved;
   });
@@ -405,6 +405,12 @@ function rqBuildStarter_(language, p) {
   var imports = String(p.imports || "").trim();
   if (language === "Java") return (imports ? imports + "\n\n" : "") + "public class Main {\n" + ind(fn, 4) + "\n\n" + ind(main, 4) + "\n}\n";
   return (imports ? imports + "\n\n" : "") + fn + "\n\n" + main + "\n";
+}
+
+/** Notes on every task which AI model wrote it (staff see it; never sent to students). */
+function rqMadeBy_(set, model) {
+  (set || []).concat((set && set.spares) || []).forEach(function (t) { t.ai = String(model || ""); });
+  return set;
 }
 
 /** AI reply -> 10 mcq + 3 code/sql (pick 2) + 1-4 mod tasks, or null when anything is missing. */
@@ -461,7 +467,7 @@ function getTeamRepoTestSet_(teamId, optKey) {
   for (var k = 0; k < keys.length && k < 1; k++) {
     try {
       var res = callGeminiApiCascade_(rqPayload_(tid, repo), keys[k], { deadlineMs: 75000 });
-      var items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(res.text), repo.summary));
+      var items = rqVerifyTasks_(rqMadeBy_(rqNormalize_(parseGeminiJson_(res.text), repo.summary), res.model));
       if (items) {
         rqSave_(tid, { status: "done", error: "", repoUrl: repo.url, questionsJson: JSON.stringify(items) });
         cache.remove(mk);
@@ -527,7 +533,7 @@ function getStudentRepoTestSet_(teamId, usn, optKey) {
   for (var k = 0; k < keys.length && k < 1; k++) { // one quick try; otherwise the team's set, so the test opens now
     try {
       var res = callGeminiApiCascade_(rqPayload_(tid, repo, opts), keys[k], { deadlineMs: 60000 });
-      var items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(res.text), repo.summary, true), team);
+      var items = rqVerifyTasks_(rqMadeBy_(rqNormalize_(parseGeminiJson_(res.text), repo.summary, true), res.model), team);
       if (items) { srqSave_(tid, usn, { status: "done", error: "", questionsJson: JSON.stringify(items) }); return items; }
     } catch (e) { Logger.log("Student set " + opts.forStudent + ": " + e.message); }
   }
@@ -553,7 +559,7 @@ function processRepoQuestionQueue_(deadline) {
     ready.forEach(function (x, i) {
       if (i && deadline && Date.now() > deadline + RQ_CHECK_MS_) return; // stays queued for the next run
       var res = results[i], items = null, runErr = "";
-      try { if (res.ok) items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(res.text), x.repo.summary)); } catch (e) { runErr = String(e.message || e).slice(0, 200); }
+      try { if (res.ok) items = rqVerifyTasks_(rqMadeBy_(rqNormalize_(parseGeminiJson_(res.text), x.repo.summary), res.model)); } catch (e) { runErr = String(e.message || e).slice(0, 200); }
       if (items) {
         rqSave_(x.teamId, { status: "done", error: "", attempts: x.attempts, repoUrl: x.repo.url, questionsJson: JSON.stringify(items) });
         done++;
@@ -590,7 +596,7 @@ function processStudentRepoQueue_(deadline, max) {
   ready.forEach(function (x, i) {
     if (i && deadline && Date.now() > deadline + RQ_CHECK_MS_) return; // stays queued for the next run
     var items = null, runErr = "", attempts = Number(x.r.attempts || 0) + 1;
-    try { if (results[i].ok) items = rqVerifyTasks_(rqNormalize_(parseGeminiJson_(results[i].text), x.repo.summary, true), x.team); } catch (e) { runErr = String(e.message || e).slice(0, 200); }
+    try { if (results[i].ok) items = rqVerifyTasks_(rqMadeBy_(rqNormalize_(parseGeminiJson_(results[i].text), x.repo.summary, true), results[i].model), x.team); } catch (e) { runErr = String(e.message || e).slice(0, 200); }
     if (items) { srqSave_(x.r.teamId, x.r.studentUsn, { status: "done", error: "", attempts: attempts, questionsJson: JSON.stringify(items) }); done++; }
     else srqSave_(x.r.teamId, x.r.studentUsn, { status: attempts >= RQ_MAX_ATTEMPTS_ ? "error" : "queued", attempts: attempts, error: results[i].ok ? runErr || "AI returned an incomplete set" : String(results[i].error || "").slice(0, 200) });
   });
