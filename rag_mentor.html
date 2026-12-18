@@ -1419,6 +1419,8 @@
       ((step === "descriptive" || step === "descriptive_review") && !RAG_STATE.descSubmitted) ||
       (step === "coding" && RAG_STATE.coding && RAG_STATE.coding.status === "in_progress"))); // submitted: results show with the sidebar
     document.documentElement.classList.toggle("pg-test-focus", on);
+    // coding parts also drop the app's top bar and page padding: the editor gets the height
+    document.documentElement.classList.toggle("pg-coding-test", on && step === "coding" && Boolean(RAG_STATE.coding.tasks && RAG_STATE.coding.tasks.some(t => t.type !== "mcq")));
     // Inline !important as well: beats every stylesheet rule (the class alone still left the sidebar on some screens)
     const sb = document.getElementById("app-sidebar") || document.querySelector(".sidebar");
     const shell = document.getElementById("app-shell") || document.querySelector(".shell");
@@ -3170,14 +3172,26 @@
     const marks = x => (x.marks || 2.5) + (Number(x.marks) === 1 ? " mark" : " marks");
     const isCode = t.type !== "mcq";
     const folded = isCode && RAG_STATE.codingQFolded; // question hidden: editor takes the full width
-    return `<div style="max-width:${isCode ? "none" : "960px"};margin:${isCode ? "8px auto 12px" : "16px auto 32px"};padding:0 ${isCode ? 16 : 24}px">
+    const tabs = c.tasks.length < 2 ? "" : c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:${isCode ? "4px 11px" : "7px 14px"};border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("");
+    const title = `${c.part ? partLabel(c.part) + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.language ? ` · ${window.esc(c.language)}` : ""}`;
+    const notProctored = c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : "";
+    if (isCode) return `<div class="ct-page">
+      <div class="ct-head">
+        <h2>💻 ${title}${notProctored}</h2>
+        <div class="ct-tabs" aria-label="Questions">${tabs}</div>
+        <div class="ct-clock">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
+      </div>
+      ${codingBody()}
+    </div>`;
+    return `<div style="max-width:960px;margin:16px auto 32px;padding:0 24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:${isCode ? 8 : 16}px;padding-bottom:${isCode ? 8 : 14}px;border-bottom:1px solid #e2e8f0">
-        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${c.part ? partLabel(c.part) + " · " + window.esc(c.partName || "") : "GitHub Test"}${c.language ? ` · ${window.esc(c.language)}` : ""}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${c.proctored === false ? ` <span style="font-size:.72rem;font-weight:800;color:#166534;background:#dcfce7;padding:2px 8px;border-radius:999px;vertical-align:middle">not proctored</span>` : ""}</h2>
+        <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${title}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${notProctored}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:${isCode ? 8 : 20}px">
-        ${c.tasks.length < 2 ? "" : c.tasks.map((x, k) => `<button type="button" onclick="codingGoTo(${k})" style="padding:7px 14px;border-radius:999px;font-weight:700;font-size:.82rem;cursor:pointer;border:1.5px solid ${k === i ? "#7c3aed" : "#cbd5e1"};background:${k === i ? "#7c3aed" : "#fff"};color:${k === i ? "#fff" : "#0f172a"}">${x.type === "mcq" ? k + 1 : k + 1 + ". " + (x.choice ? "Choice " : "") + window.esc(x.type === "sql" ? "SQL" : "Code")}${touched(k) ? " ✓" : ""}</button>`).join("")}
-      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">${tabs}</div>
+      ${codingBody()}
+    </div>`;
+    function codingBody() { return `
       <div ${isCode ? `id="ct-work" class="ct-work${folded ? " folded" : ""}${t.type === "mod" ? " no-run" : ""}" style="--ct-q:${RAG_STATE.ctW || 39}%;--ct-out:${RAG_STATE.ctH || 240}px"` : ""}>
       ${folded ? `<button type="button" class="ct-show" onclick="codingFoldQuestion(false)" title="Show the question" aria-label="Show the question">▸ SHOW QUESTION</button>` : ""}
       <div ${isCode ? `id="ct-question" class="ct-question" onscroll="RAG_STATE.ctQScroll={i:${i},top:this.scrollTop}"` : ""}>
@@ -3227,8 +3241,7 @@
           ${i < c.tasks.length - 1 ? `<button type="button" class="btn secondary" onclick="codingGoTo(${i + 1})">Next →</button>`
             : `<button type="button" class="btn primary" style="background:#7c3aed;border-color:#7c3aed" ${RAG_STATE.codingSubmitting ? "disabled" : ""} onclick="submitCodingTest(false)">${RAG_STATE.codingSubmitting ? "Submitting and grading…" : "Submit test"}</button>`}
         </div>
-      </div>
-    </div>`;
+      </div>`; }
   }
 
   function renderCodingReport() {
