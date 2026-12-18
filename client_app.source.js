@@ -5102,6 +5102,55 @@ window.toggleTheme = function () {
     catch (e) { toast("Could not load Stage 3 GitHub test results: " + (e.message || e), true); }
     finally { st.codingLoading = false; renderApp(); }
   };
+  // Filters on the loaded list (search box + dropdowns); the stats, table and PDFs all use it.
+  function filteredCodingTests() {
+    const st = ASSESSMENT_RESULTS_STATE, f = st.ghF || {}, q = (st.ghQuery || "").toLowerCase();
+    const pct = t => t.status === "graded" && t.maxScore ? (Number(t.score) || 0) / t.maxScore * 100 : null;
+    return ((st.coding && st.coding.tests) || []).filter(t =>
+      (!q || [t.studentName, t.studentUsn, t.teamId].some(v => String(v || "").toLowerCase().includes(q))) &&
+      (!f.part || t.part === f.part) && (!f.div || resultDivision(t) === f.div) && (!f.team || t.teamId === f.team) &&
+      (!f.status || t.status === f.status) &&
+      (!f.score || (pct(t) !== null && (f.score === "lt50" ? pct(t) < 50 : f.score === "ge50" ? pct(t) >= 50 : f.score === "ge80" ? pct(t) >= 80 : Number(t.score) === 0))) &&
+      (!f.warn || (f.warn === "yes" ? Number(t.tabSwitches) > 0 : /ended automatically/.test(t.proctorRemarks || ""))));
+  }
+  window.__filteredCodingTests = filteredCodingTests; // for tests
+  window.setGithubFilter = function (key, value) {
+    const st = ASSESSMENT_RESULTS_STATE;
+    if (!key) st.ghF = {}; else st.ghF = Object.assign({}, st.ghF, { [key]: value });
+    renderApp();
+  };
+  function codingPrintHtml(tests, answers) {
+    const st = ASSESSMENT_RESULTS_STATE, f = st.ghF || {};
+    const label = [f.part && "Part " + f.part, f.div && "Division " + f.div, f.team && "Team " + f.team, f.status && "Status: " + f.status, f.score && "Score: " + f.score, f.warn && "Warnings: " + f.warn, st.ghQuery && "Search: " + st.ghQuery].filter(Boolean).join(" · ") || "All attempts";
+    const td = "border:1px solid #cbd5e1;padding:5px 7px;vertical-align:top";
+    const pre = "white-space:pre-wrap;font:10.5px Consolas,monospace;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;padding:5px;margin:2px 0";
+    const result = t => t.status === "graded" ? t.score + " / " + t.maxScore : t.status === "submitted" ? "Being graded" : t.status === "replaced" ? "Replaced" : "In progress";
+    const head = `<h2 style="margin:0 0 4px;font:700 16px Arial,sans-serif">Stage 3 GitHub Test Results${answers ? " with answers" : ""}</h2>
+      <div style="font:12px Arial,sans-serif;color:#475569;margin-bottom:10px">${esc(label)} · ${tests.length} attempt(s) · generated ${esc(istTime(new Date().toISOString()))}</div>`;
+    if (!answers) return head + `<table style="width:100%;border-collapse:collapse;font:11px Arial,sans-serif">
+      <thead><tr style="background:#f1f5f9">${["#", "Team", "Student", "USN", "Part", "Started (IST)", "Result", "Warnings"].map(h => `<th style="${td};text-align:left">${h}</th>`).join("")}</tr></thead>
+      <tbody>${tests.map((t, i) => `<tr style="page-break-inside:avoid"><td style="${td}">${i + 1}</td><td style="${td}">${esc(t.teamId)}</td><td style="${td}">${esc(t.studentName || "")}</td><td style="${td}">${esc(t.studentUsn)}</td>
+        <td style="${td}">${esc(t.part || "")} ${esc(t.partName || "")}</td><td style="${td}">${esc(istTime(t.startedAt))}</td><td style="${td};font-weight:700">${esc(result(t))}</td><td style="${td}">${esc(t.tabSwitches || 0)}${/ended automatically/.test(t.proctorRemarks || "") ? " (ended)" : ""}</td></tr>`).join("")}</tbody></table>`;
+    const L = "ABCDEFGH", opt = (k, i) => (i === "" || i === null || i === undefined || isNaN(i)) ? "—" : L.charAt(i) + ". " + esc((k.options || [])[i] || "");
+    return head + tests.map((t, n) => `<section style="${n ? "page-break-before:always;" : ""}font:12px Arial,sans-serif">
+      <h2 style="margin:0 0 2px;font-size:15px">${esc(t.studentName || "")} (${esc(t.studentUsn)}) · Team ${esc(t.teamId)}</h2>
+      <div style="color:#334155;margin-bottom:6px">${esc(t.part || "")} ${esc(t.partName || "")} · Result <b>${esc(result(t))}</b> · Started ${esc(istTime(t.startedAt))} · Warnings ${esc(t.tabSwitches || 0)}${t.proctorRemarks ? " · " + esc(t.proctorRemarks) : ""}</div>
+      ${(t.tasks || []).map((k, i) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;margin:5px 0;page-break-inside:avoid">
+        <b>${i + 1}. ${esc(k.title || "")}</b>${k.language ? " · " + esc(k.language) : ""} · <b>Mark: ${k.score === null || k.score === undefined ? "—" : esc(k.score) + " / " + esc(k.marks)}</b>
+        <div style="white-space:pre-wrap;margin:3px 0">${esc(k.prompt || "")}</div>
+        ${k.type === "mcq" ? `<div>Student: ${opt(k, k.answer)} · Correct: ${opt(k, k.correctIndex)}</div>`
+          : k.type === "mod" ? `<div><b>Original snippet</b><div style="${pre}">${esc(k.snippet || "")}</div><b>Student's changed code</b><div style="${pre}">${esc(k.answer || "(no code)")}</div></div>`
+          : `<div><b>Student's code</b><div style="${pre}">${esc(k.answer || "(no code)")}</div>${k.modelAnswer ? `<b>Reference solution</b><div style="${pre}">${esc(k.modelAnswer)}</div>` : ""}
+            ${(k.runs || []).length ? `<div>${k.runs.map((r, m) => `Example ${m + 1}: ${r.passed ? "passed" : r.ran ? "failed" : "could not run"}`).join(" · ")}</div>` : ""}</div>`}
+        ${k.feedback ? `<div style="margin-top:3px;color:#475569"><b>Feedback:</b> ${esc(k.feedback)}</div>` : ""}</div>`).join("")}
+    </section>`).join("");
+  }
+  window.__codingPrintHtml = codingPrintHtml; // for tests
+  window.downloadCodingPdf = function (answers) {
+    const tests = filteredCodingTests();
+    if (!tests.length) { toast("There are no results to put in the PDF.", true); return; }
+    printResultsHtml(codingPrintHtml(tests, answers), answers ? "Answers" : "Results", "GitHub_Test_");
+  };
   window.openCodingResult = function (id) {
     ASSESSMENT_RESULTS_STATE.codingOpenId = ASSESSMENT_RESULTS_STATE.codingOpenId === id ? null : id;
     renderApp();
@@ -5145,15 +5194,30 @@ window.toggleTheme = function () {
   function renderCodingResultsPanel() {
     const st = ASSESSMENT_RESULTS_STATE;
     if (st.codingLoading || !st.coding) return `<div class="card" style="padding:20px;margin-bottom:20px">Loading Stage 3 GitHub test results…</div>`;
-    const q = (st.ghQuery || "").toLowerCase();
-    const tests = (st.coding.tests || []).filter(t => !q || [t.studentName, t.studentUsn, t.teamId].some(v => String(v || "").toLowerCase().includes(q)));
+    const all = st.coding.tests || [];
+    const tests = filteredCodingTests();
+    const f = st.ghF || {};
+    const sel = (key, label, opts) => `<select aria-label="${label}" onchange="setGithubFilter('${key}', this.value)" style="padding:6px 10px;border-radius:999px;border:1.5px solid #cbd5e1;font-size:12.5px;width:auto;min-height:0">${opts.map(([v, t]) => `<option value="${esc(v)}"${String(f[key] || "") === v ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+    const uniq = fn => [...new Set(all.map(fn).filter(Boolean))].sort();
     const status = t => t.status === "graded" ? `<b>${t.score} / ${t.maxScore}</b>` : t.status === "submitted" ? "Being graded" + (t.gradeError ? ` <span title="${esc(t.gradeError)}">⚠</span>` : "") : "In progress";
     return `<div class="card" style="padding:18px 20px;border-radius:14px;border:1.5px solid #ddd6fe;background:#fff;margin-bottom:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <h3 style="margin:0;font-size:16px;font-weight:800">💻 Stage 3 GitHub Test (A 10 MCQ · B 2 of 3 coding · C modify code · 40 marks)</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn secondary" onclick="downloadCodingPdf(false)" style="border-radius:999px;font-weight:700;font-size:12.5px">⬇ PDF</button>
+          <button type="button" class="btn secondary" onclick="downloadCodingPdf(true)" style="border-radius:999px;font-weight:700;font-size:12.5px">⬇ PDF with answers</button>
           <button type="button" class="btn secondary" onclick="loadCodingResults()" style="border-radius:999px;font-weight:700;font-size:12.5px">↻ Refresh</button>
         </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        ${sel("part", "Part", [["", "All parts"]].concat(uniq(t => t.part).map(p => [p, (/^M/.test(p) ? "Mock " + p.slice(1) : "Part " + p)])))}
+        ${sel("div", "Division", [["", "All divisions"]].concat(uniq(resultDivision).map(d => [d, "Division " + d])))}
+        ${sel("team", "Team", [["", "All teams"]].concat(uniq(t => t.teamId).map(x => [x, x])))}
+        ${sel("status", "Status", [["", "All statuses"], ["graded", "Graded"], ["submitted", "Being graded"], ["in_progress", "In progress"], ["replaced", "Replaced attempts"]])}
+        ${sel("score", "Score", [["", "Any score"], ["lt50", "Below 50%"], ["ge50", "50% and above"], ["ge80", "80% and above"], ["zero", "Zero"]])}
+        ${sel("warn", "Warnings", [["", "Any warnings"], ["yes", "With warnings"], ["ended", "Ended by proctoring"]])}
+        ${Object.values(f).some(Boolean) ? `<button type="button" class="btn secondary" onclick="setGithubFilter()" style="border-radius:999px;font-size:12px;padding:5px 12px">Clear filters</button>` : ""}
+        <span style="color:#64748b;font-size:12.5px">${tests.length} of ${all.length} attempts</span>
       </div>
       ${codingStatsHtml(tests)}
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
@@ -5990,7 +6054,7 @@ window.toggleTheme = function () {
       }).join("");
   }
 
-  function printResultsHtml(html, label) {
+  function printResultsHtml(html, label, prefix) {
     if (!document.getElementById("pg-print-style")) {
       const style = document.createElement("style");
       style.id = "pg-print-style";
@@ -6004,7 +6068,7 @@ window.toggleTheme = function () {
     area.innerHTML = html;
     const prevTitle = document.title;
     const div = ASSESSMENT_RESULTS_STATE.filterDivision || "all";
-    document.title = "AI_Viva_" + label + "_" + (div !== "all" ? "Div" + div + "_" : "") + new Date().toISOString().slice(0, 10); // default PDF file name
+    document.title = (prefix || "AI_Viva_") + label + "_" + (div !== "all" ? "Div" + div + "_" : "") + new Date().toISOString().slice(0, 10); // default PDF file name
     document.body.classList.add("pg-printing");
     const done = () => { document.body.classList.remove("pg-printing"); area.innerHTML = ""; document.title = prevTitle; };
     window.addEventListener("afterprint", done, { once: true });

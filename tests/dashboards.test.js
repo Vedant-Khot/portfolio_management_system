@@ -343,3 +343,28 @@ test("HOD stage edit history: every save, newest first, with the fields changed 
   assert.ok(ranged.entries[0].sizeChange < 0, "content was cut");
   assert.equal(g.ctx.getStageEditHistory_({ role: "HOD" }, { teamId: "B-11", to: "2026-12-15" }).total, 2);
 });
+
+test("GitHub results: filters narrow the list; PDF with answers has code, reference and MCQ picks", () => {
+  const app = render("HOD", { role: "HOD", name: "HOD", email: "hod.cseai@kletech.ac.in", token: "t" }, "assessment-results");
+  const { win } = app;
+  const st = win.ASSESSMENT_RESULTS_STATE;
+  st.coding = { tests: [
+    { testId: "t1", teamId: "A-01", studentUsn: "U1", studentName: "Asha", part: "A", status: "graded", score: 9, maxScore: 10, tabSwitches: 0,
+      tasks: [{ type: "mcq", title: "Q", prompt: "Which?", options: ["x", "<y>"], correctIndex: 0, answer: 1, score: 0, marks: 1 }] },
+    { testId: "t2", teamId: "B-02", studentUsn: "U2", studentName: "Ravi", part: "B", status: "graded", score: 4, maxScore: 20, tabSwitches: 2,
+      tasks: [{ type: "code", title: "Sum", language: "C", prompt: "Add", answer: "int main(){}", modelAnswer: "REF_SOL", runs: [{ ran: true, passed: false }], score: 4, marks: 10 }] },
+    { testId: "t3", teamId: "B-02", studentUsn: "U3", studentName: "Mina", part: "B", status: "in_progress", tabSwitches: 0, tasks: [] }] };
+  st.ghTab = "results";
+  assert.equal(win.__filteredCodingTests().length, 3);
+  win.setGithubFilter("div", "B"); assert.deepEqual(Array.from(win.__filteredCodingTests(), t => t.testId), ["t2", "t3"]);
+  win.setGithubFilter("score", "lt50"); assert.deepEqual(Array.from(win.__filteredCodingTests(), t => t.testId), ["t2"]);
+  win.setGithubFilter(); win.setGithubFilter("warn", "yes"); assert.deepEqual(Array.from(win.__filteredCodingTests(), t => t.testId), ["t2"]);
+  win.setGithubFilter(); win.setGithubFilter("part", "A");
+  const html = win.__codingPrintHtml(win.__filteredCodingTests(), true);
+  assert.match(html, /Part A · 1 attempt\(s\)/);
+  assert.match(html, /Student: B\. &lt;y&gt; · Correct: A\. x/);
+  win.setGithubFilter();
+  const all = win.__codingPrintHtml(win.__filteredCodingTests(), true);
+  assert.match(all, /REF_SOL/); assert.match(all, /Example 1: failed/);
+  assert.match(win.__codingPrintHtml(win.__filteredCodingTests(), false), /<th[^>]*>Result<\/th>/);
+});
