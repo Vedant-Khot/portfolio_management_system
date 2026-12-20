@@ -1603,7 +1603,6 @@
     lastEventAt[kind] = Date.now();
     proctorEvents[kind] = (proctorEvents[kind] || 0) + 1;
     try { localStorage.setItem(eventsKey(), JSON.stringify(proctorEvents)); } catch (e) {}
-    codingDirty = true; // sent with the next save
   }
   // Offline, or reconnected less than a minute ago: fixing the Wi-Fi needs leaving full screen.
   function offlineGrace() { return navigator.onLine === false || Date.now() - lastOnlineAt < 60000; }
@@ -2797,9 +2796,12 @@
     }
   }
 
-  let codingTimer = null, codingDirty = false, codingSaving = false;
+  let codingTimer = null;
   function stopCodingTimer() { if (codingTimer) { clearInterval(codingTimer); codingTimer = null; } }
   const codingClock = sec => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+
+  // No autosave request: every change is kept on this device at once, and goes to the server on Submit or with a leave warning.
+  function keepCodingLocal(c) { try { localStorage.setItem("pg_ct_ans_" + c.testId, JSON.stringify(c.answers)); } catch (e) {} }
 
   function startCodingTimer() {
     stopCodingTimer();
@@ -2810,8 +2812,6 @@
       const el = document.getElementById("coding-timer");
       if (el) { el.textContent = codingClock(c.secondsLeft); if (c.secondsLeft < 300) el.style.color = "#dc2626"; }
       if (c.secondsLeft === 0) { stopCodingTimer(); window.submitCodingTest(true); return; }
-      // No autosave request: the code is kept on this device, and goes to the server on Submit or on a leave warning.
-      if (codingDirty) { codingDirty = false; try { localStorage.setItem("pg_ct_ans_" + c.testId, JSON.stringify(c.answers)); } catch (e) {} }
     }, 1000);
   }
 
@@ -2887,7 +2887,7 @@
     const c = RAG_STATE.coding;
     if (!c || c.status !== "in_progress") return;
     c.answers[RAG_STATE.codingIndex || 0] = el.value;
-    codingDirty = true;
+    keepCodingLocal(c);
   };
   // Tab inserts 4 spaces in the editor instead of leaving it.
   window.codingKey = function (e, el) {
@@ -2902,7 +2902,7 @@
     const c = RAG_STATE.coding;
     if (!c || c.status !== "in_progress") return;
     c.answers[RAG_STATE.codingIndex || 0] = String(k);
-    codingDirty = true;
+    keepCodingLocal(c);
     refreshMentorView();
   };
   window.codingGoTo = function (i) {
@@ -3029,7 +3029,7 @@
       last = m.getValue().replace(/\r/g, "");
       if (RAG_STATE.coding !== c || c.status !== "in_progress") return;
       c.answers[i] = last;
-      codingDirty = true;
+      keepCodingLocal(c);
     });
     return (ctModels[i] = m);
   }
@@ -3134,7 +3134,7 @@
     if (!(await pgConfirm("Replace your code with the starting template?", "Reset", "Cancel"))) return;
     c.answers[RAG_STATE.codingIndex || 0] = t.starterCode || "";
     if (ctTest === c && ctModels[RAG_STATE.codingIndex || 0]) ctModels[RAG_STATE.codingIndex || 0].setValue(t.starterCode || "");
-    codingDirty = true;
+    keepCodingLocal(c);
     refreshMentorView();
   };
 

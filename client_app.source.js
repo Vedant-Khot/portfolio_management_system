@@ -2550,6 +2550,7 @@ window.toggleTheme = function () {
     APP.isProjectorMode = false;
     try {
       SafeStorage.removeItem("pg_auth_session");
+      window.localStorage.clear(); // signing out leaves nothing on a shared lab machine (unsent answers included)
     } catch (e) {}
     if (typeof updateSidebarUserProfile === "function") {
       updateSidebarUserProfile();
