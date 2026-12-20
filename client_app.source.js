@@ -548,9 +548,17 @@
   // Same for Apps Script's short-term overload errors. Retried for about 3 minutes, then the error shows.
   const SERVER_BUSY_RE = /Server is busy|too many times|try again later|Service Spreadsheets (timed out|failed)|Lock timeout|temporarily unavailable/i;
   const BUSY_WAITS_MS = [2000, 4000, 8000, 12000, 20000, 30000, 30000, 30000, 30000];
+  // Offline: the call waits for the connection (no retry used up) and is sent on reconnect.
+  function whenOnline() {
+    if (navigator.onLine !== false) return Promise.resolve();
+    return new Promise(r => window.addEventListener("online", () => r(), { once: true }));
+  }
   function callServer(fnName, payload, tryNo) {
     tryNo = tryNo || 0;
-    return callServerOnce(fnName, payload).catch(err => {
+    const sent = navigator.onLine === false ? whenOnline().then(() => callServerOnce(fnName, payload)) : callServerOnce(fnName, payload); // online: sent at once
+    return sent.catch(err => {
+      // dropped before it could be sent (the browser is offline now): sent again once back online
+      if (navigator.onLine === false && /network|connection|HTTP 0|failed to fetch/i.test(String(err && err.message || err))) return callServer(fnName, payload, tryNo);
       if (!SERVER_BUSY_RE.test(String(err && err.message || err)) || tryNo >= BUSY_WAITS_MS.length) throw err;
       try { window.dispatchEvent(new CustomEvent("pg-server-busy", { detail: { action: fnName, tryNo: tryNo + 1 } })); } catch (e) {}
       return new Promise(r => setTimeout(r, BUSY_WAITS_MS[tryNo])).then(() => callServer(fnName, payload, tryNo + 1));
@@ -577,6 +585,18 @@
     });
   }
   window.callServer = callServer;
+  function syncOfflineBanner() {
+    let el = document.getElementById("pg-offline");
+    if (navigator.onLine !== false) { if (el) el.remove(); return; }
+    if (el) return;
+    el = document.createElement("div");
+    el.id = "pg-offline"; el.setAttribute("role", "alert");
+    el.setAttribute("style", "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:10001;background:#b91c1c;color:#fff;padding:10px 18px;border-radius:10px;font-weight:700;font-size:13.5px;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:92vw;text-align:center");
+    el.textContent = "You are offline. Your work is safe on this device and will be saved when you are back online. Leaving full screen to fix the Wi-Fi is not counted as a warning.";
+    document.body.appendChild(el);
+  }
+  window.addEventListener("offline", syncOfflineBanner);
+  window.addEventListener("online", syncOfflineBanner);
   window.addEventListener("pg-server-busy", e => { if (e.detail.tryNo === 1 || e.detail.tryNo % 3 === 0) toast("Server is busy. Your work is safe, retrying automatically…"); });
 
   window.showDriveUploadLoader = function (fileName, customMessage) {
@@ -5130,11 +5150,11 @@ window.toggleTheme = function () {
     if (!answers) return head + `<table style="width:100%;border-collapse:collapse;font:11px Arial,sans-serif">
       <thead><tr style="background:#f1f5f9">${["#", "Team", "Student", "USN", "Part", "Started (IST)", "Result", "Warnings"].map(h => `<th style="${td};text-align:left">${h}</th>`).join("")}</tr></thead>
       <tbody>${tests.map((t, i) => `<tr style="page-break-inside:avoid"><td style="${td}">${i + 1}</td><td style="${td}">${esc(t.teamId)}</td><td style="${td}">${esc(t.studentName || "")}</td><td style="${td}">${esc(t.studentUsn)}</td>
-        <td style="${td}">${esc(t.part || "")} ${esc(t.partName || "")}</td><td style="${td}">${esc(istTime(t.startedAt))}</td><td style="${td};font-weight:700">${esc(result(t))}</td><td style="${td}">${esc(t.tabSwitches || 0)}${/ended automatically/.test(t.proctorRemarks || "") ? " (ended)" : ""}</td></tr>`).join("")}</tbody></table>`;
+        <td style="${td}">${esc(t.part || "")} ${esc(t.partName || "")}</td><td style="${td}">${esc(istTime(t.startedAt))}</td><td style="${td};font-weight:700">${esc(result(t))}</td><td style="${td}">${esc(t.tabSwitches || 0)}${/ended automatically/.test(t.proctorRemarks || "") ? " (ended)" : ""}${codingEventsText(t) ? "<br>Blocked: " + esc(codingEventsText(t)) : ""}</td></tr>`).join("")}</tbody></table>`;
     const L = "ABCDEFGH", opt = (k, i) => (i === "" || i === null || i === undefined || isNaN(i)) ? "—" : L.charAt(i) + ". " + esc((k.options || [])[i] || "");
     return head + tests.map((t, n) => `<section style="${n ? "page-break-before:always;" : ""}font:12px Arial,sans-serif">
       <h2 style="margin:0 0 2px;font-size:15px">${esc(t.studentName || "")} (${esc(t.studentUsn)}) · Team ${esc(t.teamId)}</h2>
-      <div style="color:#334155;margin-bottom:6px">${esc(t.part || "")} ${esc(t.partName || "")} · Result <b>${esc(result(t))}</b> · Started ${esc(istTime(t.startedAt))} · Warnings ${esc(t.tabSwitches || 0)}${t.proctorRemarks ? " · " + esc(t.proctorRemarks) : ""}</div>
+      <div style="color:#334155;margin-bottom:6px">${esc(t.part || "")} ${esc(t.partName || "")} · Result <b>${esc(result(t))}</b> · Started ${esc(istTime(t.startedAt))} · Warnings ${esc(t.tabSwitches || 0)}${t.proctorRemarks ? " · " + esc(t.proctorRemarks) : ""}${codingEventsText(t) ? " · Blocked (not warnings): " + esc(codingEventsText(t)) : ""}</div>
       ${(t.tasks || []).map((k, i) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;margin:5px 0;page-break-inside:avoid">
         <b>${i + 1}. ${esc(k.title || "")}</b>${k.language ? " · " + esc(k.language) : ""} · <b>Mark: ${k.score === null || k.score === undefined ? "—" : esc(k.score) + " / " + esc(k.marks)}</b>
         <div style="white-space:pre-wrap;margin:3px 0">${esc(k.prompt || "")}</div>
@@ -5146,6 +5166,10 @@ window.toggleTheme = function () {
     </section>`).join("");
   }
   window.__codingPrintHtml = codingPrintHtml; // for tests
+  function codingEventsText(t) {
+    const names = { paste: "paste", copy: "copy", cut: "cut", rightClick: "right-click", drop: "drag-drop", offlineExit: "left while offline" };
+    return Object.keys(names).filter(k => (t.events || {})[k]).map(k => t.events[k] + "× " + names[k]).join(", ");
+  }
   window.downloadCodingPdf = function (answers) {
     const tests = filteredCodingTests();
     if (!tests.length) { toast("There are no results to put in the PDF.", true); return; }
@@ -5229,7 +5253,7 @@ window.toggleTheme = function () {
             <td style="padding:8px">${esc(t.teamId)}</td>
             <td style="padding:8px">${esc(istTime(t.startedAt))}</td>
             <td style="padding:8px">${status(t)}</td>
-            <td style="padding:8px" title="${esc(t.proctorRemarks)}">${t.tabSwitches}${/ended automatically/.test(t.proctorRemarks) ? " (ended)" : ""}</td>
+            <td style="padding:8px" title="${esc(t.proctorRemarks)}">${t.tabSwitches}${/ended automatically/.test(t.proctorRemarks) ? " (ended)" : ""}${codingEventsText(t) ? `<br><span style="font-size:11.5px;color:#92400e" title="Blocked attempts, not counted as warnings">${esc(codingEventsText(t))}</span>` : ""}</td>
             <td style="padding:8px;white-space:nowrap">
               <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="openCodingResult('${t.testId}')">${st.codingOpenId === t.testId ? "Hide code" : "View code"}</button>
               ${window.isHodRole_() ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px;color:#b91c1c" onclick="deleteCodingResult('${t.testId}')">Delete</button>` : ""}

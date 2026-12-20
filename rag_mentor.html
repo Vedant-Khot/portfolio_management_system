@@ -1534,8 +1534,9 @@
 
   if (!window.__pgProctorBound) {
     window.__pgProctorBound = true;
-    const block = (e) => {
+    const block = (e, kind) => {
       if (PROCTORING_PAUSED || !isTestInProgress()) return;
+      noteProctorEvent(kind || { contextmenu: "rightClick", dragstart: "drop", beforeinput: "paste" }[e.type] || e.type);
       e.preventDefault();
       if (e.stopPropagation) e.stopPropagation();
       if (window.toast) window.toast("Copy and paste are disabled during the test.", true);
@@ -1544,8 +1545,8 @@
     document.addEventListener("keydown", (e) => {
       if (PROCTORING_PAUSED || !isTestInProgress()) return;
       const k = String(e.key || "").toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && (k === "c" || k === "v" || k === "x" || k === "insert")) block(e);
-      if (e.shiftKey && k === "insert") block(e);
+      if ((e.ctrlKey || e.metaKey) && (k === "c" || k === "v" || k === "x" || k === "insert")) block(e, { c: "copy", v: "paste", x: "cut", insert: "copy" }[k]);
+      if (e.shiftKey && k === "insert") block(e, "paste");
       // print, save, view source, developer tools: ways to copy the questions out
       if (k === "f12" || ((e.ctrlKey || e.metaKey) && (k === "p" || k === "s" || k === "u" || (e.shiftKey && (k === "i" || k === "j" || k === "c"))))) {
         e.preventDefault(); if (e.stopPropagation) e.stopPropagation();
@@ -1565,6 +1566,12 @@
     }, 150));
     document.addEventListener("visibilitychange", () => checkProctor());
     // Reloading or closing the page during a quiz also leaves it: noted on the device, counted when the quiz reopens.
+    // Closing or reloading during a test: the browser asks "Leave site?" first.
+    window.addEventListener("beforeunload", (e) => {
+      if (PROCTORING_PAUSED || !isTestInProgress()) return;
+      e.preventDefault(); e.returnValue = "";
+    });
+    window.addEventListener("online", () => { lastOnlineAt = Date.now(); });
     window.addEventListener("pagehide", () => {
       if (PROCTORING_PAUSED || !isTestInProgress()) return;
       try { localStorage.setItem(vivaStoreKey() + "_left", String(Date.now())); } catch (e) {}
@@ -1587,6 +1594,19 @@
   // WebKit bugs 239071 / 255142), so while in full screen the test asks with an in-page box instead.
   var pgDialogOpen = false; // var: read by the blur check bound earlier
   var PASTE_LIMIT_ = 30;    // characters put in at once that cannot be typing
+  // Blocked attempts are counted for staff (not warnings), kept on the device per test so a reload keeps them.
+  var proctorEvents = {}, lastEventAt = {}, lastOnlineAt = 0;
+  function eventsKey() { return "pg_ct_events_" + ((RAG_STATE.coding && RAG_STATE.coding.testId) || ""); }
+  function noteProctorEvent(kind) {
+    if (RAG_STATE.currentStep !== "coding" || !RAG_STATE.coding) return; // stored for the Stage 3 test only
+    if (Date.now() - (lastEventAt[kind] || 0) < 400) return; // one key press fires keydown and paste: once
+    lastEventAt[kind] = Date.now();
+    proctorEvents[kind] = (proctorEvents[kind] || 0) + 1;
+    try { localStorage.setItem(eventsKey(), JSON.stringify(proctorEvents)); } catch (e) {}
+    codingDirty = true; // sent with the next save
+  }
+  // Offline, or reconnected less than a minute ago: fixing the Wi-Fi needs leaving full screen.
+  function offlineGrace() { return navigator.onLine === false || Date.now() - lastOnlineAt < 60000; }
   function pgConfirm(message, okLabel, cancelLabel) {
     if (!document.fullscreenElement) return Promise.resolve(cancelLabel === null ? (alert(message), true) : confirm(message));
     if (pgDialogOpen) return Promise.resolve(false);
@@ -1692,6 +1712,7 @@
       RAG_STATE.proctorAwayReason = reason;
       // Full screen closed by our own dialog: ask to return, but it is not a warning.
       RAG_STATE.proctorAwayCounted = !(reason === "left full screen" && Date.now() < ownDialogUntil);
+      if (RAG_STATE.proctorAwayCounted && RAG_STATE.currentStep === "coding" && offlineGrace()) { RAG_STATE.proctorAwayCounted = false; noteProctorEvent("offlineExit"); }
       if (RAG_STATE.proctorAwayCounted) reportTabSwitch(reason);
       refreshMentorView();
     } else if (!immediate && !lasting && RAG_STATE.proctorAway) {
@@ -2797,7 +2818,7 @@
     const c = RAG_STATE.coding;
     if (!codingDirty || codingSaving || !c || c.status !== "in_progress") return;
     codingSaving = true; codingDirty = false;
-    try { await callServer("saveCodingAnswers", { part: RAG_STATE.codingPart, answers: c.answers }); }
+    try { await callServer("saveCodingAnswers", { part: RAG_STATE.codingPart, answers: c.answers, events: proctorEvents }); }
     catch (e) { codingDirty = true; }
     finally { codingSaving = false; }
   }
@@ -2828,6 +2849,7 @@
       }
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
       RAG_STATE.coding = t;
+      try { proctorEvents = JSON.parse(localStorage.getItem(eventsKey()) || "{}") || {}; } catch (e) { proctorEvents = {}; }
       RAG_STATE.codingStdin = {}; RAG_STATE.ctQScroll = null;
       RAG_STATE.codingRuns = {}; // run logs belong to one test; another part starts clean
       if (t.part) RAG_STATE.codingPart = t.part;
@@ -2855,7 +2877,7 @@
 
   async function reportCodingSwitch(reason) {
     const c = RAG_STATE.coding;
-    const res = await callServer("reportCodingTabSwitch", { part: RAG_STATE.codingPart, reason, answers: c ? c.answers : null, optKey: RAG_STATE.geminiKey || "" });
+    const res = await callServer("reportCodingTabSwitch", { part: RAG_STATE.codingPart, reason, answers: c ? c.answers : null, events: proctorEvents, optKey: RAG_STATE.geminiKey || "" });
     RAG_STATE.tabSwitches = res.count;
     RAG_STATE.tabSwitchLimit = res.limit || 3;
     if (res.ended) {
@@ -2912,7 +2934,7 @@
     stopCodingTimer();
     refreshMentorView();
     try {
-      const res = await callServer("submitCodingTest", { part: RAG_STATE.codingPart, answers: c.answers, optKey: RAG_STATE.geminiKey || "" });
+      const res = await callServer("submitCodingTest", { part: RAG_STATE.codingPart, answers: c.answers, events: proctorEvents, optKey: RAG_STATE.geminiKey || "" });
       res.answers = res.tasks.map((x, i) => (res.answers && res.answers[i]) || "");
       RAG_STATE.coding = res;
       RAG_STATE.currentStep = "coding_report";

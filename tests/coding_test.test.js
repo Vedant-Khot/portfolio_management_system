@@ -639,3 +639,15 @@ test("templates with no Gemini key: Groq makes them", () => {
   ctx.rqEnsureStarters_("A-03", "C", "", LEAD_A03);
   assert.equal(set[0].starterAi.C, "groq:z");
 });
+
+test("blocked attempts sent by the page are stored per kind (never lowered) and shown to staff", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const student = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", A, student));
+  ok(call(ctx, "saveCodingAnswers", { part: "A", answers: [], events: { paste: 3, rightClick: 1, bogus: 9 } }, student));
+  ok(call(ctx, "saveCodingAnswers", { part: "A", answers: [], events: { paste: 1, offlineExit: 2 } }, student));
+  const t = ctx.getCodingTestResults_({ role: "HOD", authenticated: true }).tests.find((x) => x.part === "A");
+  assert.deepEqual(JSON.parse(JSON.stringify(t.events)), { paste: 3, rightClick: 1, offlineExit: 2 });
+  assert.equal(t.tabSwitches, 0, "not warnings");
+});

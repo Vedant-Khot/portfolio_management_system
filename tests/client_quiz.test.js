@@ -1100,5 +1100,5 @@ test("callServer retries 'Server is busy' automatically (nothing was written), o
   assert.ok(re.test("Server is busy handling other submissions. Please try again in a few seconds."));
   assert.ok(re.test("Service invoked too many times for one day"));
   assert.ok(!re.test("Part C opens after you submit Part B."));
-  assert.match(src, /callServerOnce\(fnName, payload\)\.catch/);
+  assert.match(src, /: callServerOnce\(fnName, payload\);[^\n]*\n\s*return sent\.catch/);
 });

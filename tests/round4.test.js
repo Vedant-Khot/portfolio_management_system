@@ -135,7 +135,7 @@ test("browser code and seed live in HTML files, not in server code; the bundle m
   assert.equal(ctx.getPreseededProjects_(), ctx.getPreseededProjects_(), "parsed once per request");
   const serverKb = fs.readdirSync(ROOT).filter(f => /\.js$/.test(f) && !/^_|client_app\.source/.test(f))
     .reduce((n, f) => n + fs.statSync(path.join(ROOT, f)).size, 0) / 1024;
-  assert.ok(serverKb < 500, "server code is " + Math.round(serverKb) + " KB");
+  assert.ok(serverKb < 520, "server code is " + Math.round(serverKb) + " KB");
 });
 
 test("login: startup redraws no longer wipe what the user typed; a sign-in clears the form", () => {

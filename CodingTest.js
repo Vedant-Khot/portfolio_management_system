@@ -8,7 +8,7 @@
 
 var CT_SHEET_ = "CodingTests";
 var CT_COLUMNS_ = ["testId", "teamId", "studentUsn", "studentName", "startedAt", "tasksJson", "answersJson",
-  "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError", "part", "verifyJson", "language"];
+  "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError", "part", "verifyJson", "language", "proctorEvents"];
 var CT_MINUTES_ = 45;                      // old combined tests (no part)
 // Each Stage 3 part: its own test. Change times, proctoring or attempts (first try + reattempts) here.
 var CT_PARTS_ = {
@@ -271,6 +271,18 @@ function cleanCodingAnswers_(answers) {
 }
 
 /** Student: keeps the code written so far (every few seconds and when moving between tasks). */
+/** Blocked attempts the page counted (not warnings), e.g. {paste: 7}: kept per kind, never lowered. */
+var CT_EVENT_KINDS_ = ["paste", "copy", "cut", "rightClick", "drop", "offlineExit"];
+function ctEvents_(row, payload) {
+  var old = parseJsonOr_(row.proctorEvents, {}) || {}, got = (payload && payload.events) || {}, out = {}, changed = false;
+  CT_EVENT_KINDS_.forEach(function (k) {
+    var n = Math.min(100000, Math.max(Number(old[k]) || 0, Math.floor(Number(got[k]) || 0)));
+    if (n) out[k] = n;
+    if (n !== (Number(old[k]) || 0)) changed = true;
+  });
+  return changed ? JSON.stringify(out) : null;
+}
+
 function saveCodingAnswers_(caller, payload) {
   var usn = String(caller.usn || "").trim().toUpperCase();
   return withLock_(function () {
@@ -278,7 +290,9 @@ function saveCodingAnswers_(caller, payload) {
     if (!row) throw new Error("Your GitHub test is no longer saved (it may have been deleted by the HOD). Go back and open the GitHub test again to start a new one.");
     if (row.status !== "in_progress") return { success: true, saved: false, status: row.status };
     if (Date.now() > codingDeadline_(row) + CT_GRACE_MS_) return { success: true, saved: false, status: row.status, timeOver: true };
-    updateRow_(CT_SHEET_, "testId", row.testId, { answersJson: JSON.stringify(cleanCodingAnswers_(payload && payload.answers)) });
+    var update = { answersJson: JSON.stringify(cleanCodingAnswers_(payload && payload.answers)) }, ev = ctEvents_(row, payload);
+    if (ev) update.proctorEvents = ev;
+    updateRow_(CT_SHEET_, "testId", row.testId, update);
     return { success: true, saved: true };
   });
 }
@@ -385,17 +399,19 @@ function submitCodingTest_(caller, payload) {
   var row = findCodingTest_(String(caller.usn || "").trim().toUpperCase(), ctPart_(payload && payload.part));
   if (!row) throw new Error("Your GitHub test is no longer saved (it may have been deleted by the HOD). Go back and open the GitHub test again to start a new one.");
   var late = Date.now() > codingDeadline_(row) + CT_GRACE_MS_;
-  return codingView_(submitCodingRow_(row.testId, late ? null : payload && payload.answers, "", payload && payload.optKey));
+  return codingView_(submitCodingRow_(row.testId, late ? null : payload && payload.answers, "", payload && payload.optKey, payload));
 }
 
 /** answers null: keep the saved ones. Then grades it (a failed grading stays "submitted" and is retried). */
-function submitCodingRow_(testId, answers, remark, optKey) {
+function submitCodingRow_(testId, answers, remark, optKey, payload) {
   withLock_(function () {
     var row = codingRowById_(testId);
     if (!row || row.status !== "in_progress") return;
     var update = { status: "submitted", submittedAt: new Date().toISOString() };
     if (answers) update.answersJson = JSON.stringify(cleanCodingAnswers_(answers));
     if (remark) update.proctorRemarks = (row.proctorRemarks ? row.proctorRemarks + " || " : "") + remark;
+    var ev = ctEvents_(row, payload);
+    if (ev) update.proctorEvents = ev;
     updateRow_(CT_SHEET_, "testId", testId, update);
   });
   return gradeCodingRow_(testId, optKey);
@@ -413,6 +429,8 @@ function reportCodingTabSwitch_(caller, payload) {
     var line = "Left the test window " + count + " time(s); last: " + String(payload && payload.reason || "tab switch").slice(0, 40) + ", " + when + ".";
     var update = { tabSwitches: count, proctorRemarks: line };
     if (payload && payload.answers) update.answersJson = JSON.stringify(cleanCodingAnswers_(payload.answers));
+    var ev = ctEvents_(row, payload);
+    if (ev) update.proctorEvents = ev;
     updateRow_(CT_SHEET_, "testId", row.testId, update);
     return { counted: true, count: count, ended: count >= MT_TAB_SWITCH_LIMIT_, testId: row.testId };
   });
@@ -573,6 +591,7 @@ function getCodingTestResults_(caller) {
         testId: r.testId, part: String(r.part || ""), partName: partCfg_(r).name, teamId: r.teamId, studentUsn: r.studentUsn, studentName: r.studentName || lookupStudentNameByUsn_(r.studentUsn),
         maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" || r.status === "replaced" ? Number(r.score || 0) : null,
         tabSwitches: Number(r.tabSwitches || 0), proctorRemarks: String(r.proctorRemarks || ""), gradeError: String(r.gradeError || ""),
+        events: parseJsonOr_(r.proctorEvents, {}) || {},
         tasks: tasks.map(function (t, i) {
           return { type: t.type, title: t.title, file: t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
             options: t.options, correctIndex: t.correctIndex, marks: taskMarks_(t), snippet: t.snippet || "",
