@@ -369,7 +369,7 @@ function runTaskExamples_(task, code, teamId) {
   return (task.examples || []).slice(0, 3).map(function (e) {
     var r = runCodeOnline_(task.language, code, e.input, teamKey);
     var expected = expectedOutput_(e.output);
-    return { input: e.input, expected: expected, ran: r.ok, output: r.output || "", error: r.error || "",
+    return { input: e.input, expected: expected, ran: r.ok, output: r.output || "", error: r.error || "", exitCode: r.exitCode,
       passed: r.ok && r.exitCode === 0 && sameOutput_(r.output, expected) };
   });
 }

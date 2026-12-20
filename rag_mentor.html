@@ -3106,6 +3106,8 @@
   window.codingRun = async function (own) { // own: on the student's own input instead of the examples
     const c = RAG_STATE.coding, i = RAG_STATE.codingIndex || 0;
     if (!c || RAG_STATE.codingRunning || !c.tasks[i] || c.tasks[i].type === "mod") return; // Part C is not run
+    const code = String(c.answers[i] || "").trim();
+    if (!code || code === String(c.tasks[i].starterCode || "").trim()) { window.toast("Write your code in the template first, then press Run.", true); return; }
     RAG_STATE.codingRunning = true;
     RAG_STATE.codingRuns = RAG_STATE.codingRuns || {};
     refreshMentorView();
@@ -3159,11 +3161,13 @@
   // Live Run results: a console-style panel, a pass count on top, each example with input / expected / output.
   function runPanel(run) {
     const box = (label, text, col) => `<div style="min-width:0"><div style="font-size:.68rem;font-weight:800;letter-spacing:.05em;color:#94a3b8;margin-bottom:3px">${label}</div><pre style="margin:0;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #1e293b;color:${col || "#e2e8f0"};padding:8px 10px;border-radius:6px;font-size:12.5px;font-family:ui-monospace,Consolas,monospace;max-height:180px;overflow:auto">${text}</pre></div>`;
+    // Compiler warnings of a program that still ran are amber, not a red error; blank error text is not shown.
+    const errBox = (r, ran) => !String(r.error || "").trim() ? "" : `<div style="margin-top:6px">${ran ? box("COMPILER WARNINGS (YOUR PROGRAM STILL RAN)", window.esc(r.error), "#fbbf24") : box("ERROR", window.esc(r.error), "#f87171")}</div>`;
     if (run.own) {
       const o = run.own, good = o.ran && !Number(o.exitCode);
       return `<div aria-live="polite" class="ct-own"><div style="font-size:.82rem;font-weight:800;margin-bottom:6px;color:${good ? "#4ade80" : o.ran === false ? "#fbbf24" : "#f87171"}">${good ? "Ran on your input" : o.ran === false ? "⚠ Could not run" : "✗ Stopped with an error"}</div>
         ${o.ran === false ? "" : box("OUTPUT", window.esc(o.output) || '<span style="color:#94a3b8">(nothing printed)</span>')}
-        ${o.error ? `<div style="margin-top:6px">${box("ERROR", window.esc(o.error), "#f87171")}</div>` : ""}</div>`;
+        ${errBox(o, good)}</div>`;
     }
     const rs = run.results || [], ok = rs.filter(r => r.passed).length, all = rs.length && ok === rs.length;
     return `<div aria-live="polite" style="background:#0f172a;border-radius:12px;margin-bottom:12px;overflow:hidden;border:1px solid #1e293b">
@@ -3180,7 +3184,7 @@
             ${box("EXPECTED", window.esc(r.expected))}
             ${box("YOUR OUTPUT", window.esc(r.output) || '<span style="color:#64748b">(nothing printed)</span>', r.passed ? "#bbf7d0" : "#fecaca")}
           </div>
-          ${r.error ? `<div style="margin-top:6px">${box("ERROR", window.esc(r.error), "#f87171")}</div>` : ""}
+          ${errBox(r, r.ran !== false && Number(r.exitCode) === 0 && !/error/i.test(r.error || ""))}
         </div>`).join("")}
       </div></div>`;
   }

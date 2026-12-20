@@ -907,6 +907,11 @@ test("Stage 3 editor: if it cannot load, the plain text box still works", async 
 test("Run my input sends the student's input (first example by default) and shows the output without pass/fail", async () => {
   const sent = [];
   const { m } = editorMentor((a, p) => { if (a === "runCodingCode") sent.push(p); return Promise.resolve({ own: { ran: true, output: "11 <b>", exitCode: 0 } }); });
+  const c = m.win.RAG_STATE.coding;
+  c.answers[0] = c.tasks[0].starterCode;
+  await m.win.codingRun(true);
+  assert.equal(sent.length, 0, "the untouched template is not run");
+  c.answers[0] = "print(11)";
   await m.win.codingRun(true);
   assert.equal(sent[0].input, "5 6");
   m.win.codingStdin({ value: "1 2" });
@@ -921,4 +926,16 @@ test("Run my input sends the student's input (first example by default) and show
 test("Stage 3 editor: the page's .main padding is undone inside the editor (it cut the suggestions in half)", () => {
   const css = require("fs").readFileSync(require("path").join(__dirname, "..", "styles.html"), "utf8");
   assert.match(css, /html body \.monaco-editor \.main \{ padding: 0 !important;/);
+});
+
+test("a program that ran shows compiler warnings in amber, not as a red error; blank error text is hidden", async () => {
+  const { m } = editorMentor(() => Promise.resolve({ results: [
+    { ran: true, passed: true, exitCode: 0, output: "3", expected: "3", error: "main.c:2: warning: unused variable" },
+    { ran: true, passed: false, exitCode: 1, output: "", expected: "4", error: "Segmentation fault" },
+    { ran: true, passed: true, exitCode: 0, output: "5", expected: "5", error: "  \n" }] }));
+  m.win.RAG_STATE.coding.answers[0] = "print(3)";
+  await m.win.codingRun();
+  const html = m.win.renderMentorStudioPage();
+  assert.equal((html.match(/COMPILER WARNINGS \(YOUR PROGRAM STILL RAN\)/g) || []).length, 1);
+  assert.equal((html.match(/>ERROR</g) || []).length, 1);
 });
