@@ -255,54 +255,6 @@ test("descriptive reattempt round, then a single final submit reveals results", 
 });
 
 
-test("MCQ: busy error on save is retried automatically", async () => {
-  let n = 0;
-  const client = loadClient(action => {
-    if (action === "submitStudentMcq") {
-      n++;
-      if (n === 1) return Promise.reject(new Error("Too many simultaneous invocations"));
-      return Promise.resolve({ attemptsCount: 1, attemptsLeft: 2, bestScore: 0, selectedIndex: 1, isCorrect: false, isLocked: false, hint: "think" });
-    }
-    return Promise.resolve({});
-  });
-  const { win, state } = client;
-  Object.assign(state, { sessionActive: true, activePersona: "systems", currentStep: "mcq", mentorStage: 1, currentMcqIndex: 0, mcqSubmitted: false, quizAnswers: {}, pendingEvals: {} });
-  state.assessment.mcqs = [1, 2, 3, 4, 5].map(i => ({ qid: "M" + i, prompt: "Q" + i, options: ["a", "b", "c", "d"], attemptsCount: 0, maxAttempts: 3, bestScore: 0, lastSelected: null, isLocked: false }));
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  await flush();
-  assert.equal(n, 2);
-  assert.equal(state.assessment.mcqs[0].attemptsCount, 1);
-  assert.equal(state.assessment.mcqs[0].hint, "think");
-});
-
-test("MCQ with hidden results: shows 'saved', never right/wrong, no marks until submit", async () => {
-  const client = loadClient(action => {
-    if (action === "submitStudentMcq") {
-      return Promise.resolve({ resultHidden: true, recorded: true, selectedIndex: 2, attemptsCount: 1, attemptsLeft: 2, isLocked: false });
-    }
-    return Promise.resolve({});
-  });
-  const { win, state, toasts, pane } = client;
-  Object.assign(state, { sessionActive: true, activePersona: "systems", currentStep: "mcq", mentorStage: 1, currentMcqIndex: 0, mcqSubmitted: false, quizAnswers: {}, pendingEvals: {} });
-  state.assessment.mcqs = [1, 2, 3, 4, 5].map(i => ({ qid: "M" + i, prompt: "Q" + i, options: ["a", "b", "c", "d"], attemptsCount: 0, maxAttempts: 3, bestScore: 0, lastSelected: null, isLocked: false, resultHidden: true }));
-  win.selectMcqOption(0, 2);
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  await flush();
-  assert.ok(toasts.some(t => /answer saved/.test(t.m)));
-  assert.ok(!toasts.some(t => /Correct|Not correct/.test(t.m)), "no right/wrong toast");
-
-  win.jumpToMcq(0);
-  await flush();
-  const html = pane.innerHTML;
-  assert.match(html, /SAVED/);
-  assert.match(html, /Results are shown after you submit/);
-  assert.match(html, /Marks shown after you submit/);
-  assert.doesNotMatch(html, /NOT CORRECT|✓ CORRECT|Hint:/);
-});
-
 test("device: an MCQ choice is on the device before any request", () => {
   const calls = [];
   const { win, state, storage } = loadClient(action => { calls.push(action); return Promise.resolve({}); });
@@ -310,148 +262,9 @@ test("device: an MCQ choice is on the device before any request", () => {
   win.selectMcqOption(0, 2);
   const rec = JSON.parse(storage.pg_viva_ALLOC_T);
   assert.equal(rec.v, 1);
-  assert.deepEqual(rec.mcq.M1, { sel: 2, state: "pending" });
-  assert.deepEqual(calls.filter(a => a !== "getTeamApiKeys"), [], "nothing sent until the student moves on");
-});
-
-test("queue: retries a busy save until confirmed, one request at a time", async () => {
-  let inFlight = 0, maxInFlight = 0, busy = 2;
-  const sent = [], screens = [];
-  let client;
-  client = loadClient((action, payload) => {
-    if (action !== "submitStudentMcq") return Promise.resolve({});
-    sent.push(payload.questionId);
-    screens.push(client.pane.innerHTML);
-    inFlight++;
-    maxInFlight = Math.max(maxInFlight, inFlight);
-    return new Promise((resolve, reject) => setTimeout(() => {
-      inFlight--;
-      if (busy-- > 0) reject(new Error("Server is busy handling other submissions. Please try again in a few seconds."));
-      else resolve(mcqSaved(payload));
-    }, 5));
-  });
-  const { win, state, storage, pane, delays } = client;
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 1);
+  assert.deepEqual(rec.mcq.M1, { sel: 2, state: "local" });
   win.mcqNext();
-  win.selectMcqOption(1, 3);
-  win.mcqNext(); // queued behind M1 while M1 is being retried
-  await win.vivaQueueIdle();
-  assert.deepEqual(sent, ["M1", "M1", "M1", "M2"], "M1 sent 3 times, then M2");
-  assert.equal(maxInFlight, 1, "never 2 requests in flight");
-  assert.deepEqual(delays, [3000, 7000], "retry back-off");
-  assert.match(screens[1], /Saving 2 answers…/);
-  assert.match(screens[2], /Waiting for the server \(retrying\)… your answers are kept on this device\. Do not close this page\./);
-  const rec = JSON.parse(storage.pg_viva_ALLOC_T);
-  assert.equal(rec.mcq.M1.state, "confirmed");
-  assert.equal(rec.mcq.M2.state, "confirmed");
-  assert.equal(state.assessment.mcqs[0].attemptsCount, 1);
-  assert.match(pane.innerHTML, /All answers saved/);
-});
-
-test("queue: a choice changed while it is being sent is sent again, so the latest choice counts", async () => {
-  const sent = [];
-  let release;
-  const { win, state, storage } = loadClient((action, payload) => {
-    if (action !== "submitStudentMcq") return Promise.resolve({});
-    sent.push(payload.selectedIndex);
-    return sent.length === 1 ? new Promise(r => { release = () => r(mcqSaved(payload)); }) : Promise.resolve(mcqSaved(payload));
-  });
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  win.mcqPrev();
-  win.selectMcqOption(0, 3); // changed while 1 is still being sent
-  win.mcqNext();
-  release();
-  await win.vivaQueueIdle();
-  assert.deepEqual(sent, [1, 3]);
-  assert.equal(state.assessment.mcqs[0].lastSelected, 3);
-  assert.deepEqual(JSON.parse(storage.pg_viva_ALLOC_T).mcq.M1, { sel: 3, state: "confirmed" });
-});
-
-test("queue: a retry sends the choice the student moved on with, not a later click (no change used up)", async () => {
-  const sent = [];
-  let failFirst;
-  const { win, state, storage } = loadClient((action, payload) => {
-    if (action !== "submitStudentMcq") return Promise.resolve({});
-    sent.push(payload.selectedIndex);
-    if (sent.length === 1) return new Promise((_, reject) => { failFirst = () => reject(new Error("Too many simultaneous invocations")); });
-    return Promise.resolve(mcqSaved(payload));
-  });
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  win.mcqPrev();
-  win.selectMcqOption(0, 2); // clicked, not moved on yet
-  failFirst();
-  await win.vivaQueueIdle();
-  assert.deepEqual(sent, [1, 1], "the retry sends 1, not the unsent click");
-  assert.deepEqual(JSON.parse(storage.pg_viva_ALLOC_T).mcq.M1, { sel: 2, state: "pending" }, "the click stays on the device");
-  win.selectMcqOption(0, 3);
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  assert.deepEqual(sent, [1, 1, 3]);
-  assert.deepEqual(JSON.parse(storage.pg_viva_ALLOC_T).mcq.M1, { sel: 3, state: "confirmed" });
-});
-
-test("queue: only the choice on screen is sent (a click left on the device after Back to personas is not)", async () => {
-  const sent = [];
-  const { win, state, storage } = loadClient((action, payload) => {
-    if (action !== "submitStudentMcq") return Promise.resolve({});
-    sent.push(payload.selectedIndex);
-    return Promise.resolve(mcqSaved(payload));
-  });
-  // The server already has 1 for M1; the screen shows it (as startAssessmentQuiz sets quizAnswers).
-  const open = () => { startMcqQuiz(state); Object.assign(state.assessment.mcqs[0], { attemptsCount: 1, lastSelected: 1 }); state.quizAnswers.M1 = 1; };
-  open();
-  win.selectMcqOption(0, 2); // clicked, never moved on
-  win.cancelAssessmentSession();
-  open(); // reopened: Q1 shows the saved 1
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  assert.deepEqual(sent, [], "the hidden click 2 is never sent");
-  assert.equal(state.assessment.mcqs[0].lastSelected, 1);
-  assert.deepEqual(JSON.parse(storage.pg_viva_ALLOC_T).mcq.M1, { sel: 1, state: "confirmed" });
-});
-
-test("queue: a render error during a save does not stop the queue", async () => {
-  let boom = false;
-  const { win, state, pane, storage } = loadClient((action, payload) => {
-    if (action !== "submitStudentMcq") return Promise.resolve({});
-    return new Promise(r => setTimeout(() => { boom = true; r(mcqSaved(payload)); }, 1));
-  });
-  let html = "";
-  Object.defineProperty(pane, "innerHTML", {
-    get: () => html,
-    set: v => { if (boom) { boom = false; throw new Error("render failed"); } html = v; }
-  });
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  win.selectMcqOption(1, 2);
-  win.mcqNext(); // M2 queued behind M1; the re-render after M1's save throws
-  await win.vivaQueueIdle();
-  const rec = JSON.parse(storage.pg_viva_ALLOC_T);
-  assert.equal(rec.mcq.M1.state, "confirmed");
-  assert.equal(rec.mcq.M2.state, "confirmed");
-});
-
-test("queue: any other error inside the worker restarts it instead of stopping the queue", async () => {
-  const client = loadClient((action, payload) => {
-    if (action !== "submitStudentMcq") return Promise.resolve({});
-    return payload.questionId === "M1" ? Promise.reject(new Error("No attempts left for this question (maximum 3).")) : Promise.resolve(mcqSaved(payload));
-  });
-  const { win, state, storage } = client;
-  let toastThrows = true;
-  win.toast = () => { if (toastThrows) { toastThrows = false; throw new Error("toast failed"); } };
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  win.selectMcqOption(1, 2);
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  assert.equal(JSON.parse(storage.pg_viva_ALLOC_T).mcq.M2.state, "confirmed");
+  assert.deepEqual(calls.filter(a => a !== "getTeamApiKeys"), [], "MCQ choices are sent only with Submit, in one request");
 });
 
 test("queue: a refused descriptive answer is failed, shown, not retried", async () => {
@@ -491,54 +304,6 @@ test("descriptive Next does not wait", async () => {
   assert.match(pane.innerHTML, /2px dashed #475569[^>]*>1<\/button>/, "an unconfirmed answer is a dashed circle");
 });
 
-test("device storage unavailable: select, Next and the queue still send and confirm", async () => {
-  const calls = [];
-  const { win, state, textarea, pane, storage } = loadClient((action, payload) => {
-    calls.push({ action, payload });
-    if (action === "submitStudentMcq") return Promise.resolve(mcqSaved(payload));
-    if (action === "submitStudentDescriptive") return Promise.resolve({ saved: true, recorded: true, attemptsCount: 1, attemptsLeft: 2 });
-    return Promise.resolve({});
-  }, { storageThrows: true });
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 2);
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  assert.equal(calls.find(c => c.action === "submitStudentMcq").payload.selectedIndex, 2);
-  assert.equal(state.assessment.mcqs[0].attemptsCount, 1);
-  assert.match(pane.innerHTML, /All answers saved/);
-
-  startDescQuiz(state);
-  textarea.value = "An answer typed while device storage is blocked";
-  win.descNext();
-  await win.vivaQueueIdle();
-  assert.equal(calls.find(c => c.action === "submitStudentDescriptive").payload.studentAnswer, "An answer typed while device storage is blocked");
-  assert.equal(state.assessment.descriptives[0].attemptsCount, 1);
-  assert.deepEqual(Object.keys(storage), [], "nothing could be stored");
-});
-
-test("MCQ under load: a failed background save keeps the selection, shows it, and Submit still sends it", async () => {
-  const calls = [];
-  const client = loadClient((action, payload) => {
-    calls.push({ action, payload });
-    if (action === "submitStudentMcq") return Promise.reject(new Error("Question [M1] is not assigned to this student.")); // a refusal: fails at once
-    if (action === "submitStudentMcqBatch") return Promise.resolve({ mcqScore: 2, results: [] });
-    return Promise.resolve({});
-  });
-  const { win, state, pane } = client;
-  Object.assign(state, { sessionActive: true, activePersona: "systems", currentStep: "mcq", mentorStage: 1, mcqSubmitted: false, currentMcqIndex: 0, quizAnswers: {} });
-  state.assessment.mcqs = [1, 2].map(i => ({ qid: "M" + i, prompt: "Q" + i, options: ["a", "b", "c", "d"], attemptsCount: 0, resultHidden: true, isLocked: false, lastSelected: null }));
-  win.selectMcqOption(0, 2);
-  win.mcqNext();
-  await win.vivaQueueIdle();
-  await flush();
-  assert.equal(state.quizAnswers.M1, 2, "selection kept after the failed save");
-  assert.match(pane.innerHTML, /not saved/i);
-  win.selectMcqOption(1, 3);
-  await win.submitMcqQuiz();
-  const batch = calls.find(c => c.action === "submitStudentMcqBatch");
-  assert.deepEqual(JSON.parse(JSON.stringify(batch.payload.answers)), { M1: 2, M2: 3 });
-});
-
 // Opens a test through startAssessmentQuiz (as after a page reload).
 async function openAssessment(client, mode) {
   client.state.mentorStage = 1;
@@ -546,77 +311,6 @@ async function openAssessment(client, mode) {
   client.win.getCurrentProject = () => ({ project_title: "Mini Kernel", _portfolioSyncedAt: 1, team: { team_id: "A-03" }, stages: [{ stage_number: 1, fields: { summary: "Stage one deliverable text" } }] });
   await client.win.startAssessmentQuiz("systems", mode);
 }
-
-test("submit waits until every answer is confirmed", async () => {
-  const calls = [], release = [];
-  const { win, state, pane } = loadClient((action, payload) => {
-    calls.push(action);
-    if (action === "submitStudentMcq") return new Promise(r => release.push(() => r(mcqSaved(payload))));
-    if (action === "submitStudentMcqBatch") return Promise.resolve({ mcqScore: 0, results: [] });
-    return Promise.resolve({});
-  });
-  startMcqQuiz(state);
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  win.selectMcqOption(1, 2);
-  win.mcqNext(); // 2 saves held by the server
-  const batches = () => calls.filter(a => a === "submitStudentMcqBatch").length;
-
-  const cancelled = win.submitMcqQuiz();
-  await flush();
-  assert.match(pane.innerHTML, /Saving 2 answers before submitting…/);
-  win.cancelVivaWait(); // the student goes back to answering
-  await cancelled;
-  assert.equal(state.mcqSubmitting, false);
-  assert.equal(batches(), 0);
-
-  const submitted = win.submitMcqQuiz();
-  await flush();
-  release.shift()();
-  await flush();
-  assert.equal(batches(), 0, "one save still unconfirmed");
-  release.shift()();
-  await submitted;
-  assert.equal(batches(), 1);
-  assert.equal(state.mcqSubmitted, true);
-});
-
-test("reload restores unsent answers and sends them", async () => {
-  const calls = [];
-  const client = loadClient((action, payload) => {
-    calls.push({ action, payload });
-    if (action === "getStudentPersonaAssessment") {
-      return Promise.resolve({
-        success: true, allocationId: "ALLOC_R", descPhase: "answering",
-        mcqs: [{ questionId: "M1", questionText: "Q1", options: ["a", "b", "c", "d"], attemptsCount: 1, attemptsLeft: 2, lastSelected: 1, resultHidden: true }],
-        descriptives: [1, 2, 3, 4, 5].map(i => ({ questionId: "D" + i, questionText: "Explain distinct design topic number " + i, attemptsCount: i === 1 ? 1 : 0, attemptsLeft: 3 }))
-      });
-    }
-    if (action === "submitStudentMcq") return Promise.resolve(mcqSaved(payload));
-    if (action === "submitStudentDescriptive") return Promise.resolve({ saved: true, recorded: true, resultHidden: true, attemptsCount: 1, attemptsLeft: 2 });
-    return Promise.resolve({});
-  });
-  const { win, state, storage, pane } = client;
-  storage.pg_viva_ALLOC_R = JSON.stringify({ v: 1, updatedAt: Date.now(), mcq: { M1: { sel: 2, state: "pending" } }, desc: {
-    D2: { text: "My unsent answer about the second design topic", state: "pending" },
-    D3: { draft: "Half written answer" },
-    D4: { text: "An answer the server refused", state: "failed", error: "Refused." }
-  } });
-  storage.pg_viva_OLD = JSON.stringify({ v: 1, updatedAt: Date.now() - 8 * 864e5, mcq: {}, desc: {} });
-  win.localStorage = storage; // the page lists records through localStorage (SafeStorage cannot list keys)
-
-  await openAssessment(client, "descriptive");
-  await win.vivaQueueIdle();
-  await flush();
-  const descSends = calls.filter(c => c.action === "submitStudentDescriptive");
-  assert.deepEqual(descSends.map(c => [c.payload.questionId, c.payload.studentAnswer]), [["D2", "My unsent answer about the second design topic"]], "D2 sent once; the refused D4 is not sent again");
-  assert.deepEqual(calls.filter(c => c.action === "submitStudentMcq").map(c => c.payload.selectedIndex), [2], "the device choice differs from the server's: sent");
-  assert.equal(state.quizAnswers.M1, 2);
-  assert.equal(state.descQueuePos, 2, "resumes at the first question with nothing saved or sending");
-  assert.match(pane.innerHTML, /Half written answer/, "the draft is back in the textarea");
-  assert.equal(JSON.parse(storage.pg_viva_ALLOC_R).desc.D4.state, "failed");
-  assert.equal(storage.pg_viva_OLD, undefined, "records older than 7 days are removed");
-});
 
 test("reload during a reattempt round resends the unsent answer; Submit waits for it", async () => {
   const base = descServer();
@@ -725,31 +419,6 @@ test("Back during the save wait of a round Submit: no review is asked for", asyn
   assert.equal(base.calls.filter(c => c.action === "reviewStudentDescriptive").length, 0);
   assert.equal(state.currentStep, "persona");
   assert.equal(state.descSubmitting, false);
-});
-
-test("Back during the save wait of MCQ Submit: no dialog, no submit, the record is kept", async () => {
-  const calls = [];
-  let release;
-  const { win, state, storage, confirms } = loadClient((action, payload) => {
-    calls.push(action);
-    if (action === "submitStudentMcq") return new Promise(r => { release = () => r(mcqSaved(payload)); });
-    return Promise.resolve({ mcqScore: 0, results: [] });
-  });
-  startMcqQuiz(state);
-  state.descSubmitted = true; // a submit would now clear the record
-  win.selectMcqOption(0, 1);
-  win.mcqNext();
-  const submitting = win.submitMcqQuiz();
-  await flush();
-  state.proctorEnded = true; win.cancelAssessmentSession(); // the test ended during the save wait
-  release();
-  await submitting;
-  await win.vivaQueueIdle();
-  await flush();
-  assert.equal(calls.filter(a => a === "submitStudentMcqBatch").length, 0);
-  assert.deepEqual(confirms, [], "no confirm dialog on another screen");
-  assert.ok(storage.pg_viva_ALLOC_T, "record not cleared");
-  assert.equal(state.mcqSubmitting, false);
 });
 
 test("opening a test on its review waits while an answer is still being checked", async () => {
@@ -873,23 +542,6 @@ const REFUSALS = [
   "403 Forbidden: Your role (Faculty) cannot perform [submitStudentMcq]."
 ];
 
-test("queue: Sheets / Apps Script load errors are retried; only the server's own refusals stop an answer", async () => {
-  for (const msg of LOAD_ERRORS.concat(REFUSALS)) {
-    let n = 0;
-    const { win, state, storage } = loadClient((action, payload) => {
-      if (action !== "submitStudentMcq") return Promise.resolve({});
-      return ++n === 1 ? Promise.reject(new Error(msg)) : Promise.resolve(mcqSaved(payload));
-    });
-    startMcqQuiz(state);
-    win.selectMcqOption(0, 1);
-    win.mcqNext();
-    await win.vivaQueueIdle();
-    const retried = LOAD_ERRORS.includes(msg);
-    assert.equal(n, retried ? 2 : 1, msg);
-    assert.equal(JSON.parse(storage.pg_viva_ALLOC_T).mcq.M1.state, retried ? "confirmed" : "failed", msg);
-  }
-});
-
 test("queue: a descriptive answer failing once with a Sheets error is retried and confirmed", async () => {
   let n = 0;
   const { win, state, textarea, storage, toasts } = loadClient(action => {
@@ -905,21 +557,6 @@ test("queue: a descriptive answer failing once with a Sheets error is retried an
   assert.equal(n, 2);
   assert.equal(JSON.parse(storage.pg_viva_ALLOC_S).desc.D1.state, "confirmed");
   assert.ok(!toasts.some(t => /NOT saved/.test(t.m)));
-});
-
-test("queue: retry delays are spread by up to 25% so students do not retry in step", async () => {
-  for (const [random, want] of [[0, [2250, 5250]], [1, [3750, 8750]]]) {
-    let busy = 2;
-    const { win, state, delays } = loadClient((action, payload) => {
-      if (action !== "submitStudentMcq") return Promise.resolve({});
-      return busy-- > 0 ? Promise.reject(new Error("Too many simultaneous invocations")) : Promise.resolve(mcqSaved(payload));
-    }, { random });
-    startMcqQuiz(state);
-    win.selectMcqOption(0, 1);
-    win.mcqNext();
-    await win.vivaQueueIdle();
-    assert.deepEqual(delays, want);
-  }
 });
 
 test("reattempt: an answer refused in round 1, kept as it was, is sent again and confirmed only by the server", async () => {

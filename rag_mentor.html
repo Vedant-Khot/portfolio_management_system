@@ -770,7 +770,7 @@
       let style = "solid";
       if (failed) { bg = "#fee2e2"; border = "#dc2626"; color = "#991b1b"; }
       else if (state === "pending") { bg = "#ffffff"; border = "#475569"; color = "#475569"; style = "dashed"; }
-      else if (attempted) { bg = "#475569"; border = "#475569"; color = "#ffffff"; }
+      else if (attempted || state === "local") { bg = "#475569"; border = "#475569"; color = "#ffffff"; }
       if (i === currentIdx) border = "#2563eb";
       return `<button type="button" title="${failed ? "Not saved" : (state === "pending" ? "Not saved yet" : (attempted ? "Saved" : "Not answered"))}" style="width:32px;height:32px;border-radius:50%;border:2px ${style} ${border};background:${bg};color:${color};font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;cursor:pointer" onclick="${onclickFn}(${i})">${failed ? "!" : i + 1}</button>`;
     }
@@ -1388,7 +1388,7 @@
     if (!q || RAG_STATE.mcqSubmitted || q.isLocked || RAG_STATE.mcqSubmitting) return;
     RAG_STATE.quizAnswers[q.qid] = oi;
     const rec = vivaStoreRead(); // on the device before any request; sent when the student moves on
-    rec.mcq[q.qid] = { sel: oi, state: "pending" };
+    rec.mcq[q.qid] = { sel: oi, state: "local" }; // kept on the device; all choices go in one request at Submit
     vivaStoreWrite(rec);
     refreshMentorView();
   };
@@ -1889,13 +1889,13 @@
     const a = RAG_STATE.assessment;
     a.mcqs.forEach(q => {
       const it = rec.mcq[q.qid];
-      if (!it || it.state !== "pending") return;
+      if (!it || (it.state !== "pending" && it.state !== "local")) return;
       if (RAG_STATE.mcqSubmitted || q.isLocked || it.sel === q.lastSelected || q.options[it.sel] === undefined) {
         it.state = "confirmed"; // nothing to send: the server's answer stands
         return;
       }
-      RAG_STATE.quizAnswers[q.qid] = it.sel;
-      enqueueVivaSave("mcq", q.qid);
+      RAG_STATE.quizAnswers[q.qid] = it.sel; // restored; sent with Submit
+      it.state = "local";
     });
     // Every unconfirmed answer is sent again, in any phase; the server accepts it or refuses it (shown).
     const resend = a.descriptives.map((d, i) => (rec.desc[d.id] && rec.desc[d.id].state === "pending" && rec.desc[d.id].text ? i : -1)).filter(i => i >= 0);
@@ -2021,6 +2021,7 @@
 
   // Status bar: "All answers saved" / "Saving N answers…" / waiting for the server.
   function vivaSaveStatus(kind, list) {
+    if (kind === "mcq" && !RAG_STATE.mcqSubmitted) return `<span class="tag blue" style="font-weight:800">Answers are kept on this device and sent when you press Submit</span>`;
     const n = vivaPendingCount();
     if (n && vivaFails >= 2) return `<span class="tag amber" style="font-weight:800">Waiting for the server (retrying)… your answers are kept on this device. Do not close this page.</span>`;
     if (n) return `<span class="tag gray" style="font-weight:800">Saving ${n} answer${n === 1 ? "" : "s"}…</span>`;
@@ -2802,7 +2803,6 @@
 
   function startCodingTimer() {
     stopCodingTimer();
-    let tick = 0;
     codingTimer = setInterval(() => {
       const c = RAG_STATE.coding;
       if (!c || c.status !== "in_progress" || RAG_STATE.currentStep !== "coding") return stopCodingTimer();
@@ -2810,17 +2810,9 @@
       const el = document.getElementById("coding-timer");
       if (el) { el.textContent = codingClock(c.secondsLeft); if (c.secondsLeft < 300) el.style.color = "#dc2626"; }
       if (c.secondsLeft === 0) { stopCodingTimer(); window.submitCodingTest(true); return; }
-      if (++tick % 15 === 0) saveCodingDraft();
+      // No autosave request: the code is kept on this device, and goes to the server on Submit or on a leave warning.
+      if (codingDirty) { codingDirty = false; try { localStorage.setItem("pg_ct_ans_" + c.testId, JSON.stringify(c.answers)); } catch (e) {} }
     }, 1000);
-  }
-
-  async function saveCodingDraft() {
-    const c = RAG_STATE.coding;
-    if (!codingDirty || codingSaving || !c || c.status !== "in_progress") return;
-    codingSaving = true; codingDirty = false;
-    try { await callServer("saveCodingAnswers", { part: RAG_STATE.codingPart, answers: c.answers, events: proctorEvents }); }
-    catch (e) { codingDirty = true; }
-    finally { codingSaving = false; }
   }
 
   async function loadCodingTest(fullscreen) {
@@ -2848,6 +2840,9 @@
         }
       }
       t.answers = t.tasks.map((x, i) => (t.answers && t.answers[i]) ? t.answers[i] : (x.starterCode || ""));
+      if (t.status === "in_progress") { // a reload keeps the code typed on this device
+        try { const k = JSON.parse(localStorage.getItem("pg_ct_ans_" + t.testId) || "null"); if (Array.isArray(k) && k.length === t.answers.length) t.answers = k; } catch (e) {}
+      }
       RAG_STATE.coding = t;
       try { proctorEvents = JSON.parse(localStorage.getItem(eventsKey()) || "{}") || {}; } catch (e) { proctorEvents = {}; }
       RAG_STATE.codingStdin = {}; RAG_STATE.ctQScroll = null;
@@ -2912,7 +2907,6 @@
   };
   window.codingGoTo = function (i) {
     RAG_STATE.codingIndex = i;
-    saveCodingDraft();
     refreshMentorView();
   };
   window.submitCodingTest = async function (timeOver) {
