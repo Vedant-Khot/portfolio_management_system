@@ -1336,3 +1336,21 @@ function removeOldGeminiKeyProperties() {
   Logger.log("Deleted " + Object.keys(old).length + " key properties.");
   return { deleted: Object.keys(old).length };
 }
+
+/**
+ * Owner-only, run from the editor: how long each tab of the database takes to read in full
+ * (every request reads a whole tab before it finds its row). Read-only; slowest first.
+ */
+function timeSheetReads() {
+  assertOwnerContext_();
+  var t0 = Date.now(), ss = getMasterSpreadsheet_(), open = Date.now() - t0;
+  var out = ss.getSheets().map(function (sh) {
+    var t = Date.now(), v = sh.getDataRange().getValues();
+    return { tab: sh.getName(), rows: v.length, cols: v[0] ? v[0].length : 0, ms: Date.now() - t };
+  }).sort(function (a, b) { return b.ms - a.ms; });
+  var text = "Opening the spreadsheet: " + open + " ms\n" + out.map(function (r) {
+    return r.tab + ": " + r.ms + " ms (" + r.rows + " rows x " + r.cols + " columns)";
+  }).join("\n");
+  Logger.log(text);
+  return text;
+}
