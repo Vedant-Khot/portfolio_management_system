@@ -234,6 +234,26 @@ test("archiveOldQuestionBanks moves retired banks out; old results still show th
   assert.equal(ctx.batchReadTable_("QuestionBanksArchive").length, 2);
 });
 
+test("archiveOldQuestionBanks also archives a bank replaced by a regeneration; the newest one stays", () => {
+  const g = setup();
+  const ctx = g.ctx;
+  ctx.ensureExaminationTables_(true);
+  const old = ctx.getOrCreateProjectQuestionBank_("A03", 1, "systems", "");
+  const oldQ = old.mcqs[0].questionId;
+  ctx.invalidateTable_("QuestionBanks");
+  const rows = ctx.batchReadTable_("QuestionBanks").filter(r => r.bankId === old.bankId)
+    .map(r => Object.assign({}, r, { bankId: "BK2_newer000001", questionId: "N_" + r.questionId, createdAt: "2099-01-01T00:00:00.000Z" }));
+  ctx.appendRowsBatch_("QuestionBanks", rows);
+  g.session.active = "owner@example.com";
+  const done = ctx.archiveOldQuestionBanks(true);
+  assert.ok(done.archive >= old.mcqs.length + old.descs.length, "the replaced bank is moved");
+  g.fresh();
+  const left = ctx.batchReadTable_("QuestionBanks");
+  assert.ok(left.some(r => r.bankId === "BK2_newer000001") && !left.some(r => r.bankId === old.bankId), "newest kept, replaced one moved");
+  assert.equal(ctx.loadLatestBank_("A03", 1, "systems").bankId, "BK2_newer000001", "new tests still get the newest bank");
+  assert.ok(ctx.getBankQuestion_(oldQ), "a test given the old bank still shows its question (from the archive)");
+});
+
 test("the results list does not read QuestionBanks; opening one test does (from cache or sheet)", () => {
   const g = setup();
   const a = g.call("getStudentPersonaAssessment", {}).data;

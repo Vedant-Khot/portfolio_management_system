@@ -799,23 +799,54 @@ function isRetiredBankRow_(r) {
 }
 
 /**
- * Owner-only (Apps Script editor): move retired bank rows from QuestionBanks to QuestionBanksArchive,
+ * Bank ids new tests can still be given: per team + stage + persona, the bank loadLatestBank_ would pick
+ * (newest complete v2 bank). Older banks of the same key were replaced by a regeneration.
+ */
+function liveBankIds_(values) {
+  var h = values[0], col = function (n) { return h.indexOf(n); };
+  var c = { bank: col("bankId"), team: col("teamId"), stage: col("stage"), persona: col("persona"), type: col("type"), at: col("createdAt"), src: col("sourceRef") };
+  var banks = {};
+  values.slice(1).forEach(function (row) {
+    var id = String(row[c.bank] || "");
+    if (isRetiredBankRow_({ bankId: id, sourceRef: c.src === -1 ? "" : row[c.src] })) return;
+    var b = banks[id] || (banks[id] = { key: [teamKey_(row[c.team]), Number(row[c.stage]), String(row[c.persona] || "").toLowerCase()].join("|"), m: 0, d: 0, newest: 0 });
+    if (row[c.type] === "mcq") b.m++; else if (row[c.type] === "descriptive") b.d++;
+    b.newest = Math.max(b.newest, new Date(row[c.at]).getTime() || 0);
+  });
+  var best = {};
+  Object.keys(banks).forEach(function (id) {
+    var b = banks[id];
+    if (b.m < MT.STUDENT_MCQ_COUNT || b.d < MT.STUDENT_DESC_COUNT) return;
+    if (!best[b.key] || b.newest > banks[best[b.key]].newest) best[b.key] = id;
+  });
+  var live = {};
+  Object.keys(best).forEach(function (k) { live[best[k]] = true; });
+  return live;
+}
+
+/**
+ * Owner-only (Apps Script editor): move retired and replaced bank rows from QuestionBanks to QuestionBanksArchive,
  * so reading QuestionBanks is faster. Old results still show their questions (getBankQuestions_
  * looks in the archive). archiveOldQuestionBanks(false) only reports; (true) moves. Back up the sheet first.
  * The archive is written and checked before QuestionBanks is rewritten, so a failure loses no rows.
  */
+/** Editor Run button: archiveOldQuestionBanks only reports when run directly; this one moves the rows. */
+function archiveOldQuestionBanksNow() { assertOwnerContext_(); return archiveOldQuestionBanks(true); }
+
 function archiveOldQuestionBanks(apply) {
   assertOwnerContext_();
+  apply = apply === true; // the editor passes an event object
   return withLock_(function () {
     var main = readTableValues_(MT.SHEETS.banks);
     if (!main || main.values.length < 2) return { apply: Boolean(apply), total: 0, archive: 0, keep: 0 };
     var headers = main.values[0];
     var bankCol = headers.indexOf("bankId"), srcCol = headers.indexOf("sourceRef");
     if (bankCol === -1) throw new Error("QuestionBanks has no bankId column.");
+    var live = liveBankIds_(main.values);
     var keep = [], move = [];
     main.values.slice(1).forEach(function (row) {
       var r = { bankId: row[bankCol], sourceRef: srcCol === -1 ? "" : row[srcCol] };
-      (isRetiredBankRow_(r) ? move : keep).push(row);
+      (isRetiredBankRow_(r) || !live[String(r.bankId)] ? move : keep).push(row);
     });
     var report = { apply: Boolean(apply), total: main.values.length - 1, archive: move.length, keep: keep.length };
     if (!apply || !move.length) { Logger.log(JSON.stringify(report)); return report; }
