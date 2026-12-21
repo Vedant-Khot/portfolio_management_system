@@ -1354,3 +1354,31 @@ function timeSheetReads() {
   Logger.log(text);
   return text;
 }
+
+// Tabs the app never reads: dated backups and "Copy of …" tabs.
+function isBackupTab_(name) { return /_backup_\d{8}/.test(name) || /^Copy of /.test(name); }
+
+/** Owner-only, run from the editor: lists the backup tabs deleteBackupTabs() would remove. Changes nothing. */
+function previewDeleteBackupTabs() {
+  assertOwnerContext_();
+  var names = getMasterSpreadsheet_().getSheets().map(function (s) { return s.getName(); }).filter(isBackupTab_);
+  var text = "Would delete " + names.length + " tabs:\n" + names.join("\n");
+  Logger.log(text);
+  return text;
+}
+
+/**
+ * Owner-only, run from the editor: makes a full copy of the database in Drive first, then deletes the
+ * backup tabs from the live database. The copy keeps everything, so nothing is lost.
+ */
+function deleteBackupTabs() {
+  assertOwnerContext_();
+  var ss = getMasterSpreadsheet_();
+  var names = ss.getSheets().map(function (s) { return s.getName(); }).filter(isBackupTab_);
+  if (!names.length) { Logger.log("No backup tabs to delete."); return "No backup tabs to delete."; }
+  var copy = DriveApp.getFileById(ss.getId()).makeCopy(ss.getName() + " - backups " + Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd HHmm"));
+  names.forEach(function (n) { var sh = ss.getSheetByName(n); if (sh) ss.deleteSheet(sh); });
+  var text = "Copy saved first: " + copy.getUrl() + "\nDeleted " + names.length + " tabs:\n" + names.join("\n");
+  Logger.log(text);
+  return text;
+}
