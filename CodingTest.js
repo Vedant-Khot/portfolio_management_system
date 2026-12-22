@@ -37,7 +37,7 @@ function ctPart_(p) { p = String(p || "").trim().toUpperCase(); return CT_PARTS_
 function partCfg_(row) { return CT_PARTS_[row && row.part] || { name: "Old combined test", minutes: CT_MINUTES_, proctored: true, attempts: 2 }; }
 var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow network)
 var CT_MARKS_PER_TASK_ = 2.5;          // old 4-task tests only (no "marks" on their tasks)
-var CT_MAX_CODE_CHARS_ = 8000;
+var CT_MAX_CODE_CHARS_ = 12000; // Part C: a whole file (read up to 8,000 characters) plus the student's change
 function codingAttempts_(usn, part) {
   return (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && !/_dup\d+$/.test(String(r.testId)); }).length; // _dup: a copied row, not an attempt (repairStage3Rows)
 }
@@ -194,7 +194,11 @@ function partTasks_(set, part, teamId, usn, language) {
   var pos = mock ? usns.indexOf(usn) + 1 : usns.indexOf(usn); // mock on the team set: not the student's own real task
   if (pos < 0) pos = usn.split("").reduce(function (h, ch) { return h + ch.charCodeAt(0); }, 0);
   var t = JSON.parse(JSON.stringify(mods[pos % mods.length]));
-  t.starterCode = t.snippet;
+  // The whole file goes in the editor (the student finds and changes the part). Sets made before this
+  // have no fileText: it is read from the repository now; if that fails, the snippet as before.
+  if (!t.fileText) { try { t.fileText = rqFileText_(readTeamRepo_(teamId).summary, t.file); } catch (e) {} }
+  t.starterCode = t.fileText || t.snippet;
+  delete t.fileText; // kept once, as starterCode
   return [t];
 }
 
@@ -456,7 +460,7 @@ function gradeCodingRow_(testId, optKey) {
   // Part C: the code left exactly as given (spaces ignored) = 0 without the AI.
   var squash = function (x) { return String(x || "").replace(/\s+/g, ""); };
   tasks.forEach(function (t, i) {
-    if (t.type === "mod" && squash(answers[i]) === squash(t.snippet)) grades[i] = { score: 0, feedback: "The code was not changed." };
+    if (t.type === "mod" && squash(answers[i]) === squash(t.starterCode || t.snippet)) grades[i] = { score: 0, feedback: "The code was not changed." };
   });
   var aiIdx = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].type !== "mcq" && !grades[i]; });
   var written = aiIdx.filter(function (i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(tasks[i].starterCode || "").trim(); });
@@ -536,7 +540,7 @@ function roundHalf_(n, max) {
 function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
   var parts = tasks.map(function (t, i) {
     if (t.type === "mod") return "=== TASK " + (i + 1) + " (MODIFY code from their file " + t.file + ", out of " + taskMarks_(t) + ") ===\n" +
-      "Change asked for:\n" + t.prompt + "\nORIGINAL code from their repository:\n" + (t.snippet || "") + "\n" +
+      "Change asked for:\n" + t.prompt + "\nORIGINAL code from their repository (the part the change is about; the student was given the whole file and returns the whole file, judge only this change):\n" + (t.snippet || "") + "\n" +
       "What the changed code must do:\n- " + (t.rubric || []).join("\n- ") + "\n" +
       "THE STUDENT'S CHANGED CODE:\n" + String(answers[i] || "").slice(0, CT_MAX_CODE_CHARS_);
     return "=== TASK " + (i + 1) + " (" + t.type + ", " + (t.language || "") + ", file " + (t.file || "-") + ", out of " + taskMarks_(t) + ") ===\n" +

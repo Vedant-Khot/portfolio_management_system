@@ -2957,7 +2957,7 @@
       const empty = c.tasks.filter((t, i) => !t.choice && t.type !== "mod" && blank(t, i)).length + Math.max(0, pick - wrote);
       if (wrote > pick && !(await pgConfirm(`You wrote ${wrote} coding questions. Only the FIRST ${pick} you wrote are marked. Submit anyway?`, "Submit", "Keep working"))) return;
       const mod = c.tasks.find(t => t.type === "mod");
-      const unchanged = mod && String(c.answers[0] || "").replace(/\s+/g, "") === String(mod.snippet || "").replace(/\s+/g, "");
+      const unchanged = mod && String(c.answers[0] || "").replace(/\s+/g, "") === String(mod.starterCode || mod.snippet || "").replace(/\s+/g, "");
       const ok = await pgConfirm((unchanged ? "You have not changed the code yet. " : "") +
         (empty ? empty + " question(s) are not answered yet. " : "") + "Submit " + (c.partName ? partLabel(c.part) + " (" + c.partName + ")" : "the GitHub test") + "? You cannot change your answers afterwards.", "Submit", "Keep working");
       if (!ok) return;
@@ -3259,6 +3259,7 @@
         <div style="font-size:1rem;color:#0f172a;line-height:1.75">${isCode ? formatTaskPrompt(t.prompt) : `<div style="white-space:pre-wrap">${window.esc(t.prompt)}</div>`}</div>
       </div>
       ${t.type === "mod" && t.hint ? `<div style="font-size:.9rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;margin-bottom:16px">💡 ${window.esc(t.hint)}</div>` : ""}
+      ${t.type === "mod" && t.snippet && t.starterCode !== t.snippet ? `<div style="font-size:.85rem;font-weight:700;color:#334155;margin-bottom:6px">The whole file is in the editor. The part to change:</div><pre style="background:#f1f5f9;padding:10px 12px;border-radius:10px;overflow:auto;font-size:12.5px;margin:0 0 16px;max-height:260px">${window.esc(t.snippet)}</pre>` : ""}
       ${t.type === "mcq" || t.type === "mod" ? "" : renderProblemDetails(t)}
       </div>
       ${isCode && !folded ? `<div class="ct-bar-v" role="separator" aria-orientation="vertical" aria-label="Resize the question panel" tabindex="0" onpointerdown="codingDrag(event,'v')" onkeydown="codingDragKey(event,'v')"></div>` : ""}
@@ -3267,7 +3268,7 @@
         ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:14px 18px;border-radius:12px;cursor:pointer;font-size:.97rem;line-height:1.5;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
       </div>` : `<div class="ct-tools">
         <span class="ct-lang">${window.esc(t.language || "Code")}</span>
-        <span class="ct-hint">Saved automatically${t.type === "mod" ? " · checked by the AI, not run" : " · Ctrl+Enter runs"} · Ctrl+/ comments a line</span>
+        <span class="ct-hint">Kept on this device, sent when you submit${t.type === "mod" ? " · checked by the AI, not run" : " · Ctrl+Enter runs"} · Ctrl+/ comments a line</span>
         <span class="ct-btns">
           <button type="button" onclick="codingTheme()">${ctDark() ? "Light" : "Dark"} editor</button>
           <button type="button" onclick="codingFont(-1)" aria-label="Smaller text">A-</button>

@@ -265,6 +265,22 @@ test("Part B: one reattempt after grading; the old one is kept as replaced, the 
   assert.deepEqual(Array.from(hod.tests, (t) => t.status).sort(), ["graded", "replaced"]);
 });
 
+test("Part C: the editor gets the whole file the snippet comes from; older sets read it from the repository", () => {
+  const { ctx } = setup();
+  const repo = "=== REPOSITORY x ===\nFile tree:\na.py\n\n=== FILE a.py ===\nimport os\n\ndef f():\n    return 1\n\n=== FILE b.py ===\nx = 2\n... (file cut here)";
+  assert.equal(ctx.rqFileText_(repo, "a.py"), "import os\n\ndef f():\n    return 1");
+  assert.equal(ctx.rqFileText_(repo, "b.py"), "x = 2", "the cut marker is removed");
+  assert.equal(ctx.rqFileText_(repo, "c.py"), "");
+  ctx.readTeamRepo_ = () => ({ ok: true, summary: repo });
+  ctx.getTeamStudents_ = () => [{ usn: "U1" }];
+  const set = [{ type: "mod", file: "a.py", snippet: "def f():\n    return 1", prompt: "p" }];
+  const t = ctx.partTasks_(set, "C", "A-03", "U1")[0];
+  assert.equal(t.starterCode, "import os\n\ndef f():\n    return 1", "whole file, read now for an older set");
+  assert.equal(t.fileText, undefined, "kept once, as starterCode");
+  const t2 = ctx.partTasks_([Object.assign({}, set[0], { file: "gone.py" })], "C", "A-03", "U1")[0];
+  assert.equal(t2.starterCode, "def f():\n    return 1", "file not readable: the snippet as before");
+});
+
 test("Part C: opens after Part B is submitted; not proctored; one task per student, the editor starts with the real snippet; invented snippets are dropped", () => {
   const gas = setup();
   const { ctx } = gas;

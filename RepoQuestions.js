@@ -161,6 +161,14 @@ function rqPayload_(teamId, repo, opts) {
   };
 }
 
+/** The whole text of one file from the repository text (readTeamRepo_ summary), or "" if it was not read. */
+function rqFileText_(repoText, path) {
+  var text = String(repoText || ""), marker = "=== FILE " + path + " ===\n", i = text.indexOf(marker);
+  if (!path || i === -1) return "";
+  var rest = text.slice(i + marker.length), end = rest.indexOf("\n=== FILE ");
+  return (end === -1 ? rest : rest.slice(0, end)).replace(/\s+$/, "").replace(/\n\.\.\. \(file cut here\)$/, "");
+}
+
 /** A Part C snippet must really be in the repository text (80% of its lines), so students change code that exists. */
 function rqSnippetInRepo_(snippet, repoText) {
   var hay = String(repoText || "").replace(/\s+/g, " ");
@@ -437,7 +445,7 @@ function rqNormalize_(raw, repoText, noMods) {
   var mods = rqMainLangMods_((raw.modTasks || []).filter(function (m) {
     return m && m.file && m.instruction && rqSnippetInRepo_(m.snippet, repoText);
   }), repoText).slice(0, RQ_MOD_).map(function (m) {
-    return { type: "mod", title: "Modify " + String(m.file).split("/").pop(), file: String(m.file), snippet: String(m.snippet), prompt: String(m.instruction),
+    return { type: "mod", title: "Modify " + String(m.file).split("/").pop(), file: String(m.file), snippet: String(m.snippet), fileText: rqFileText_(repoText, String(m.file)), prompt: String(m.instruction),
       rubric: (m.checks || []).map(String).slice(0, 4), hint: String(m.hint || ""), language: String(m.language || ""), marks: RQ_CODE_MARKS_, rules: RQ_RULES_ };
   });
   if (mcqs.length < RQ_MCQ_ || codes.length < RQ_CODE_ || codes.some(function (c) { return !c; }) || (!mods.length && !noMods)) return null;
