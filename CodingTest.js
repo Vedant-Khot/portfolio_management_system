@@ -403,7 +403,7 @@ function submitCodingTest_(caller, payload) {
 }
 
 /** answers null: keep the saved ones. Then grades it (a failed grading stays "submitted" and is retried). */
-function submitCodingRow_(testId, answers, remark, optKey, payload) {
+function submitCodingRow_(testId, answers, remark, optKey, payload, noGrade) {
   withLock_(function () {
     var row = codingRowById_(testId);
     if (!row || row.status !== "in_progress") return;
@@ -414,6 +414,7 @@ function submitCodingRow_(testId, answers, remark, optKey, payload) {
     if (ev) update.proctorEvents = ev;
     updateRow_(CT_SHEET_, "testId", testId, update);
   });
+  if (noGrade) return null; // the background grader (gradePendingCodingTests_) marks it
   return gradeCodingRow_(testId, optKey);
 }
 
@@ -435,7 +436,8 @@ function reportCodingTabSwitch_(caller, payload) {
     return { counted: true, count: count, ended: count >= MT_TAB_SWITCH_LIMIT_, testId: row.testId };
   });
   if (res.counted && res.ended) {
-    submitCodingRow_(res.testId, null, "Test ended automatically: left the test window " + res.count + " times.", payload && payload.optKey);
+    // Ended at once; AI marking here made the student wait (or time out and keep working) on the last warning.
+    submitCodingRow_(res.testId, null, "Test ended automatically: left the test window " + res.count + " times.", payload && payload.optKey, null, true);
   }
   return { success: true, counted: res.counted, count: res.count, limit: MT_TAB_SWITCH_LIMIT_, ended: res.ended };
 }

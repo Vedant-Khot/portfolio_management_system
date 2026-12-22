@@ -2172,7 +2172,14 @@ function reportVivaTabSwitch_(caller, payload) {
     if (ended) {
       line = "Test ended automatically (" + (part === "mcq" ? "MCQ part" : (part === "descriptive" ? "descriptive part" : "MCQ and descriptive")) +
         "): left the test window " + count + " times (" + reason + "), " + when + ". Unanswered questions scored 0.";
-      if (part !== "descriptive" && !mcqDone) update.mcqSubmittedAt = now;
+      if (part !== "descriptive" && !mcqDone) {
+        // MCQ choices stay on the device until Submit: the ending warning brings them, so they count.
+        Object.keys(payload.answers || {}).forEach(function (qid) {
+          try { recordMcqAttempt_(current.allocationId, qid, Number(payload.answers[qid]), c.usn); }
+          catch (e) { Logger.log("Ended MCQ: skipped answer for " + qid + ": " + e.message); }
+        });
+        update.mcqSubmittedAt = now;
+      }
       if (part !== "mcq" && !descDone) {
         update.descSubmittedAt = now;
         if (!hasCellValue_(current.descReviewedAt)) update.descReviewedAt = now;

@@ -152,6 +152,8 @@ test("Part A: the 3rd tab switch submits; time over (10 min) submits the saved a
   ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token));
   ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token));
   assert.equal(ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token)).ended, true);
+  ctx.clearTableMemo_();
+  assert.equal(ctx.getSheetRows_("CodingTests").find(r => r.part === "A").status, "submitted", "ended at once; not marked inside the warning request");
   assert.match(ok(call(ctx, "getCodingTest", A, token)).proctorRemarks, /ended automatically/);
 
   gas = setup(); ({ ctx } = gas);

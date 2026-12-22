@@ -1496,6 +1496,7 @@
     // A leave while the previous one is still being sent is queued, not dropped (quick Alt+Tabs were lost).
     if (proctorReporting) { proctorQueued.push(reason); return; }
     proctorReporting = true;
+    let failed = false;
     // Shown at once; the server's count replaces it when it answers.
     RAG_STATE.tabSwitches = Number(RAG_STATE.tabSwitches || 0) + 1;
     refreshMentorView();
@@ -1505,7 +1506,9 @@
       if (Number(RAG_STATE.tabSwitches || 0) >= Number(RAG_STATE.tabSwitchLimit || 3)) { // already counted on screen
         await Promise.race([vivaQueueIdle(), new Promise(r => setTimeout(r, 20000))]);
       }
-      const res = await callServer("reportVivaTabSwitch", vivaPayload({ reason, part: RAG_STATE.currentStep === "mcq" ? "mcq" : "descriptive" }));
+      const mcqAnswers = {};
+      if (RAG_STATE.currentStep === "mcq") (RAG_STATE.assessment.mcqs || []).forEach(q => { const v = RAG_STATE.quizAnswers[q.qid]; if (v !== undefined && v !== null) mcqAnswers[q.qid] = v; });
+      const res = await callServer("reportVivaTabSwitch", vivaPayload({ reason, part: RAG_STATE.currentStep === "mcq" ? "mcq" : "descriptive", answers: mcqAnswers }));
       RAG_STATE.tabSwitches = res.count;
       RAG_STATE.tabSwitchLimit = res.limit || RAG_STATE.tabSwitchLimit || 3;
       if (res.ended) {
@@ -1522,12 +1525,16 @@
     } catch (e) {
       console.warn("reportVivaTabSwitch failed:", e);
       RAG_STATE.tabSwitches = Math.max(0, Number(RAG_STATE.tabSwitches || 0) - 1); // not counted by the server
+      // The warning that ends the test must not be lost: send it again until the server has it.
+      if (RAG_STATE.tabSwitches + 1 >= Number(RAG_STATE.tabSwitchLimit || 3)) { proctorQueued.unshift(reason); failed = true; }
     } finally {
       proctorReporting = false;
       refreshMentorView();
       if (proctorQueued.length) {
         const next = proctorQueued.shift();
-        if (isTestInProgress()) reportTabSwitch(next); else proctorQueued = [];
+        if (!isTestInProgress()) proctorQueued = [];
+        else if (failed) setTimeout(() => reportTabSwitch(next), 3000); // busy server: try again shortly
+        else reportTabSwitch(next);
       }
     }
   }

@@ -204,6 +204,21 @@ function vivaGas() {
 const call = (ctx, action, payload, token) =>
   ctx.apiDispatcher({ action, payload: Object.assign({ stage: 1, personaId: "systems" }, payload || {}), token });
 
+test("server: MCQ choices kept on the device come with the ending warning and count", () => {
+  const { ctx } = vivaGas();
+  const lead = ctx.authenticateUser_("01FE24BCI028", "12345").session.token;
+  const a = call(ctx, "getStudentPersonaAssessment", {}, lead).data;
+  const q = a.mcqs[0];
+  const answers = { [q.questionId]: Number(ctx.getBankQuestion_(q.questionId).correctIndex) };
+  call(ctx, "reportVivaTabSwitch", { part: "mcq", answers }, lead);
+  call(ctx, "reportVivaTabSwitch", { part: "mcq", answers }, lead);
+  assert.equal(call(ctx, "reportVivaTabSwitch", { part: "mcq", answers }, lead).data.ended, true);
+  ctx.clearTableMemo_();
+  const after = call(ctx, "getStudentPersonaAssessment", {}, lead).data;
+  assert.equal(after.mcqSubmitted, true);
+  assert.equal(after.mcqScore, 1, "the choice sent with the 3rd warning is marked");
+});
+
 test("server: tab switches are counted per student; the 3rd ends MCQ and descriptive with a remark", () => {
   const { ctx } = vivaGas();
   const lead = ctx.authenticateUser_("01FE24BCI028", "12345").session.token;
