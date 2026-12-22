@@ -289,6 +289,7 @@ function clearTableMemo_() {
 
 function invalidateTable_(tableName) {
   delete TABLE_MEMO_[tableName];
+  Object.keys(TABLE_MEMO_).forEach(function (k) { if (k.indexOf(tableName + "_S") === 0) delete TABLE_MEMO_[k]; }); // its stage tabs
 }
 
 /** { sheet, values } for a table (values includes the header row), or null if missing. */
@@ -305,7 +306,7 @@ var LOCK_MEMO_TABLES_ = {
 };
 
 function readTableValues_(tableName) {
-  var useMemo = LOCK_DEPTH_ === 0 || LOCK_MEMO_TABLES_[tableName] === true;
+  var useMemo = LOCK_DEPTH_ === 0 || LOCK_MEMO_TABLES_[String(tableName).replace(/_S\d+$/, "")] === true;
   if (useMemo && TABLE_MEMO_[tableName]) return TABLE_MEMO_[tableName];
   var ss = getMasterSpreadsheet_();
   if (!ss) return null;

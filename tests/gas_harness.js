@@ -106,10 +106,11 @@ class FakeSheet {
 
 class FakeSpreadsheet {
   constructor(id) { this.id = id; this.sheets = {}; }
-  getSheetByName(n) { STATS.calls++; return this.sheets[n] || null; }
-  insertSheet(n) { this.sheets[n] = new FakeSheet(n); return this.sheets[n]; }
-  getSheets() { return Object.values(this.sheets); }
+  getSheetByName(n) { STATS.calls++; const s = this.sheets[n] || null; if (s) s._ss = this; return s; }
+  insertSheet(n) { this.sheets[n] = new FakeSheet(n); this.sheets[n]._ss = this; return this.sheets[n]; }
+  getSheets() { return Object.values(this.sheets).map(s => { s._ss = this; return s; }); }
   getId() { return this.id; }
+  getName() { return "Master DB"; }
   getUrl() { return "https://docs.google.com/spreadsheets/d/" + this.id; }
 }
 

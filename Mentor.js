@@ -156,6 +156,7 @@ function ensureExaminationTables_(force) {
   for (var i = 0; i < tableNames.length; i++) {
     var tName = tableNames[i];
     var cols = schemas[tName];
+    if (STAGE_SPLIT_BASES_[tName] && stageSplitOn_()) continue; // split by stage: the stage tabs hold it
     var sheet = ss.getSheetByName(tName);
     if (!sheet) {
       sheet = ss.insertSheet(tName);
@@ -187,7 +188,52 @@ function ensureExaminationTables_(force) {
  */
 function getSheetRows_(tableName) {
   // Shared per-execution memo (see readTableValues_ in Database.js)
-  return batchReadTable_(tableName);
+  var tabs = stageTabs_(tableName);
+  if (tabs.length === 1 && tabs[0] === tableName) return batchReadTable_(tableName);
+  return [].concat.apply([], tabs.map(batchReadTable_)); // split by stage: every stage's rows
+}
+
+/*
+ * Questions (QuestionBanks) and answers (StudentQuestionAttempts) can live in one tab per stage
+ * ("<table>_S<stage>") so a request reads only its own stage. Off until splitByStageNow sets STAGE_SPLIT=1;
+ * then the shared helpers (getSheetRows_, appendRowsBatch_, updateRow_, invalidateTable_) route by stage.
+ */
+var STAGE_SPLIT_BASES_ = { QuestionBanks: true, StudentQuestionAttempts: true };
+var STAGE_SPLIT_ON_ = null;
+function stageSplitOn_() {
+  if (STAGE_SPLIT_ON_ === null) {
+    try { STAGE_SPLIT_ON_ = PropertiesService.getScriptProperties().getProperty("STAGE_SPLIT") === "1"; } catch (e) { STAGE_SPLIT_ON_ = false; }
+  }
+  return STAGE_SPLIT_ON_;
+}
+function stageTab_(base, stage) { return stageSplitOn_() && STAGE_SPLIT_BASES_[base] ? base + "_S" + (Number(stage) || 0) : base; }
+/** The tabs holding a table's rows: the table itself, or (split) every "<table>_S<n>" tab. */
+var STAGE_TABS_MEMO_ = null; // tab names, once per execution
+function stageTabs_(base) {
+  if (!STAGE_SPLIT_BASES_[base] || !stageSplitOn_()) return [base];
+  if (!STAGE_TABS_MEMO_) {
+    var ss = getMasterSpreadsheet_();
+    STAGE_TABS_MEMO_ = ss ? ss.getSheets().map(function (s) { return s.getName(); }) : [];
+  }
+  var re = new RegExp("^" + base + "_S\\d+$");
+  return STAGE_TABS_MEMO_.filter(function (n) { return re.test(n); }).sort();
+}
+function allocationStage_(allocationId) {
+  var a = getSheetRows_(MT.SHEETS.allocations).find(function (r) { return String(r.allocationId) === String(allocationId); });
+  return a ? Number(a.stage) || 0 : null;
+}
+/** A new stage tab gets the columns of the table's other tabs. */
+function ensureStageTab_(base, name) {
+  var ss = getMasterSpreadsheet_();
+  if (ss.getSheetByName(name)) return;
+  var from = stageTabs_(base).concat([base + "_presplit", base]).map(function (n) { return ss.getSheetByName(n); })
+    .filter(function (s) { return s && s.getLastColumn() > 0; })[0];
+  if (!from) throw new Error("No " + base + " tab to copy the columns from.");
+  var head = from.getRange(1, 1, 1, from.getLastColumn()).getValues();
+  var sh = ss.insertSheet(name);
+  STAGE_TABS_MEMO_ = null;
+  sh.getRange(1, 1, 1, head[0].length).setValues(head);
+  sh.setFrozenRows(1);
 }
 
 function appendRow_(tableName, rowObj) {
@@ -196,6 +242,17 @@ function appendRow_(tableName, rowObj) {
 
 function appendRowsBatch_(tableName, rowsArray) {
   if (!rowsArray || !rowsArray.length) return true;
+  if (STAGE_SPLIT_BASES_[tableName] && stageSplitOn_()) {
+    var byTab = {};
+    rowsArray.forEach(function (r) {
+      var stg = tableName === MT.SHEETS.attempts ? allocationStage_(r.allocationId) : Number(r.stage) || 0;
+      (byTab[stageTab_(tableName, stg)] = byTab[stageTab_(tableName, stg)] || []).push(r);
+    });
+    return withLock_(function () {
+      Object.keys(byTab).forEach(function (t) { ensureStageTab_(tableName, t); appendRowsBatch_(t, byTab[t]); });
+      return true;
+    });
+  }
   return withLock_(function () {
     var ss = getMasterSpreadsheet_();
     if (!ss) return false;
@@ -224,6 +281,11 @@ function appendRowsBatch_(tableName, rowsArray) {
 }
 
 function updateRow_(tableName, keyField, keyValue, updateObj) {
+  if (STAGE_SPLIT_BASES_[tableName] && stageSplitOn_()) {
+    return withLock_(function () {
+      return stageTabs_(tableName).some(function (t) { return updateRow_(t, keyField, keyValue, updateObj); });
+    });
+  }
   return withLock_(function () {
     var table = readTableValues_(tableName);
     if (!table || table.values.length < 2) return false;
@@ -830,14 +892,126 @@ function liveBankIds_(values) {
  * looks in the archive). archiveOldQuestionBanks(false) only reports; (true) moves. Back up the sheet first.
  * The archive is written and checked before QuestionBanks is rewritten, so a failure loses no rows.
  */
+/**
+ * Owner-only (editor): one-time split of QuestionBanks and StudentQuestionAttempts into one tab per stage.
+ * previewSplitByStage only reports. splitByStageNow saves a Drive copy of the database, writes the
+ * "<table>_S<stage>" tabs, checks the row counts, turns the split on and renames the old tabs "<table>_presplit".
+ * Run it with no test going on, right after deploying this code to BOTH sandbox and production.
+ * undoSplitByStage puts every row (new ones too) back in the single tabs and turns the split off.
+ */
+function splitPlan_() {
+  var ss = getMasterSpreadsheet_(), allocStage = {}, orphans = 0, out = [];
+  getSheetRows_(MT.SHEETS.allocations).forEach(function (a) { allocStage[String(a.allocationId)] = Number(a.stage) || 0; });
+  [MT.SHEETS.banks, MT.SHEETS.attempts].forEach(function (base) {
+    var sh = ss.getSheetByName(base);
+    if (!sh) throw new Error("Tab " + base + " not found.");
+    var v = sh.getDataRange().getValues(), head = v[0], groups = {};
+    var col = head.indexOf(base === MT.SHEETS.banks ? "stage" : "allocationId");
+    if (col === -1) throw new Error(base + " has no " + (base === MT.SHEETS.banks ? "stage" : "allocationId") + " column.");
+    v.slice(1).forEach(function (row) {
+      var stg;
+      if (base === MT.SHEETS.banks) stg = Number(row[col]) || 0;
+      else { stg = allocStage[String(row[col])]; if (stg === undefined) { stg = 0; orphans++; } }
+      (groups[base + "_S" + stg] = groups[base + "_S" + stg] || []).push(row);
+    });
+    out.push({ base: base, sheet: sh, head: head, total: v.length - 1, groups: groups });
+  });
+  return { tables: out, orphanAnswers: orphans };
+}
+function splitReport_(plan) {
+  return plan.tables.map(function (t) {
+    return t.base + ": " + t.total + " rows -> " + Object.keys(t.groups).sort().map(function (k) { return k + " " + t.groups[k].length; }).join(", ");
+  }).join("\n") + "\nAnswers whose test no longer exists (go to StudentQuestionAttempts_S0): " + plan.orphanAnswers;
+}
+function previewSplitByStage() {
+  assertOwnerContext_();
+  if (stageSplitOn_()) return "Already split by stage.";
+  var text = splitReport_(splitPlan_());
+  Logger.log(text);
+  return text;
+}
+function splitByStageNow() {
+  assertOwnerContext_();
+  if (stageSplitOn_()) return "Already split by stage.";
+  return withLock_(function () {
+    var ss = getMasterSpreadsheet_(), plan = splitPlan_();
+    plan.tables.forEach(function (t) {
+      Object.keys(t.groups).forEach(function (n) { if (ss.getSheetByName(n)) throw new Error("Tab " + n + " already exists; nothing was changed."); });
+    });
+    var copy = DriveApp.getFileById(ss.getId()).makeCopy(ss.getName() + " - before stage split " + Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd HHmm"));
+    plan.tables.forEach(function (t) {
+      Object.keys(t.groups).forEach(function (n) {
+        var rows = t.groups[n], sh = ss.insertSheet(n);
+        sh.getRange(1, 1, 1, t.head.length).setValues([t.head]);
+        sh.setFrozenRows(1);
+        if (rows.length) sh.getRange(2, 1, rows.length, t.head.length).setValues(rows);
+      });
+    });
+    SpreadsheetApp.flush();
+    plan.tables.forEach(function (t) { // every row is in its new tab before anything is switched
+      var n = 0;
+      Object.keys(t.groups).forEach(function (k) { n += ss.getSheetByName(k).getLastRow() - 1; });
+      if (n !== t.total) throw new Error(t.base + ": " + n + " rows written but " + t.total + " expected. The split is NOT on; delete the new _S tabs and try again.");
+    });
+    PropertiesService.getScriptProperties().setProperty("STAGE_SPLIT", "1");
+    plan.tables.forEach(function (t) { t.sheet.setName(t.base + "_presplit"); });
+    STAGE_SPLIT_ON_ = true; STAGE_TABS_MEMO_ = null; clearTableMemo_();
+    var text = "Copy saved first: " + copy.getUrl() + "\nSplit done.\n" + splitReport_(plan);
+    Logger.log(text);
+    return text;
+  });
+}
+function undoSplitByStage() {
+  assertOwnerContext_();
+  if (!stageSplitOn_()) return "Not split.";
+  return withLock_(function () {
+    var ss = getMasterSpreadsheet_(), stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmm"), lines = [], done = [];
+    [MT.SHEETS.banks, MT.SHEETS.attempts].forEach(function (base) {
+      var old = ss.getSheetByName(base + "_presplit");
+      if (!old) throw new Error("Tab " + base + "_presplit not found; nothing was changed.");
+      var head = old.getRange(1, 1, 1, old.getLastColumn()).getValues()[0], rows = [];
+      var tabs = stageTabs_(base);
+      tabs.forEach(function (n) {
+        var v = ss.getSheetByName(n).getDataRange().getValues(), h = v[0];
+        v.slice(1).forEach(function (row) { rows.push(head.map(function (c) { var i = h.indexOf(c); return i === -1 ? "" : row[i]; })); });
+      });
+      if (old.getLastRow() > 1) old.getRange(2, 1, old.getLastRow() - 1, head.length).clearContent();
+      if (rows.length) old.getRange(2, 1, rows.length, head.length).setValues(rows);
+      SpreadsheetApp.flush();
+      if (old.getLastRow() - 1 < rows.length) throw new Error(base + ": rows could not be copied back; the split is still on.");
+      lines.push(base + ": " + rows.length + " rows back from " + tabs.join(", "));
+      done.push({ old: old, base: base, tabs: tabs });
+    });
+    PropertiesService.getScriptProperties().deleteProperty("STAGE_SPLIT");
+    done.forEach(function (d) {
+      d.tabs.forEach(function (n) { ss.getSheetByName(n).setName(n + "_undone_" + stamp); }); // kept, not read
+      d.old.setName(d.base);
+    });
+    STAGE_SPLIT_ON_ = false; STAGE_TABS_MEMO_ = null; clearTableMemo_();
+    var text = "Split undone.\n" + lines.join("\n");
+    Logger.log(text);
+    return text;
+  });
+}
+
 /** Editor Run button: archiveOldQuestionBanks only reports when run directly; this one moves the rows. */
 function archiveOldQuestionBanksNow() { assertOwnerContext_(); return archiveOldQuestionBanks(true); }
 
 function archiveOldQuestionBanks(apply) {
   assertOwnerContext_();
   apply = apply === true; // the editor passes an event object
+  var sum = { apply: apply, total: 0, archive: 0, keep: 0 };
+  stageTabs_(MT.SHEETS.banks).forEach(function (tab) {
+    var r = archiveBankTab_(tab, apply);
+    sum.total += r.total; sum.archive += r.archive; sum.keep += r.keep;
+  });
+  Logger.log(JSON.stringify(sum));
+  return sum;
+}
+
+function archiveBankTab_(tab, apply) {
   return withLock_(function () {
-    var main = readTableValues_(MT.SHEETS.banks);
+    var main = readTableValues_(tab);
     if (!main || main.values.length < 2) return { apply: Boolean(apply), total: 0, archive: 0, keep: 0 };
     var headers = main.values[0];
     var bankCol = headers.indexOf("bankId"), srcCol = headers.indexOf("sourceRef");
@@ -866,7 +1040,7 @@ function archiveOldQuestionBanks(apply) {
     if (keep.length) sheet.getRange(2, 1, keep.length, headers.length).setValues(keep);
     if (oldRows > keep.length + 1) sheet.deleteRows(keep.length + 2, oldRows - keep.length - 1);
     SpreadsheetApp.flush();
-    invalidateTable_(MT.SHEETS.banks);
+    invalidateTable_(tab);
     invalidateTable_(MT.SHEETS.banksArchive);
     Logger.log(JSON.stringify(report));
     return report;
@@ -901,7 +1075,7 @@ function isOfflineCatalogRow_(r) {
 
 /** Most recent complete v2 bank for team + stage + persona, or null. */
 function loadLatestBank_(tid, stg, pid) {
-  var rows = getSheetRows_(MT.SHEETS.banks).filter(function (r) {
+  var rows = (stageSplitOn_() ? batchReadTable_(stageTab_(MT.SHEETS.banks, stg)) : getSheetRows_(MT.SHEETS.banks)).filter(function (r) {
     return r && String(r.bankId || "").indexOf(BANK_ID_PREFIX_) === 0 &&
       isSameTeamId_(r.teamId, tid) && Number(r.stage) === stg &&
       String(r.persona || "").toLowerCase() === pid && !isOfflineCatalogRow_(r);
@@ -1687,7 +1861,10 @@ function getAllocationById_(allocationId) {
 }
 
 function getAllocationAttempts_(allocationId) {
-  return getSheetRows_(MT.SHEETS.attempts).filter(function (a) {
+  var stg = stageSplitOn_() ? allocationStage_(allocationId) : null;
+  // Split by stage: only this test's stage tab is read (the hot path of every save and review check).
+  var rows = stg === null ? getSheetRows_(MT.SHEETS.attempts) : batchReadTable_(stageTab_(MT.SHEETS.attempts, stg));
+  return rows.filter(function (a) {
     return String(a.allocationId) === String(allocationId);
   });
 }
@@ -1953,7 +2130,7 @@ function deleteVivaTest_(caller, payload) {
     }
     var plan = [
       collect(MT.SHEETS.overrides, function (o) { return attemptIds[String(o.attemptId)]; }),
-      collect(MT.SHEETS.attempts, function (o) { return String(o.allocationId) === allocationId; }),
+      collect(stageTab_(MT.SHEETS.attempts, alloc.stage), function (o) { return String(o.allocationId) === allocationId; }),
       collect(MT.SHEETS.allocations, function (o) { return String(o.allocationId) === allocationId; })
     ];
     if (archived.length) archive.getRange(archive.getLastRow() + 1, 1, archived.length, 6).setValues(archived);

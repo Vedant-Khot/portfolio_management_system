@@ -14,15 +14,15 @@ function clearAllStudentAssessmentData_() {
     throw new Error("Master database spreadsheet could not be opened.");
   }
 
-  var targetTables = [
+  var targetTables = [].concat(
     "StudentAllocations",
-    "StudentQuestionAttempts",
-    "QuestionBanks",
+    stageTabs_("StudentQuestionAttempts"), // one tab per stage once split (splitByStageNow)
+    stageTabs_("QuestionBanks"),
     "FacultyScoreOverrides",
     "TestSessions",
     "TestQuestions",
     "TestAttempts"
-  ];
+  );
 
   // 1. Safety copy of every non-empty table first (tab "<table>_backup_<timestamp>").
   //    If any copy fails, nothing is cleared.
@@ -83,18 +83,21 @@ function clearAllStudentAssessmentData_() {
 function clearQuestionBanksOnly_() {
   var ss = getMasterSpreadsheet_();
   if (!ss) throw new Error("Master database spreadsheet could not be opened.");
-  var sheet = ss.getSheetByName("QuestionBanks");
   var deleted = 0;
-  if (sheet && sheet.getLastRow() > 1) {
-    deleted = sheet.getLastRow() - 1;
-    sheet.deleteRows(2, deleted);
-  }
+  stageTabs_("QuestionBanks").forEach(function (name) {
+    var sheet = ss.getSheetByName(name);
+    if (sheet && sheet.getLastRow() > 1) {
+      deleted += sheet.getLastRow() - 1;
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).clearContent(); // deleting every row is refused
+    }
+  });
+  try { clearTableMemo_(); } catch (e) {}
   return { success: true, table: "QuestionBanks", rowsDeleted: deleted, clearedAt: new Date().toISOString() };
 }
 
 function getAssessmentDebugDump_() {
   var ss = getMasterSpreadsheet_();
-  var tables = ["StudentAllocations", "StudentQuestionAttempts", "TestSessions", "TestAttempts"];
+  var tables = ["StudentAllocations"].concat(stageTabs_("StudentQuestionAttempts"), ["TestSessions", "TestAttempts"]);
   var out = {};
   for (var i = 0; i < tables.length; i++) {
     var sheet = ss.getSheetByName(tables[i]);
@@ -144,13 +147,15 @@ function clearDivisionStageAttempts_(division, stage) { // stage: a number or a 
       if (hit) allocIds[String(r.allocationId)] = 1;
       return hit;
     }],
-    ["StudentQuestionAttempts", function (r) {
+  ].concat(stageTabs_("StudentQuestionAttempts").map(function (tab) {
+    return [tab, function (r) {
       var hit = Boolean(allocIds[String(r.allocationId)]);
       if (hit) attemptIds[String(r.attemptId)] = 1;
       return hit;
-    }],
+    }];
+  }), [
     ["FacultyScoreOverrides", function (r) { return Boolean(attemptIds[String(r.attemptId)]); }]
-  ];
+  ]);
   var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
   var work = [];
   plan.forEach(function (p) {
@@ -200,8 +205,19 @@ function clearDivisionBQuestionBanksStages1And2() {
   return withLock_(function () { return clearDivisionQuestionBanks_("B", [1, 2]); });
 }
 function clearDivisionQuestionBanks_(division, stages) {
+  var tabs = stageTabs_("QuestionBanks");
+  if (tabs.length === 1) return clearDivisionQuestionBanksIn_(division, stages, tabs[0]);
+  var out = { success: true, rowsRemoved: 0, backups: [] };
+  tabs.forEach(function (t) {
+    var r = clearDivisionQuestionBanksIn_(division, stages, t);
+    out.rowsRemoved += r.rowsRemoved || 0;
+    if (r.backup) out.backups.push(r.backup);
+  });
+  return out;
+}
+function clearDivisionQuestionBanksIn_(division, stages, tab) {
   var prefix = String(division || "").trim().toUpperCase() + "-", stg = [].concat(stages).map(Number);
-  var ss = getMasterSpreadsheet_(), sheet = ss.getSheetByName("QuestionBanks");
+  var ss = getMasterSpreadsheet_(), sheet = ss.getSheetByName(tab);
   if (!sheet || sheet.getLastRow() <= 1) return { success: true, rowsRemoved: 0 };
   var values = sheet.getDataRange().getValues(), head = values[0], ti = head.indexOf("teamId"), si = head.indexOf("stage");
   if (ti === -1 || si === -1) throw new Error("QuestionBanks has no teamId/stage column.");
@@ -209,7 +225,7 @@ function clearDivisionQuestionBanks_(division, stages) {
   var keep = [head].concat(values.slice(1).filter(function (r) { return !hit(r); })), removed = values.length - keep.length;
   if (!removed) return { success: true, rowsRemoved: 0 };
   var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
-  var backup = sheet.copyTo(ss); backup.setName("QuestionBanks_backup_" + stamp); // fails before anything is removed
+  var backup = sheet.copyTo(ss); backup.setName(tab + "_backup_" + stamp); // fails before anything is removed
   var last = sheet.getLastRow();
   if (keep.length > 1) {
     sheet.getRange(2, 1, keep.length - 1, head.length).setValues(keep.slice(1));

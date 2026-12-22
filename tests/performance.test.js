@@ -254,6 +254,54 @@ test("archiveOldQuestionBanks also archives a bank replaced by a regeneration; t
   assert.ok(ctx.getBankQuestion_(oldQ), "a test given the old bank still shows its question (from the archive)");
 });
 
+test("split by stage: questions and answers move to one tab per stage; saves read only their stage; undo puts them back", () => {
+  const g = setup();
+  const ctx = g.ctx;
+  const base = g.fresh;
+  g.fresh = () => { base(); Object.assign(ctx, { STAGE_SPLIT_ON_: null, STAGE_TABS_MEMO_: null }); };
+  const a = g.call("getStudentPersonaAssessment", {}).data;
+  g.call("submitStudentDescriptive", { questionId: a.descriptives[0].questionId, studentAnswer: "It keeps recent data close so reads are faster." });
+  ctx.appendRow_("StudentQuestionAttempts", { attemptId: "ORPH1", allocationId: "GONE", questionId: "Q", type: "mcq" });
+  g.fresh();
+  const answersBefore = ctx.batchReadTable_("StudentQuestionAttempts").length;
+  const questionsBefore = ctx.batchReadTable_("QuestionBanks").length;
+
+  ctx.DriveApp.getFileById = () => ({ makeCopy: () => ({ getUrl: () => "https://drive/copy" }) });
+  assert.throws(() => ctx.splitByStageNow(), /403/, "web visitors cannot run it");
+  g.session.active = "owner@example.com";
+  assert.match(ctx.previewSplitByStage(), /StudentQuestionAttempts_S1 \d+.*\n.*no longer exists.*: 1/s);
+  assert.match(ctx.splitByStageNow(), /Copy saved first: https:\/\/drive\/copy/);
+  g.fresh();
+  const ss = ctx.getMasterSpreadsheet_();
+  assert.equal(ss.getSheetByName("StudentQuestionAttempts"), null, "old tab renamed");
+  assert.ok(ss.getSheetByName("StudentQuestionAttempts_presplit") && ss.getSheetByName("QuestionBanks_presplit"));
+  assert.equal(ctx.batchReadTable_("StudentQuestionAttempts_S0").length, 1, "the orphan answer has its own tab");
+  assert.equal(ctx.getSheetRows_("StudentQuestionAttempts").length, answersBefore, "every answer moved");
+  assert.equal(ctx.getSheetRows_("QuestionBanks").length, questionsBefore, "every question moved");
+  assert.equal(ctx.batchReadTable_("QuestionBanks_S1").length, questionsBefore);
+
+  const res = g.call("submitStudentDescriptive", { questionId: a.descriptives[1].questionId, studentAnswer: "Indexes avoid scanning every row of the table on each read." });
+  assert.equal(res.success, true, res.error);
+  assert.equal(ctx.TABLE_MEMO_["StudentQuestionAttempts_S0"], undefined, "a save reads only its own stage's tab");
+  g.fresh();
+  assert.equal(ctx.batchReadTable_("StudentQuestionAttempts_S1").length, answersBefore, "the new answer went to the stage 1 tab");
+  assert.equal(ctx.batchReadTable_("StudentQuestionAttempts_presplit").length, answersBefore, "old tab untouched");
+  const id = ctx.batchReadTable_("StudentQuestionAttempts_S1").slice(-1)[0].attemptId;
+  assert.equal(ctx.updateRow_("StudentQuestionAttempts", "attemptId", id, { grader: "rule" }), true, "updates find the stage tab");
+  assert.equal(ctx.getSheetRows_("StudentQuestionAttempts").find(r => r.attemptId === id).grader, "rule");
+  assert.equal(g.call("getStudentPersonaAssessment", {}).success, true, "reopening the test works");
+  const list = g.call("getAssessmentResults", {});
+  assert.equal(list.success, true, list.error);
+  assert.match(ctx.splitByStageNow(), /Already split/);
+
+  assert.match(ctx.undoSplitByStage(), /Split undone/);
+  g.fresh();
+  assert.equal(ctx.batchReadTable_("StudentQuestionAttempts").length, answersBefore + 1, "all answers back, the new one too");
+  assert.equal(ctx.batchReadTable_("QuestionBanks").length, questionsBefore);
+  assert.equal(ctx.stageSplitOn_(), false);
+  assert.equal(ctx.getSheetRows_("StudentQuestionAttempts").find(r => r.attemptId === id).grader, "rule");
+});
+
 test("the results list does not read QuestionBanks; opening one test does (from cache or sheet)", () => {
   const g = setup();
   const a = g.call("getStudentPersonaAssessment", {}).data;
