@@ -1497,7 +1497,7 @@
     if (coding) {
       const c = RAG_STATE.coding;
       action = "reportCodingTabSwitch";
-      payload = { part: RAG_STATE.codingPart, reason, answers: c ? c.answers : null, events: proctorEvents, optKey: RAG_STATE.geminiKey || "" };
+      payload = { part: RAG_STATE.codingPart, reason, final: true, answers: c ? c.answers : null, events: proctorEvents, optKey: RAG_STATE.geminiKey || "" };
       label = "GitHub test";
       window.closeCodingTest();
       RAG_STATE.codingStatusStale = true;
@@ -1505,7 +1505,7 @@
       const mode = RAG_STATE.currentStep === "mcq" ? "mcq" : "descriptive", answers = {};
       if (mode === "mcq") (RAG_STATE.assessment.mcqs || []).forEach(q => { const v = RAG_STATE.quizAnswers[q.qid]; if (v !== undefined && v !== null) answers[q.qid] = v; });
       action = "reportVivaTabSwitch";
-      payload = vivaPayload({ reason, part: mode, answers });
+      payload = vivaPayload({ reason, part: mode, answers, final: true });
       label = mode === "mcq" ? "MCQ quiz" : "descriptive quiz";
       if (mode === "mcq") RAG_STATE.mcqSubmitted = true; else RAG_STATE.descSubmitted = true;
       markQuizCompleted(RAG_STATE.mentorStage, RAG_STATE.activePersona, mode, true);

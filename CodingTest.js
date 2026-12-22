@@ -194,11 +194,11 @@ function partTasks_(set, part, teamId, usn, language) {
   var pos = mock ? usns.indexOf(usn) + 1 : usns.indexOf(usn); // mock on the team set: not the student's own real task
   if (pos < 0) pos = usn.split("").reduce(function (h, ch) { return h + ch.charCodeAt(0); }, 0);
   var t = JSON.parse(JSON.stringify(mods[pos % mods.length]));
-  // The whole file goes in the editor (the student finds and changes the part). Sets made before this
-  // have no fileText: it is read from the repository now; if that fails, the snippet as before.
-  if (!t.fileText) { try { t.fileText = rqFileText_(readTeamRepo_(teamId).summary, t.file); } catch (e) {} }
-  t.starterCode = t.fileText || t.snippet;
-  delete t.fileText; // kept once, as starterCode
+  // The whole file goes in the editor (the student finds and changes the part). It is read from the
+  // repository now (cached 6 h), never stored in the set: a set cell holds at most 50,000 characters.
+  var file = "";
+  try { file = rqFileText_(readTeamRepo_(teamId).summary, t.file); } catch (e) {}
+  t.starterCode = file || t.snippet; // not readable: the snippet as before
   return [t];
 }
 
@@ -430,6 +430,8 @@ function reportCodingTabSwitch_(caller, payload) {
     if (row && row.status === "in_progress" && !partCfg_(row).proctored) return { counted: false, ended: false, count: 0 }; // e.g. Part C
     if (!row || row.status !== "in_progress") return { counted: false, ended: true, count: row ? Number(row.tabSwitches || 0) : 0 };
     var count = Number(row.tabSwitches || 0) + 1;
+    // final: the student's screen counted the last warning (a busy server may have missed one): end it.
+    if (payload && payload.final === true) count = Math.max(count, MT_TAB_SWITCH_LIMIT_);
     var when = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace("T", " ") + " IST";
     var line = "Left the test window " + count + " time(s); last: " + String(payload && payload.reason || "tab switch").slice(0, 40) + ", " + when + ".";
     var update = { tabSwitches: count, proctorRemarks: line };

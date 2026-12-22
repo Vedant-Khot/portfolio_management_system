@@ -145,6 +145,17 @@ test("Part B: failed AI grading stays submitted and the background grader finish
   assert.equal(ok(call(ctx, "getCodingTest", B, token)).score, 3.5);
 });
 
+test("the screen's last warning (final) ends the test even if the server missed an earlier one", () => {
+  const { ctx } = setup();
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", A, token));
+  ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab" }, token)); // the 2nd never arrived
+  const r = ok(call(ctx, "reportCodingTabSwitch", { part: "A", reason: "tab", final: true }, token));
+  assert.equal(r.ended, true);
+  ctx.clearTableMemo_();
+  assert.equal(ctx.getSheetRows_("CodingTests").find(x => x.part === "A").status, "submitted");
+});
+
 test("Part A: the 3rd tab switch submits; time over (10 min) submits the saved answers", () => {
   let gas = setup(), { ctx } = gas;
   let token = login(ctx, LEAD_A03);

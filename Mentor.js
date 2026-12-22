@@ -2159,6 +2159,8 @@ function reportVivaTabSwitch_(caller, payload) {
       return { success: true, counted: false, count: count, limit: MT_TAB_SWITCH_LIMIT_, ended: true, remarks: String(current.proctorRemarks || "") };
     }
     count += 1;
+    // final: the student's screen counted the last warning (a busy server may have missed one): end it.
+    if (payload.final === true) count = Math.max(count, MT_TAB_SWITCH_LIMIT_);
     var now = new Date().toISOString();
     var when = new Date(Date.parse(now) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ") + " IST"; // shown to faculty in India
     var reason = String(payload.reason || "tab switch").slice(0, 40);

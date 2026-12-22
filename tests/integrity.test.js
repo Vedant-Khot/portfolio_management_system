@@ -205,6 +205,17 @@ function vivaGas() {
 const call = (ctx, action, payload, token) =>
   ctx.apiDispatcher({ action, payload: Object.assign({ stage: 1, personaId: "systems" }, payload || {}), token });
 
+test("server: the screen's last warning (final) ends the part even if the server missed an earlier one", () => {
+  const { ctx } = vivaGas();
+  const lead = ctx.authenticateUser_("01FE24BCI028", "12345").session.token;
+  call(ctx, "getStudentPersonaAssessment", {}, lead);
+  call(ctx, "reportVivaTabSwitch", { part: "mcq" }, lead);
+  const r = call(ctx, "reportVivaTabSwitch", { part: "mcq", final: true }, lead).data;
+  assert.equal(r.ended, true);
+  ctx.clearTableMemo_();
+  assert.equal(call(ctx, "getStudentPersonaAssessment", {}, lead).data.mcqSubmitted, true);
+});
+
 test("server: MCQ choices kept on the device come with the ending warning and count", () => {
   const { ctx } = vivaGas();
   const lead = ctx.authenticateUser_("01FE24BCI028", "12345").session.token;
