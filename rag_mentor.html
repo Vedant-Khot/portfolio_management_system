@@ -1489,23 +1489,57 @@
   }
 
   let proctorReporting = false, proctorQueued = [];
+  // Last warning: the test closes on screen now (no waiting for the server, the dialog or a reload) and the
+  // report that ends it on the server is sent in the background, again until it gets through.
+  function endTestNow(reason) {
+    const limit = Number(RAG_STATE.tabSwitchLimit || 3), coding = RAG_STATE.currentStep === "coding";
+    let action, payload, label;
+    if (coding) {
+      const c = RAG_STATE.coding;
+      action = "reportCodingTabSwitch";
+      payload = { part: RAG_STATE.codingPart, reason, answers: c ? c.answers : null, events: proctorEvents, optKey: RAG_STATE.geminiKey || "" };
+      label = "GitHub test";
+      window.closeCodingTest();
+      RAG_STATE.codingStatusStale = true;
+    } else {
+      const mode = RAG_STATE.currentStep === "mcq" ? "mcq" : "descriptive", answers = {};
+      if (mode === "mcq") (RAG_STATE.assessment.mcqs || []).forEach(q => { const v = RAG_STATE.quizAnswers[q.qid]; if (v !== undefined && v !== null) answers[q.qid] = v; });
+      action = "reportVivaTabSwitch";
+      payload = vivaPayload({ reason, part: mode, answers });
+      label = mode === "mcq" ? "MCQ quiz" : "descriptive quiz";
+      if (mode === "mcq") RAG_STATE.mcqSubmitted = true; else RAG_STATE.descSubmitted = true;
+      markQuizCompleted(RAG_STATE.mentorStage, RAG_STATE.activePersona, mode, true);
+      leaveVivaTest();
+      Object.assign(RAG_STATE, { sessionActive: false, currentStep: null });
+    }
+    Object.assign(RAG_STATE, { proctorAway: false, tabSwitches: 0 });
+    proctorQueued = [];
+    refreshMentorView();
+    if (window.toast) window.toast("Your " + label + " has ended: you left the test window " + limit + " times. Your answers are being submitted.", true);
+    (async () => {
+      // Descriptive answers still being sent reach the server before the test is closed there.
+      if (!coding) await Promise.race([vivaQueueIdle(), new Promise(r => setTimeout(r, 20000))]);
+      for (let i = 0; i < 60; i++) {
+        try { await callServer(action, payload); break; }
+        catch (e) { if (isVivaRefusal(e)) break; await new Promise(r => setTimeout(r, 3000)); }
+      }
+    })();
+  }
+
   async function reportTabSwitch(reason) {
     if (PROCTORING_PAUSED || !isTestInProgress()) return;
     const limit = Number(RAG_STATE.tabSwitchLimit || 3);
     if (Number(RAG_STATE.tabSwitches || 0) + proctorQueued.length >= limit) return; // the 3rd already ends the test: no 4 / 3
+    // The last warning takes the student out at once (even while an earlier one is still being sent).
+    if (Number(RAG_STATE.tabSwitches || 0) + proctorQueued.length + 1 >= limit) return endTestNow(reason);
     // A leave while the previous one is still being sent is queued, not dropped (quick Alt+Tabs were lost).
     if (proctorReporting) { proctorQueued.push(reason); return; }
     proctorReporting = true;
-    let failed = false;
     // Shown at once; the server's count replaces it when it answers.
     RAG_STATE.tabSwitches = Number(RAG_STATE.tabSwitches || 0) + 1;
     refreshMentorView();
     try {
       if (RAG_STATE.currentStep === "coding") { await reportCodingSwitch(reason); return; }
-      // The report that reaches the limit ends (submits) the test: let the queued answers reach the server first.
-      if (Number(RAG_STATE.tabSwitches || 0) >= Number(RAG_STATE.tabSwitchLimit || 3)) { // already counted on screen
-        await Promise.race([vivaQueueIdle(), new Promise(r => setTimeout(r, 20000))]);
-      }
       const mcqAnswers = {};
       if (RAG_STATE.currentStep === "mcq") (RAG_STATE.assessment.mcqs || []).forEach(q => { const v = RAG_STATE.quizAnswers[q.qid]; if (v !== undefined && v !== null) mcqAnswers[q.qid] = v; });
       const res = await callServer("reportVivaTabSwitch", vivaPayload({ reason, part: RAG_STATE.currentStep === "mcq" ? "mcq" : "descriptive", answers: mcqAnswers }));
@@ -1525,15 +1559,12 @@
     } catch (e) {
       console.warn("reportVivaTabSwitch failed:", e);
       RAG_STATE.tabSwitches = Math.max(0, Number(RAG_STATE.tabSwitches || 0) - 1); // not counted by the server
-      // The warning that ends the test must not be lost: send it again until the server has it.
-      if (RAG_STATE.tabSwitches + 1 >= Number(RAG_STATE.tabSwitchLimit || 3)) { proctorQueued.unshift(reason); failed = true; }
     } finally {
       proctorReporting = false;
       refreshMentorView();
       if (proctorQueued.length) {
         const next = proctorQueued.shift();
         if (!isTestInProgress()) proctorQueued = [];
-        else if (failed) setTimeout(() => reportTabSwitch(next), 3000); // busy server: try again shortly
         else reportTabSwitch(next);
       }
     }

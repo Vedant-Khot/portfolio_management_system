@@ -74,7 +74,7 @@ test("faculty / HOD viewing the mentor are not restricted", () => {
   assert.equal(m.fire("paste").defaultPrevented, false);
 });
 
-test("tab switches: warnings, then the test ends on the 3rd and reopens on the results", async () => {
+test("tab switches: warnings, then the 3rd takes the student out of the test at once", async () => {
   let n = 0;
   const calls = [];
   const m = loadMentor((action) => {
@@ -96,12 +96,13 @@ test("tab switches: warnings, then the test ends on the 3rd and reopens on the r
   m.doc.hidden = true; m.fire("visibilitychange"); await flush();
   assert.match(m.pane.innerHTML, /Warning 2 of 3/);
   m.doc.hidden = false; m.fire("visibilitychange");
-  m.doc.hidden = true; m.fire("visibilitychange"); await flush();
-  assert.match(m.alerts[0], /MCQ quiz has been ended/);
-  assert.match(m.alerts[0], /descriptive quiz of this persona is still open/);
+  m.doc.hidden = true; m.fire("visibilitychange");
+  assert.equal(m.state.sessionActive, false, "out of the test before the server answers");
+  assert.doesNotMatch(m.pane.innerHTML, /Warning 3 of 3/, "no waiting screen");
+  assert.equal(m.alerts.length, 0, "no dialog to click");
+  await flush();
   assert.equal(m.state.descSubmitted, false, "only the MCQ part ended");
   assert.equal(m.state.mcqSubmitted, true);
-  assert.ok(calls.includes("reload"), "results reloaded from the server");
   m.fire("visibilitychange"); await flush();
   assert.equal(calls.filter(c => c === "reportVivaTabSwitch").length, 3, "nothing counted after the test ended");
 });
@@ -111,7 +112,7 @@ function lastSwitchBeforeEnd(holdSave) {
   const calls = [];
   let release;
   const m = loadMentor((action) => {
-    if (action !== "getTeamApiKeys") calls.push(action);
+    if (action !== "getTeamApiKeys" && action !== "getMentorStatus") calls.push(action); // leaving loads the launch screen
     if (action === "submitStudentDescriptive") {
       const ok = { saved: true, recorded: true, resultHidden: true, attemptsCount: 1, attemptsLeft: 2 };
       return holdSave ? new Promise(r => { release = () => r(ok); }) : Promise.resolve(ok);
@@ -134,9 +135,9 @@ test("tab switch that ends the test: the queued answers are sent first", async (
   const t = lastSwitchBeforeEnd(true);
   t.m.doc.hidden = true; t.m.fire("visibilitychange"); await flush();
   assert.deepEqual(t.calls, ["submitStudentDescriptive"], "the report waits for the save");
+  assert.equal(t.m.state.sessionActive, false, "the student is already out of the test");
   t.release(); await flush();
   assert.deepEqual(t.calls.slice(0, 2), ["submitStudentDescriptive", "reportVivaTabSwitch"]);
-  assert.match(t.m.alerts[0], /descriptive quiz has been ended/);
 
   const late = lastSwitchBeforeEnd(true); // the save never confirms: the report goes after ~20 s
   late.m.doc.hidden = true; late.m.fire("visibilitychange"); await flush();
