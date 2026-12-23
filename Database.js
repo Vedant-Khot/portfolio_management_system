@@ -1151,6 +1151,28 @@ function allTeamGeminiKeys_() {
  * Save an API key to the team's pool (ApiKeys tab). ownerId: the student who entered it, so their
  * next test finds it without asking again.
  */
+/**
+ * Owner, from the editor: adds the Gemini keys put in the script property NEW_GEMINI_KEYS, one per line as
+ * "key TEAM" (TEAM optional: SERVER), at the bottom of ApiKeys (newest = tried first), then clears the property.
+ * Keys never go in the code. Logs only each key's last 4 characters.
+ */
+function addGeminiKeysFromProperty() {
+  assertOwnerContext_();
+  var props = PropertiesService.getScriptProperties(), raw = props.getProperty("NEW_GEMINI_KEYS") || "", out = [];
+  raw.split(/[\n;]+/).forEach(function (line) {
+    var p = line.trim().split(/[\s,]+/), key = p[0] || "";
+    if (!key) return;
+    var team = String(p[1] || SERVER_KEY_TEAM_).trim().toUpperCase();
+    if (!isValidGeminiKey_(key)) { out.push("…" + key.slice(-4) + ": not a Gemini key, skipped"); return; }
+    withLock_(function () { appendRow_(API_KEYS_SHEET_, { key: key, teamId: team, ownerId: "", addedBy: "HOD", addedAt: new Date().toISOString() }); });
+    out.push("…" + key.slice(-4) + " -> " + team);
+  });
+  props.deleteProperty("NEW_GEMINI_KEYS");
+  invalidateTable_(API_KEYS_SHEET_);
+  Logger.log(out.length ? "Added:\n" + out.join("\n") : "NEW_GEMINI_KEYS was empty: nothing added.");
+  return out;
+}
+
 function saveTeamApiKey_(teamId, key, memberName, ownerId) {
   var cleanTeam = String(teamId || "03").trim().toUpperCase();
   var cleanKey = String(key || "").trim();

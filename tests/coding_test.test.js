@@ -762,3 +762,18 @@ test("Division locks: the HOD opens the real test for one division only; all div
   assert.equal(ctx.isAiMentorStageAllowed_({ role: "Student", teamId: "B-01" }, 3), true, "B follows all divisions");
   assert.equal(ctx.isAiMentorStageAllowed_(hod, 3), true);
 });
+
+test("addGeminiKeysFromProperty: keys from the script property go to the bottom of ApiKeys, then the property is cleared", () => {
+  const { ctx } = setup();
+  assert.throws(() => ctx.addGeminiKeysFromProperty(), /403/, "web visitors cannot run it");
+  ctx.assertOwnerContext_ = () => {};
+  const props = ctx.PropertiesService.getScriptProperties();
+  props.setProperty("NEW_GEMINI_KEYS", "AIzaSy" + "A".repeat(33) + " b-14\nnot-a-key B-06\nAIzaSy" + "B".repeat(33));
+  const out = ctx.addGeminiKeysFromProperty();
+  assert.equal(out.length, 3);
+  assert.match(out[1], /skipped/);
+  assert.equal(props.getProperty("NEW_GEMINI_KEYS"), null);
+  const rows = ctx.apiKeyRows_();
+  assert.equal(rows[0].teamId, "SERVER", "the last one added is tried first");
+  assert.ok(rows.some(r => r.teamId === "B-14" && r.ownerId === ""));
+});
