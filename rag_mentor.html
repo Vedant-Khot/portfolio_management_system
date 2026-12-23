@@ -3236,6 +3236,7 @@
       <div class="ct-head">
         <h2>💻 ${title}${notProctored}</h2>
         <div class="ct-tabs" aria-label="Questions">${tabs}</div>
+        ${nav()}
         <div class="ct-clock">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
       ${codingBody()}
@@ -3245,9 +3246,15 @@
         <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">💻 ${title}${c.tasks.length > 1 ? ` · Question ${i + 1} of ${c.tasks.length}` : ""}${notProctored}</h2>
         <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱ <span id="coding-timer">${codingClock(c.secondsLeft)}</span></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">${tabs}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:20px"><div style="display:flex;gap:8px;flex-wrap:wrap">${tabs}</div>${nav()}</div>
       ${codingBody()}
     </div>`;
+    // Previous / Next / Submit at the top: under a full-height editor they were off-screen.
+    function nav() { return `<div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn secondary" style="padding:5px 12px;font-size:.82rem" ${i === 0 ? "disabled" : ""} onclick="codingGoTo(${i - 1})">← Previous</button>
+        ${i < c.tasks.length - 1 ? `<button type="button" class="btn secondary" style="padding:5px 12px;font-size:.82rem" onclick="codingGoTo(${i + 1})">Next →</button>`
+          : `<button type="button" class="btn primary" style="padding:5px 14px;font-size:.82rem;background:#7c3aed;border-color:#7c3aed" ${RAG_STATE.codingSubmitting ? "disabled" : ""} onclick="submitCodingTest(false)">${RAG_STATE.codingSubmitting ? "Submitting and grading…" : "Submit test"}</button>`}
+      </div>`; }
     function codingBody() { return `
       <div ${isCode ? `id="ct-work" class="ct-work${folded ? " folded" : ""}${t.type === "mod" ? " no-run" : ""}" style="--ct-q:${RAG_STATE.ctW || 39}%;--ct-out:${RAG_STATE.ctH || 240}px"` : ""}>
       ${folded ? `<button type="button" class="ct-show" onclick="codingFoldQuestion(false)" title="Show the question" aria-label="Show the question">▸ SHOW QUESTION</button>` : ""}
@@ -3292,13 +3299,6 @@
         </div>
       </div>`}`}
       </div>
-      </div>
-      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:${isCode ? 10 : 0}px">
-        <button type="button" class="btn secondary" ${i === 0 ? "disabled" : ""} onclick="codingGoTo(${i - 1})">← Previous</button>
-        <div style="display:flex;gap:10px">
-          ${i < c.tasks.length - 1 ? `<button type="button" class="btn secondary" onclick="codingGoTo(${i + 1})">Next →</button>`
-            : `<button type="button" class="btn primary" style="background:#7c3aed;border-color:#7c3aed" ${RAG_STATE.codingSubmitting ? "disabled" : ""} onclick="submitCodingTest(false)">${RAG_STATE.codingSubmitting ? "Submitting and grading…" : "Submit test"}</button>`}
-        </div>
       </div>`; }
   }
 
