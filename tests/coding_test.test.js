@@ -352,10 +352,8 @@ test("Part C: opens after Part B is submitted; not proctored; one task per stude
   const { ctx } = gas;
   const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
   ok(call(ctx, "getCodingTest", B, lead));
-  assert.match(call(ctx, "getCodingTest", C, lead).error, /Part C opens after you submit Part B/);
-  assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.C.locked, true);
+  assert.ok(!ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.C.locked, "Part C is open before Part B is submitted");
   ok(call(ctx, "submitCodingTest", { part: "B", answers: B_STARTERS }, lead));
-  assert.equal(ok(call(ctx, "getCodingTestStatus", {}, lead)).parts.C.locked, false);
   const c = ok(call(ctx, "getCodingTest", C, lead));
   assert.equal(c.proctored, true);
   assert.equal(c.tasks.length, 1);
@@ -485,19 +483,16 @@ test("mock test: MA / MB / MC with the same rules, its own question set (with it
   const st = ok(call(ctx, "getCodingTestStatus", {}, token)).parts;
   assert.equal(st.MA.name, "Mock · Code understanding");
   assert.equal(st.MA.minutes, 10); assert.equal(st.MB.minutes, 45);
-  assert.equal(st.MC.locked, true);
   const ma = ok(call(ctx, "getCodingTest", { part: "MA" }, token));
   assert.equal(ma.part, "MA"); assert.equal(ma.proctored, true);
   assert.equal(ma.tasks.length, 10);
   assert.match(prompts.find(p => /~MOCK/.test(p)), /THIS SET IS FOR ONE STUDENT ONLY \(01FE24BCI028~MOCK\)\. Teammates/, "mock set asks for its own Part C tasks too");
   assert.ok(ctx.srqDone_("A-03", LEAD_A03 + "~MOCK"));
   assert.equal(ok(call(ctx, "getCodingTestStatus", {}, token)).parts.A.status, "", "the real Part A is untouched");
-  assert.match(call(ctx, "getCodingTest", { part: "MC" }, token).error, /opens after you submit Part B/);
   ok(call(ctx, "getCodingTest", { part: "MB", language: "Python" }, token));
   ok(call(ctx, "submitCodingTest", { part: "MB", answers: ["", "x", "y"] }, token));
   const mc = ok(call(ctx, "getCodingTest", { part: "MC" }, token));
   assert.equal(mc.tasks[0].type, "mod");
-  assert.equal(ok(call(ctx, "getCodingTestStatus", {}, token)).parts.C.locked, true, "the real Part C still needs the real Part B");
 });
 
 test("real Stage 3 parts stay locked (mock open) until openRealStage3", () => {

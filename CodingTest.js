@@ -162,20 +162,12 @@ function getCodingTestStatus_(caller) {
       status: row ? row.status : "", score: row && row.status === "graded" ? Number(row.score || 0) : null,
       maxScore: row ? maxCodingScore_(parseJsonOr_(row.tasksJson, [])) : CT_PART_MAX_[p] };
   });
-  parts.C.locked = !partBSubmitted_(usn);
-  parts.MC.locked = !partBSubmitted_(usn, true);
 
   if (!mockOpen_()) ["MA", "MB", "MC"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
   if (!realStage3Open_()) ["A", "B", "C"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
   // Part B is in the team's main language (a part already started keeps its own)
   ["B", "MB"].forEach(function (p) { var row = findCodingTest_(usn, p); parts[p].language = row && row.language || teamMainLanguage_(caller.teamId || ""); });
   return { success: true, open: true, parts: parts, mockOpen: mockOpen_(), mockCloses: MOCK_CLOSES_TEXT_ };
-}
-
-function partBSubmitted_(usn, mock) {
-  return (getSheetRows_(CT_SHEET_) || []).some(function (r) {
-    return String(r.studentUsn || "").trim().toUpperCase() === usn && r.part === (mock ? "MB" : "B") && r.status !== "in_progress" && r.status !== "replaced" && r.status !== "earlier";
-  });
 }
 
 /** The part's tasks from the team set. C: one task per student (teammates differ); the editor starts with the real snippet. */
@@ -218,7 +210,6 @@ function getCodingTest_(caller, payload, keepLang) { // keepLang: server-side on
     var bp = baseP_(part), mock = isMockP_(part), setUsn = mock ? mockUsn_(usn) : usn;
     if (mock && !mockOpen_()) throw new Error("The Mock test closed on " + MOCK_CLOSES_TEXT_ + ".");
     if (!mock && !realStage3Open_()) throw new Error("The real GitHub test is not open yet. You can take the Mock test now.");
-    if (bp === "C" && !partBSubmitted_(usn, mock)) throw new Error("Part C opens after you submit Part B.");
     // Part B: always the team's main language, never the student's choice (a reattempt keeps its first language)
     var keep = String(keepLang || "");
     var language = bp === "B" ? (RQ_LANGS_.indexOf(keep) !== -1 ? keep : teamMainLanguage_(tid)) : "";
