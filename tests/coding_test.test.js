@@ -746,3 +746,19 @@ test("blocked attempts sent by the page are stored per kind (never lowered) and 
   assert.deepEqual(JSON.parse(JSON.stringify(t.events)), { paste: 3, rightClick: 1, offlineExit: 2 });
   assert.equal(t.tabSwitches, 0, "not warnings");
 });
+
+test("Division locks: the HOD opens the real test for one division only; all divisions clears it", () => {
+  const gas = setup({ scriptProperties: { STAGE3_REAL_OPEN: "" } });
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03);
+  assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /not open yet/);
+  const hod = { role: "HOD", authenticated: true };
+  ctx.PropertiesService.getScriptProperties().setProperty("DIVISION_LOCKS", JSON.stringify({ B: { stage3Real: true } }));
+  assert.match(call(ctx, "getCodingTest", { part: "A" }, token).error, /not open yet/, "B open, A-03 still closed");
+  assert.equal(ctx.realStage3Open_("B"), true);
+  ctx.PropertiesService.getScriptProperties().setProperty("DIVISION_LOCKS", JSON.stringify({ A: { stage3Real: true, stage_3: false } }));
+  assert.equal(ctx.realStage3Open_("A"), true);
+  assert.equal(ctx.isAiMentorStageAllowed_({ role: "Student", teamId: "A-03" }, 3), false, "A's own Stage 3 lock");
+  assert.equal(ctx.isAiMentorStageAllowed_({ role: "Student", teamId: "B-01" }, 3), true, "B follows all divisions");
+  assert.equal(ctx.isAiMentorStageAllowed_(hod, 3), true);
+});

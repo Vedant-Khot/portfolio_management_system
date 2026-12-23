@@ -252,15 +252,10 @@ function apiDispatcher(request) {
           featureFlags: {
             aiMentorEnabled: aiMentorEn,
             registerProjectEnabled: regProjEn,
-            stage3Real: realStage3Open_(), stage3Mock: mockOpen_(),
-            stageLocks: (function() {
-              var sLocks = { "0": true, "1": true, "2": true, "3": false, "4": false };
-              try {
-                var rawSL = scriptProps.getProperty("FEATURE_AI_MENTOR_STAGE_LOCKS");
-                if (rawSL) Object.assign(sLocks, JSON.parse(rawSL));
-              } catch(e) {}
-              return sLocks;
-            })()
+            // a student sees their division's locks; HOD/faculty the department's (plus each division's own for the HOD)
+            stage3Real: featureLocks_(divisionOf_(caller.teamId)).stage3Real, stage3Mock: featureLocks_(divisionOf_(caller.teamId)).stage3Mock,
+            stageLocks: featureLocks_(divisionOf_(caller.teamId)).stageLocks,
+            divisionLocks: isHodCaller ? divisionLocksRaw_() : null
           },
           config: {
             institution: CONFIG.INSTITUTION_NAME,
@@ -553,7 +548,19 @@ function apiDispatcher(request) {
         var featProps = PropertiesService.getScriptProperties();
         var targetFeat = String(payload.feature || "");
         var isEn = Boolean(payload.enabled);
-        if (targetFeat === "aiMentor") {
+        // One division (payload.division) gets its own value; the department value clears every division's own.
+        var lockKey = targetFeat === "stage3Real" || targetFeat === "stage3Mock" ? targetFeat : /^(stageLock_|stage_)/.test(targetFeat) ? "stage_" + targetFeat.replace(/^(stageLock_|stage_)/, "") : "";
+        var lockDiv = String(payload.division || "").trim().toUpperCase();
+        if (lockKey && lockDiv && !/^[A-Z]$/.test(lockDiv)) throw new Error("Unknown division: " + lockDiv);
+        if (lockKey) {
+          var dLocks = divisionLocksRaw_();
+          if (lockDiv) { dLocks[lockDiv] = dLocks[lockDiv] || {}; dLocks[lockDiv][lockKey] = isEn; }
+          else Object.keys(dLocks).forEach(function (d) { delete dLocks[d][lockKey]; });
+          featProps.setProperty("DIVISION_LOCKS", JSON.stringify(dLocks));
+        }
+        if (lockKey && lockDiv) {
+          // the division's own value only (set above)
+        } else if (targetFeat === "aiMentor") {
           featProps.setProperty("FEATURE_AI_MENTOR_ENABLED", isEn ? "true" : "false");
         } else if (targetFeat === "registerProject") {
           featProps.setProperty("FEATURE_REGISTER_PROJECT_ENABLED", isEn ? "true" : "false");
@@ -575,15 +582,9 @@ function apiDispatcher(request) {
           enabled: isEn,
           aiMentorEnabled: featProps.getProperty("FEATURE_AI_MENTOR_ENABLED") === "true",
           registerProjectEnabled: featProps.getProperty("FEATURE_REGISTER_PROJECT_ENABLED") === "true",
-          stage3Real: realStage3Open_(), stage3Mock: mockOpen_(),
-          stageLocks: (function() {
-            var sLocks = { "0": true, "1": true, "2": true, "3": false, "4": false };
-            try {
-              var rawSL2 = featProps.getProperty("FEATURE_AI_MENTOR_STAGE_LOCKS");
-              if (rawSL2) Object.assign(sLocks, JSON.parse(rawSL2));
-            } catch(e) {}
-            return sLocks;
-          })()
+          stage3Real: realStage3OpenAll_(), stage3Mock: mockOpenAll_(),
+          stageLocks: featureLocks_("").stageLocks,
+          divisionLocks: divisionLocksRaw_()
         };
         break;
 
@@ -702,11 +703,22 @@ function parseStageDocToFields_(docText, stageNum) {
 function isAiMentorStageAllowed_(caller, stageNum) {
   var s = String(stageNum !== undefined ? stageNum : 0);
   if (caller && caller.role === "HOD") return true;
-  var scriptProps = PropertiesService.getScriptProperties();
-  var rawLocks = scriptProps.getProperty("FEATURE_AI_MENTOR_STAGE_LOCKS");
+  return featureLocks_(divisionOf_(caller && caller.teamId)).stageLocks[s] !== false;
+}
+
+// Division = the letter of the team id (A-01 -> A). Locks: the department's value, unless the HOD set the division's own.
+function divisionOf_(teamId) { return String(teamId || "").toUpperCase().replace(/^(PROJ|TEAM)[-_\s]?/, "").charAt(0); }
+function divisionLocksRaw_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty("DIVISION_LOCKS") || "{}") || {}; } catch (e) { return {}; }
+}
+function featureLocks_(division) {
   var stageLocks = { "0": true, "1": true, "2": true, "3": false, "4": false };
-  if (rawLocks) {
-    try { Object.assign(stageLocks, JSON.parse(rawLocks)); } catch(e) {}
-  }
-  return stageLocks[s] !== false;
+  try { Object.assign(stageLocks, JSON.parse(PropertiesService.getScriptProperties().getProperty("FEATURE_AI_MENTOR_STAGE_LOCKS") || "{}")); } catch (e) {}
+  var out = { stageLocks: stageLocks, stage3Real: realStage3OpenAll_(), stage3Mock: mockOpenAll_() };
+  var own = division ? divisionLocksRaw_()[division] : null;
+  if (own) Object.keys(own).forEach(function (k) {
+    if (k.indexOf("stage_") === 0) out.stageLocks[k.slice(6)] = own[k] === true;
+    else if (k === "stage3Real" || k === "stage3Mock") out[k] = own[k] === true;
+  });
+  return out;
 }

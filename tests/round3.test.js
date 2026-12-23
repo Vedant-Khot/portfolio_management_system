@@ -407,14 +407,15 @@ test("Stage Tracking: typing in search filters the loaded list without asking th
   assert.match(a.html(), /id="stageTrackingSearchBox"/);
 });
 
-test("HOD dashboard: Stage tests buttons show each stage open or locked and call toggleStageLock", () => {
-  const a = app("HOD", HOD, "hod-dashboard");
-  a.win.APP.featureFlags.stageLocks = { 0: true, 1: true, 2: true, 3: false, 4: false };
+test("HOD Test Locks page: all divisions row and each division's own value", () => {
+  const a = app("HOD", HOD, "test-locks");
+  Object.assign(a.win.APP.featureFlags, { stageLocks: { 0: true, 1: true, 2: true, 3: false, 4: false }, stage3Real: false, stage3Mock: true, divisionLocks: { B: { stage_3: true, stage3Real: true } } });
   a.win.renderApp();
   const h = a.html();
-  for (const n of [0, 1, 2, 3, 4]) assert.match(h, new RegExp("toggleStageLock\\(" + n + "\\)"));
-  assert.match(h, /🔓 Stage 2/);
-  assert.match(h, /🔒 Stage 3/);
+  for (const n of [0, 1, 2, 3, 4]) assert.match(h, new RegExp("toggleTestLock\\('stage_" + n + "',''\\)"));
+  assert.match(h, /Division B/);
+  assert.match(h, /toggleTestLock\('stage3Real','B'\)" aria-pressed="true"/, "B's own value: real test open");
+  assert.match(h, /toggleTestLock\('stage3Real',''\)" aria-pressed="false"/);
 });
 
 test("stage locks from the server reach the student's page (they were dropped on load)", async () => {

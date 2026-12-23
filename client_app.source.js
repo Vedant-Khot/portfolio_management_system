@@ -375,7 +375,7 @@
     "Student": ["portfolio", "mentor", "assessment-results"],
     "Team Lead": ["portfolio", "mentor", "assessment-results"],
     "Faculty": ["faculty-dashboard", "portfolio", "assessment-results", "github-test", "mentor"],
-    "HOD": ["hod-dashboard", "stage-tracking", "stage-history", "portfolio", "assessment-results", "github-test", "mentor"]
+    "HOD": ["hod-dashboard", "test-locks", "stage-tracking", "stage-history", "portfolio", "assessment-results", "github-test", "mentor"]
   };
 
   const NAV_META = {
@@ -393,6 +393,7 @@
     "assessment-results": { label: "Assessment Results", icon: "clipboard" },
     "github-test": { label: "GitHub Repo Test", icon: "folder" },
     "stage-history": { label: "Stage Edit History", icon: "clipboard" },
+    "test-locks": { label: "Test Locks", icon: "shield" },
     register: { label: "Register Project", icon: "plus" },
     admin: { label: "Admin & Roster", icon: "shield" }
   };
@@ -2188,7 +2189,9 @@ window.toggleTheme = function () {
           APP.featureFlags = {
             aiMentorEnabled: (APP.isSandbox || isSandboxDetected) ? true : Boolean(boot.featureFlags.aiMentorEnabled),
             registerProjectEnabled: Boolean(boot.featureFlags.registerProjectEnabled),
-            stageLocks: boot.featureFlags.stageLocks || null // HOD's per-stage open/lock (was dropped, so the defaults always showed)
+            stageLocks: boot.featureFlags.stageLocks || null, // HOD's per-stage open/lock (was dropped, so the defaults always showed)
+            stage3Real: Boolean(boot.featureFlags.stage3Real), stage3Mock: Boolean(boot.featureFlags.stage3Mock),
+            divisionLocks: boot.featureFlags.divisionLocks || {}
           };
         }
       }
@@ -2742,40 +2745,53 @@ window.toggleTheme = function () {
   };
 
 
-  // HOD: open or lock one stage's AI Mentor tests (stage viva and, for Stage 3, the GitHub test).
-  window.toggleStage3Test = async function (key) {
+  // HOD (Test Locks page): one lock for all divisions (div "") or one division's own value.
+  // key: "stage_<n>", "stage3Real" or "stage3Mock".
+  function lockValue_(key, div) {
+    const f = APP.featureFlags || {}, own = div && (f.divisionLocks || {})[div];
+    if (own && own[key] !== undefined) return own[key] === true;
+    if (key === "stage3Real" || key === "stage3Mock") return Boolean(f[key]);
+    const n = key.slice(6);
+    return ((f.stageLocks || {})[n]) !== false && (f.stageLocks ? true : Number(n) < 3);
+  }
+  const LOCK_NAMES_ = { stage3Real: "Stage 3 real GitHub test", stage3Mock: "Stage 3 mock test" };
+  window.toggleTestLock = async function (key, div) {
     if (!isHodRole_()) { toast("Only the HOD can change this.", true); return; }
-    const on = Boolean(APP.featureFlags[key]), label = key === "stage3Real" ? "Real GitHub test" : "Mock test";
-    setBusy(true, (on ? "Turning off " : "Turning on ") + label + "…");
+    const on = lockValue_(key, div), label = (LOCK_NAMES_[key] || "Stage " + key.slice(6)) + (div ? " for Division " + div : " for all divisions");
+    if (!div && !window.confirm((label + " → " + (on ? "LOCKED" : "OPEN") + ".\n\nThis replaces every division's own setting for it."))) return;
+    setBusy(true, (on ? "Locking " : "Opening ") + label + "…");
     try {
-      const res = await callServer("updateDepartmentFeatureFlag", { feature: key, enabled: !on });
-      if (res) { APP.featureFlags.stage3Real = res.stage3Real; APP.featureFlags.stage3Mock = res.stage3Mock; }
-      toast(label + " is now " + (on ? "OFF." : "ON."));
+      const res = await callServer("updateDepartmentFeatureFlag", { feature: key.indexOf("stage_") === 0 ? "stageLock_" + key.slice(6) : key, enabled: !on, division: div || "" });
+      if (res) Object.assign(APP.featureFlags, { stageLocks: res.stageLocks, stage3Real: res.stage3Real, stage3Mock: res.stage3Mock, divisionLocks: res.divisionLocks || {} });
+      toast(label + " is now " + (on ? "LOCKED." : "OPEN."));
     } catch (err) {
-      toast("Could not change the " + label + ": " + (err.message || err), true);
+      toast("Could not change " + label + ": " + (err.message || err), true);
     } finally {
       setBusy(false);
       renderApp();
     }
   };
 
-  window.toggleStageLock = async function (stageNum) {
-    if (!isHodRole_()) { toast("Only the HOD can lock or open stages.", true); return; }
-    const locks = APP.featureFlags.stageLocks || {};
-    const s = String(stageNum);
-    const open = locks[s] !== false;
-    setBusy(true, (open ? "Locking" : "Opening") + " Stage " + s + "…");
-    try {
-      const res = await callServer("updateDepartmentFeatureFlag", { feature: "stageLock_" + s, enabled: !open });
-      if (res && res.stageLocks) APP.featureFlags.stageLocks = res.stageLocks;
-      toast("Stage " + s + " tests are now " + (open ? "LOCKED." : "OPEN."));
-    } catch (err) {
-      toast("Could not change the Stage " + s + " lock: " + (err.message || err), true);
-    } finally {
-      setBusy(false);
-      renderApp();
-    }
-  };
+  function renderTestLocksPage() {
+    const divOf = id => String(id || "").toUpperCase().replace(/^(PROJ|TEAM)[-_\s]?/, "").charAt(0);
+    const divs = Array.from(new Set(getProjects().map(p => divOf((p.team && p.team.team_id) || p.owner_id || p.teamId)).filter(d => /^[A-Z]$/.test(d)).concat(Object.keys((APP.featureFlags || {}).divisionLocks || {})))).sort();
+    const keys = [0, 1, 2, 3, 4].map(n => ["stage_" + n, "Stage " + n]).concat([["stage3Real", "Stage 3 real test"], ["stage3Mock", "Stage 3 mock test"]]);
+    const cell = (key, div) => {
+      const on = lockValue_(key, div), own = div && ((APP.featureFlags.divisionLocks || {})[div] || {})[key] !== undefined;
+      return `<td style="padding:8px;text-align:center"><button type="button" onclick="window.toggleTestLock('${key}','${div}')" aria-pressed="${on}" title="${on ? "Open: click to lock" : "Locked: click to open"}${div && !own ? " (same as all divisions)" : ""}" style="min-width:92px;border-radius:999px;padding:6px 12px;font-size:12.5px;font-weight:700;cursor:pointer;border:1.5px ${div && !own ? "dashed" : "solid"} ${on ? "#16a34a" : "#dc2626"};background:${on ? "#dcfce7" : "#fee2e2"};color:${on ? "#15803d" : "#b91c1c"}">${on ? "🔓 Open" : "🔒 Locked"}</button></td>`;
+    };
+    const row = (div, name) => `<tr style="border-top:1px solid #e2e8f0${div ? "" : ";background:#f8fafc"}"><th scope="row" style="padding:8px 12px;text-align:left;white-space:nowrap;font-weight:800;color:#0b1f3a">${esc(name)}</th>${keys.map(k => cell(k[0], div)).join("")}</tr>`;
+    return `<div style="max-width:1100px;margin:0 auto;padding:8px 4px">
+      <h2 style="margin:0 0 6px;font-size:22px;font-weight:800;color:#0b1f3a">Test Locks</h2>
+      <p style="margin:0 0 16px;color:#64748b;font-size:13.5px">Click to open or lock. <b>All divisions</b> sets the value for everyone and clears each division's own. A division's button changes only that division. Dashed = same as all divisions. The Stage 3 tests also need Stage 3 open. A test already started can still be finished.</p>
+      <div style="overflow:auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px">
+        <table style="border-collapse:collapse;width:100%;font-size:13.5px">
+          <thead><tr><th scope="col" style="padding:10px 12px;text-align:left">Division</th>${keys.map(k => `<th scope="col" style="padding:10px 8px;font-weight:800;color:#334155">${k[1]}</th>`).join("")}</tr></thead>
+          <tbody>${row("", "All divisions")}${divs.map(d => row(d, "Division " + d)).join("")}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
 
   function updateSidebarUserProfile() {
     const profileAvatar = document.getElementById("sidebar-profile-avatar-el");
@@ -3335,22 +3351,9 @@ window.toggleTheme = function () {
             <h3 style="margin:0;font-size:16.5px;font-weight:800;color:#0b1f3a">Department controls</h3>
           </div>
           ${toggleRow("#eff6ff", "#2563eb", sparkleIcon, "AI Mentor (viva tests)", Boolean(flags.aiMentorEnabled), "Students can take AI viva tests.", "Students cannot take AI viva tests.", "aiMentor", false)}
-          <div style="padding:14px 0;border-bottom:1px solid #e2e8f0">
-            <div style="font-weight:800;font-size:14.5px;color:#0b1f3a">Stage tests</div>
-            <div style="font-size:12.5px;color:#64748b;margin:3px 0 10px">Click a stage to open or lock its AI Mentor tests (Stage 3 includes the GitHub test).</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              ${[0, 1, 2, 3, 4].map(n => {
-                const open = ((flags.stageLocks || {})[String(n)]) !== false && (flags.stageLocks ? true : n < 3);
-                return `<button type="button" onclick="window.toggleStageLock(${n})" aria-pressed="${open}" title="${open ? "Open: click to lock" : "Locked: click to open"}" style="border-radius:999px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;border:1.5px solid ${open ? "#16a34a" : "#dc2626"};background:${open ? "#dcfce7" : "#fee2e2"};color:${open ? "#15803d" : "#b91c1c"}">${open ? "🔓" : "🔒"} Stage ${n}</button>`;
-              }).join("")}
-            </div>
-            <div style="font-size:12.5px;color:#64748b;margin:12px 0 8px">Stage 3 GitHub test (Stage 3 must also be open above):</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              ${[["stage3Real", "Real test"], ["stage3Mock", "Mock test"]].map(([k, label]) => {
-                const on = Boolean(flags[k]);
-                return `<button type="button" onclick="window.toggleStage3Test('${k}')" aria-pressed="${on}" title="${on ? "On: click to turn off" : "Off: click to turn on"}" style="border-radius:999px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;border:1.5px solid ${on ? "#16a34a" : "#dc2626"};background:${on ? "#dcfce7" : "#fee2e2"};color:${on ? "#15803d" : "#b91c1c"}">${on ? "🟢" : "🔴"} ${label}: ${on ? "ON" : "OFF"}</button>`;
-              }).join("")}
-            </div>
+          <div style="padding:14px 0;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:12px">
+            <div><div style="font-weight:800;font-size:14.5px;color:#0b1f3a">Stage tests</div><div style="font-size:12.5px;color:#64748b;margin-top:3px">Open or lock Stages 0–4 and the Stage 3 GitHub test, per division.</div></div>
+            <button type="button" class="btn secondary" onclick="switchPage('test-locks')">🔒 Test Locks</button>
           </div>
           ${toggleRow("#fff1e6", "#f97316", editDocIcon, "Project registration", Boolean(flags.registerProjectEnabled), "Students can register new projects.", "New project registration is closed.", "registerProject", true)}
           ${sum && sum.flagged ? `<p style="margin:10px 0 0;font-size:12.5px;color:#92400e">⚠️ ${sum.flagged} descriptive answer(s) are flagged for checking (reused answer or marked without AI).</p>` : ""}
@@ -4725,6 +4728,9 @@ window.toggleTheme = function () {
     }
     else if (APP.page === "github-test") {
       view.innerHTML = renderGithubTestPage();
+    }
+    else if (APP.page === "test-locks") {
+      view.innerHTML = renderTestLocksPage();
     }
     else if (APP.page === "stage-history") {
       view.innerHTML = renderStageHistoryPage();
