@@ -1399,7 +1399,12 @@
     const step = RAG_STATE.currentStep;
     if (step === "mcq") return !RAG_STATE.mcqSubmitted;
     if (step === "descriptive" || step === "descriptive_review") return !RAG_STATE.descSubmitted;
-    if (step === "coding") return Boolean(RAG_STATE.coding && RAG_STATE.coding.status === "in_progress" && RAG_STATE.coding.proctored !== false); // a part set to proctored:false in CT_PARTS_
+    if (step === "coding") {
+      const c = RAG_STATE.coding;
+      if (!c || c.proctored === false) return false; // a part set to proctored:false in CT_PARTS_
+      // The results screen while a reattempt is left is still the test: full screen, no copy/paste.
+      return c.status === "in_progress" || ((c.status === "submitted" || c.status === "graded") && c.reattemptsLeft > 0);
+    }
     return false;
   }
   window.isVivaTestInProgress_ = isTestInProgress;
@@ -1526,8 +1531,24 @@
     })();
   }
 
+  // Left the results screen of a part that still has a reattempt: the reattempt is gone (no warnings there).
+  function forfeitReattempt(reason) {
+    const c = RAG_STATE.coding, part = RAG_STATE.codingPart;
+    c.reattemptsLeft = 0;
+    Object.assign(RAG_STATE, { proctorAway: false });
+    refreshMentorView();
+    if (window.toast) window.toast("Your reattempt was removed because you left the test window. Your score stands.", true);
+    (async () => {
+      for (let i = 0; i < 60; i++) {
+        try { await callServer("forfeitCodingReattempt", { part, reason }); break; }
+        catch (e) { if (isVivaRefusal(e)) break; await new Promise(r => setTimeout(r, 3000)); }
+      }
+    })();
+  }
+
   async function reportTabSwitch(reason) {
     if (PROCTORING_PAUSED || !isTestInProgress()) return;
+    if (RAG_STATE.currentStep === "coding" && RAG_STATE.coding.status !== "in_progress") return forfeitReattempt(reason);
     const limit = Number(RAG_STATE.tabSwitchLimit || 3);
     if (Number(RAG_STATE.tabSwitches || 0) + proctorQueued.length >= limit) return; // the 3rd already ends the test: no 4 / 3
     // The last warning takes the student out at once (even while an earlier one is still being sent).
@@ -2979,7 +3000,12 @@
       refreshMentorView();
     }
   };
-  window.closeCodingTest = function () {
+  window.closeCodingTest = async function () {
+    const c = RAG_STATE.coding;
+    if (c && c.status !== "in_progress" && c.reattemptsLeft > 0 && c.proctored !== false) {
+      if (!(await pgConfirm("Leave the results screen?\n\nYour reattempt is removed if you leave now. Your score stands.", "Leave, no reattempt", "Stay"))) return;
+      forfeitReattempt("left the results screen");
+    }
     stopCodingTimer();
     Object.assign(RAG_STATE, { sessionActive: false, activePersona: null, currentStep: null, coding: null });
     refreshMentorView();

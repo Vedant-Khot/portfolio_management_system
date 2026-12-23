@@ -450,6 +450,7 @@ function apiDispatcher(request) {
       case "reattemptCodingTest": data = reattemptCodingTest_(caller, payload); break;
       case "submitCodingTest": data = submitCodingTest_(caller, payload); break;
       case "reportCodingTabSwitch": data = reportCodingTabSwitch_(caller, payload); break;
+      case "forfeitCodingReattempt": data = forfeitCodingReattempt_(caller, payload); break;
       case "getCodingTestResults": data = getCodingTestResults_(caller); break;
       case "deleteCodingTest": data = deleteCodingTest_(caller, payload); break;
       case "queueRepoQuestions": data = queueRepoQuestions_(caller, payload); break;

@@ -237,6 +237,7 @@ var ACTION_POLICY_ = {
   "reattemptCodingTest": STUDENT_ROLES_,
   "submitCodingTest": STUDENT_ROLES_,
   "reportCodingTabSwitch": STUDENT_ROLES_,
+  "forfeitCodingReattempt": STUDENT_ROLES_,
 
   // Faculty / HOD (team-scoped inside the dispatcher)
   "getFacultyQuestionBanks": STAFF_ROLES_,

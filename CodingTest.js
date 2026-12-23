@@ -8,7 +8,7 @@
 
 var CT_SHEET_ = "CodingTests";
 var CT_COLUMNS_ = ["testId", "teamId", "studentUsn", "studentName", "startedAt", "tasksJson", "answersJson",
-  "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError", "part", "verifyJson", "language", "proctorEvents"];
+  "gradesJson", "score", "status", "submittedAt", "gradedAt", "tabSwitches", "proctorRemarks", "gradeError", "part", "verifyJson", "language", "proctorEvents", "reattemptLost"];
 var CT_MINUTES_ = 45;                      // old combined tests (no part)
 // Each Stage 3 part: its own test. Change times, proctoring or attempts (first try + reattempts) here.
 var CT_PARTS_ = {
@@ -49,6 +49,7 @@ function reattemptCodingTest_(caller, payload) {
     var row = findCodingTest_(usn, part);
     if (!row || row.status !== "graded") throw new Error("You can reattempt only after your test is graded.");
     if (partCfg_(row).attempts < 2) throw new Error("This part has no reattempt.");
+    if (hasCellValue_(row.reattemptLost)) throw new Error("Your reattempt was removed because you left the test window on the results screen.");
     if (codingAttempts_(usn, part) >= partCfg_(row).attempts) throw new Error("You have already used your reattempt.");
     updateRow_(CT_SHEET_, "testId", row.testId, { status: "replaced" });
     keepLang = String(row.language || "");
@@ -144,7 +145,8 @@ function codingView_(row) {
     tabSwitches: Number(row.tabSwitches || 0),
     tabSwitchLimit: MT_TAB_SWITCH_LIMIT_,
     proctorRemarks: String(row.proctorRemarks || ""),
-    reattemptsLeft: row.status === "graded" ? Math.max(0, cfg.attempts - codingAttempts_(String(row.studentUsn || "").trim().toUpperCase(), String(row.part || ""))) : 0
+    // also while it is being graded: the results screen stays proctored when a reattempt is left
+    reattemptsLeft: (row.status === "graded" || row.status === "submitted") && !hasCellValue_(row.reattemptLost) ? Math.max(0, cfg.attempts - codingAttempts_(String(row.studentUsn || "").trim().toUpperCase(), String(row.part || ""))) : 0
   };
 }
 
@@ -420,6 +422,23 @@ function submitCodingRow_(testId, answers, remark, optKey, payload, noGrade) {
   });
   if (noGrade) return null; // the background grader (gradePendingCodingTests_) marks it
   return gradeCodingRow_(testId, optKey);
+}
+
+/**
+ * Student left full screen / the tab (or closed it) on the results screen of a part that still had a
+ * reattempt: the reattempt is removed and the graded score stands (they could ask an AI meanwhile).
+ */
+function forfeitCodingReattempt_(caller, payload) {
+  var usn = String(caller.usn || "").trim().toUpperCase();
+  return withLock_(function () {
+    var row = findCodingTest_(usn, ctPart_(payload && payload.part));
+    if (!row || (row.status !== "graded" && row.status !== "submitted") || hasCellValue_(row.reattemptLost)) return { success: true, changed: false };
+    var when = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace("T", " ") + " IST";
+    var line = "Reattempt removed: " + String(payload && payload.reason || "left the test window").slice(0, 40) + " on the results screen, " + when + ".";
+    updateRow_(CT_SHEET_, "testId", row.testId, { reattemptLost: new Date().toISOString(),
+      proctorRemarks: (row.proctorRemarks ? row.proctorRemarks + " || " : "") + line });
+    return { success: true, changed: true };
+  });
 }
 
 /** Student left the test window: warnings 1..limit-1, the last one submits the test. */

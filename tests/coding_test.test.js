@@ -193,6 +193,24 @@ test("new round: finished real attempts are hidden, the sets are made again, the
   assert.equal(JSON.stringify(mine.map(t => [t.status, t.score, t.counted]).sort()), JSON.stringify([["earlier", 10, true], ["graded", 0, false]]));
 });
 
+test("leaving the results screen removes the reattempt; the score stands", () => {
+  const { ctx } = setup();
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", A, token));
+  ok(call(ctx, "submitCodingTest", { part: "A", answers: RIGHT }, token));
+  ok(call(ctx, "getCodingTest", B, token));
+  const done = ok(call(ctx, "submitCodingTest", { part: "B", answers: ["print(1)", "", ""] }, token));
+  assert.equal(done.reattemptsLeft, 1);
+  assert.equal(ok(call(ctx, "forfeitCodingReattempt", { part: "B", reason: "left full screen" }, token)).changed, true);
+  ctx.clearTableMemo_();
+  const after = ok(call(ctx, "getCodingTest", B, token));
+  assert.equal(after.reattemptsLeft, 0);
+  assert.equal(after.score, done.score, "the score stands");
+  assert.match(after.proctorRemarks, /Reattempt removed: left full screen on the results screen/);
+  assert.match(call(ctx, "reattemptCodingTest", B, token).error, /reattempt was removed/);
+  assert.equal(ok(call(ctx, "forfeitCodingReattempt", { part: "B" }, token)).changed, false, "once only");
+});
+
 test("Part A: the 3rd tab switch submits; time over (10 min) submits the saved answers", () => {
   let gas = setup(), { ctx } = gas;
   let token = login(ctx, LEAD_A03);
