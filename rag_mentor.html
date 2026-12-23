@@ -3014,7 +3014,7 @@
   window.refreshCodingResult = () => loadCodingTest(false);
   window.reattemptCodingTest = async function () {
     const c = RAG_STATE.coding || {};
-    if (!(await pgConfirm(`Start your one reattempt of ${partLabel(c.part)}?\n\nYou get a new ${c.minutes || 45}-minute test. The reattempt's score replaces this one.`, "Start reattempt", "Cancel"))) return;
+    if (!(await pgConfirm(`Start your one reattempt of ${partLabel(c.part)}?\n\nIt must be finished within this part's ${c.minutes || 45} minutes: you get only the time left. The reattempt's score replaces this one.`, "Start reattempt", "Cancel"))) return;
     RAG_STATE.codingReattempt = true;
     window.startCodingPart(c.part || RAG_STATE.codingPart);
   };

@@ -51,6 +51,7 @@ function reattemptCodingTest_(caller, payload) {
     if (partCfg_(row).attempts < 2) throw new Error("This part has no reattempt.");
     if (hasCellValue_(row.reattemptLost)) throw new Error("Your reattempt was removed because you left the test window on the results screen.");
     if (codingAttempts_(usn, part) >= partCfg_(row).attempts) throw new Error("You have already used your reattempt.");
+    if (Date.now() > codingDeadline_(row) - 60000) throw new Error("The " + partCfg_(row).minutes + " minutes for this part are over, so there is no time left for a reattempt.");
     updateRow_(CT_SHEET_, "testId", row.testId, { status: "replaced" });
     keepLang = String(row.language || "");
     old = row;
@@ -58,6 +59,11 @@ function reattemptCodingTest_(caller, payload) {
   var view = getCodingTest_(caller, payload, keepLang); // same language again
   // The reattempt starts from the student's own last answers (to improve them), for every question that is unchanged.
   var oldTasks = parseJsonOr_(old.tasksJson, []), oldAns = parseJsonOr_(old.answersJson, []), fresh = findCodingTest_(usn, part);
+  // The reattempt runs in the same window as the first try (one part = its minutes in all, so Stage 3 fits 2 hours).
+  if (fresh && view) {
+    updateRow_(CT_SHEET_, "testId", fresh.testId, { startedAt: old.startedAt });
+    view.secondsLeft = Math.max(0, Math.round((codingDeadline_(old) - Date.now()) / 1000));
+  }
   if (fresh && view && view.tasks) {
     var answers = view.tasks.map(function (t, i) {
       var o = oldTasks[i], a = oldAns[i];
@@ -146,7 +152,7 @@ function codingView_(row) {
     tabSwitchLimit: MT_TAB_SWITCH_LIMIT_,
     proctorRemarks: String(row.proctorRemarks || ""),
     // also while it is being graded: the results screen stays proctored when a reattempt is left
-    reattemptsLeft: (row.status === "graded" || row.status === "submitted") && !hasCellValue_(row.reattemptLost) ? Math.max(0, cfg.attempts - codingAttempts_(String(row.studentUsn || "").trim().toUpperCase(), String(row.part || ""))) : 0
+    reattemptsLeft: (row.status === "graded" || row.status === "submitted") && !hasCellValue_(row.reattemptLost) && Date.now() < codingDeadline_(row) - 60000 ? Math.max(0, cfg.attempts - codingAttempts_(String(row.studentUsn || "").trim().toUpperCase(), String(row.part || ""))) : 0
   };
 }
 

@@ -331,6 +331,22 @@ test("Part B: one reattempt after grading; the old one is kept as replaced, the 
   assert.deepEqual(Array.from(hod.tests, (t) => t.status).sort(), ["graded", "replaced"]);
 });
 
+test("Part B: the reattempt shares the first try's 45 minutes; none once they are over", () => {
+  const { ctx } = setup();
+  const token = login(ctx, LEAD_A03);
+  const t0 = ok(call(ctx, "getCodingTest", B, token));
+  ctx.updateRow_(ctx.CT_SHEET_, "testId", t0.testId, { startedAt: new Date(Date.now() - 30 * 60000).toISOString() });
+  ok(call(ctx, "submitCodingTest", { part: "B", answers: ["print(1)", "", ""] }, token));
+  const again = ok(call(ctx, "reattemptCodingTest", B, token));
+  assert.ok(again.secondsLeft <= 15 * 60 && again.secondsLeft > 14 * 60, "only the 15 minutes left: " + again.secondsLeft);
+  const s2 = setup(), tok2 = login(s2.ctx, LEAD_A03);
+  const u = ok(call(s2.ctx, "getCodingTest", B, tok2));
+  s2.ctx.updateRow_(s2.ctx.CT_SHEET_, "testId", u.testId, { startedAt: new Date(Date.now() - 44.5 * 60000).toISOString() });
+  const done = ok(call(s2.ctx, "submitCodingTest", { part: "B", answers: ["print(1)", "", ""] }, tok2));
+  assert.equal(done.reattemptsLeft, 0);
+  assert.match(call(s2.ctx, "reattemptCodingTest", B, tok2).error, /no time left/);
+});
+
 test("Part C: the editor gets the whole file the snippet comes from; older sets read it from the repository", () => {
   const { ctx } = setup();
   const repo = "=== REPOSITORY x ===\nFile tree:\na.py\n\n=== FILE a.py ===\nimport os\n\ndef f():\n    return 1\n\n=== FILE b.py ===\nx = 2\n... (file cut here)";
