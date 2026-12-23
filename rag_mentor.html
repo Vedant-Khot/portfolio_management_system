@@ -3300,7 +3300,6 @@
         ${(t.options || []).map((o, k) => { const on = String(c.answers[i]) === String(k); return `<button type="button" role="radio" aria-checked="${on}" onclick="codingPick(${k})" style="text-align:left;padding:14px 18px;border-radius:12px;cursor:pointer;font-size:.97rem;line-height:1.5;border:1.5px solid ${on ? "#7c3aed" : "#cbd5e1"};background:${on ? "#f5f3ff" : "#fff"};color:#0f172a"><b>${"ABCD"[k]}.</b> ${window.esc(o)}</button>`; }).join("")}
       </div>` : `<div class="ct-tools">
         <span class="ct-lang">${window.esc(t.language || "Code")}</span>
-        <span class="ct-hint">Kept on this device, sent when you submit${t.type === "mod" ? " · checked by the AI, not run" : " · Ctrl+Enter runs"} · Ctrl+/ comments a line</span>
         <span class="ct-btns">
           <button type="button" onclick="codingTheme()">${ctDark() ? "Light" : "Dark"} editor</button>
           <button type="button" onclick="codingFont(-1)" aria-label="Smaller text">A-</button>
