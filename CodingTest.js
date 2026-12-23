@@ -14,10 +14,12 @@ var CT_MINUTES_ = 45;                      // old combined tests (no part)
 var CT_PARTS_ = {
   A: { name: "Code understanding", minutes: 10, proctored: true, attempts: 1 },
   B: { name: "Repository coding", minutes: 45, proctored: true, attempts: 2 },
-  C: { name: "Modify and debug", minutes: 45, proctored: true, attempts: 2 }
+  C: { name: "Modify and debug", minutes: 45, proctored: true, attempts: 2 },
+  D: { name: "Debugging", minutes: 20, proctored: true, attempts: 1 },
+  E: { name: "Change it on GitHub", minutes: 20, proctored: false, attempts: 1 } // the student works on GitHub
 };
 // Mock test (practice): MA, MB, MC = Parts A, B, C with the same rules, the student's own separate questions; never counted.
-["A", "B", "C"].forEach(function (p) { CT_PARTS_["M" + p] = Object.assign({}, CT_PARTS_[p], { name: "Mock · " + CT_PARTS_[p].name, mock: true }); });
+["A", "B", "C", "D", "E"].forEach(function (p) { CT_PARTS_["M" + p] = Object.assign({}, CT_PARTS_[p], { name: "Mock · " + CT_PARTS_[p].name, mock: true }); });
 function baseP_(p) { return String(p || "").slice(-1); }       // MA -> A
 function isMockP_(p) { return String(p || "").length === 2; }
 function mockUsn_(usn) { return usn + "~MOCK"; }                 // the mock's own question set (StudentRepoQuestions)
@@ -145,7 +147,7 @@ function codingView_(row) {
     tasks: tasks.map(function (t) {
       return { type: t.type, title: t.type === "mcq" ? String(t.title || "").replace(/\s*·.*$/, "") : t.title, file: t.type === "mcq" ? "" : t.file, language: t.language, prompt: t.prompt, starterCode: t.starterCode,
         options: t.options, marks: taskMarks_(t), choice: Boolean(t.choice), pick: Number(t.pick || 1), examples: t.examples || [], constraints: t.constraints || [],
-        snippet: t.snippet || "", hint: t.hint || "" };
+        snippet: t.snippet || "", hint: t.hint || "", repoUrl: t.repoUrl || "" };
     }),
     answers: parseJsonOr_(row.answersJson, []),
     grades: row.status === "graded" ? grades : [],
@@ -159,7 +161,7 @@ function codingView_(row) {
   };
 }
 
-var CT_PART_MAX_ = { A: 10, B: 20, C: 10, MA: 10, MB: 20, MC: 10 };
+var CT_PART_MAX_ = { A: 10, B: 20, C: 10, D: 10, E: 10, MA: 10, MB: 20, MC: 10, MD: 10, ME: 10 };
 
 /** Student: each part's status without making one (for the AI Mentor page). Part C opens once Part B is submitted. */
 function getCodingTestStatus_(caller) {
@@ -173,8 +175,8 @@ function getCodingTestStatus_(caller) {
   });
 
   var div = divisionOf_(caller.teamId);
-  if (!mockOpen_(div)) ["MA", "MB", "MC"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
-  if (!realStage3Open_(div)) ["A", "B", "C"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
+  if (!mockOpen_(div)) ["MA", "MB", "MC", "MD", "ME"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
+  if (!realStage3Open_(div)) ["A", "B", "C", "D", "E"].forEach(function (p) { if (!parts[p].status) parts[p].closed = true; });
   // Part B is in the team's main language (a part already started keeps its own)
   ["B", "MB"].forEach(function (p) { var row = findCodingTest_(usn, p); parts[p].language = row && row.language || teamMainLanguage_(caller.teamId || ""); });
   return { success: true, open: true, parts: parts, mockOpen: mockOpen_(div), mockCloses: MOCK_CLOSES_TEXT_ };
@@ -191,12 +193,27 @@ function partTasks_(set, part, teamId, usn, language) {
     delete t.starters; // only the chosen language is kept with the test
     return t;
   });
-  var mods = set.filter(function (t) { return t.type === "mod"; });
-  if (!mods.length) throw new Error("Your team's Part C task is not ready. Ask your HOD to generate the GitHub test again.");
   var usns = [];
   try { usns = getTeamStudents_(teamId).map(function (m) { return String(m.usn || "").trim().toUpperCase(); }).sort(); } catch (e) {}
   var pos = mock ? usns.indexOf(usn) + 1 : usns.indexOf(usn); // mock on the team set: not the student's own real task
   if (pos < 0) pos = usn.split("").reduce(function (h, ch) { return h + ch.charCodeAt(0); }, 0);
+  if (part === "D") { // one buggy program per student; the hidden tests and the correct code stay on the server
+    var dbg = set.filter(function (t) { return t.type === "debug" && (!language || t.language === language); });
+    if (!dbg.length) throw new Error(RQ_PREPARING_);
+    var d = JSON.parse(JSON.stringify(dbg[pos % dbg.length]));
+    d.starterCode = d.buggyCode;
+    d.examples = (d.tests || []).slice(0, 2);
+    return [d];
+  }
+  var mods = set.filter(function (t) { return t.type === "mod"; });
+  if (!mods.length) throw new Error("Your team's Part " + part + " task is not ready. Ask your HOD to generate the GitHub test again.");
+  if (part === "E") { // another change task than Part C's, made in the real repository and handed in as a commit
+    var e = JSON.parse(JSON.stringify(mods[(pos + 1) % mods.length]));
+    e.type = "commit";
+    e.starterCode = "";
+    e.repoUrl = teamRepoUrl_(teamId);
+    return [e];
+  }
   var t = JSON.parse(JSON.stringify(mods[pos % mods.length]));
   // The whole file goes in the editor (the student finds and changes the part). It is read from the
   // repository now (cached 6 h), never stored in the set: a set cell holds at most 50,000 characters.
@@ -211,7 +228,7 @@ function getCodingTest_(caller, payload, keepLang) { // keepLang: server-side on
   ensureCodingTestTable_();
   var usn = String(caller.usn || "").trim().toUpperCase(), part = ctPart_(payload && payload.part);
   if (!usn) throw new Error("Only students take the Stage 3 GitHub test.");
-  if (!part) throw new Error("Choose Part A, B or C of the GitHub test.");
+  if (!part) throw new Error("Choose a part (A to E) of the GitHub test.");
   var tid = resolveTeamId_(caller.teamId || "");
   var row = findCodingTest_(usn, part);
   if (!row) { // starting: same gates as the stage viva (a test already running can still be finished)
@@ -222,11 +239,13 @@ function getCodingTest_(caller, payload, keepLang) { // keepLang: server-side on
     if (!mock && !realStage3Open_(divisionOf_(caller.teamId))) throw new Error("The real GitHub test is not open yet. You can take the Mock test now.");
     // Part B: always the team's main language, never the student's choice (a reattempt keeps its first language)
     var keep = String(keepLang || "");
-    var language = bp === "B" ? (RQ_LANGS_.indexOf(keep) !== -1 ? keep : teamMainLanguage_(tid)) : "";
+    var language = bp === "B" || bp === "D" ? (RQ_LANGS_.indexOf(keep) !== -1 ? keep : teamMainLanguage_(tid)) : "";
     // Part B: the chosen language's templates are made now if no teammate chose it before
     // A and B: the student's own set (teammates get different questions); C: the team set (one task per student there)
     // the mock has its own set (with its own Part C task), so it never shows the real questions
-    var set = bp === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey, setUsn)
+    // D: the team's debug programs (made on first use); E: the team set's change tasks
+    var set = bp === "D" ? rqEnsureDebugTasks_(tid, language, payload && payload.optKey) : bp === "E" ? getTeamRepoTestSet_(tid, payload && payload.optKey)
+      : bp === "B" ? rqEnsureStarters_(tid, language, payload && payload.optKey, setUsn)
       : bp === "A" || mock ? getStudentRepoTestSet_(tid, setUsn, payload && payload.optKey) : getTeamRepoTestSet_(tid, payload && payload.optKey);
     if (mock && bp === "C" && !set.some(function (t) { return t.type === "mod"; })) set = getTeamRepoTestSet_(tid, payload && payload.optKey);
     var langs = language ? [language] : [];
@@ -370,10 +389,10 @@ function expectedOutput_(out) {
 }
 
 /** Runs the code on each example of a task: [{input, expected, ran, output, error, passed}]. */
-function runTaskExamples_(task, code, teamId) {
+function runTaskExamples_(task, code, teamId, all) { // all: every test (Part D marking), else the first 3 examples
   var teamKey = "";
   try { teamKey = teamCompilerKey_(teamId); } catch (e) {}
-  return (task.examples || []).slice(0, 3).map(function (e) {
+  return (all ? task.tests || [] : (task.examples || []).slice(0, 3)).map(function (e) {
     var r = runCodeOnline_(task.language, code, e.input, teamKey);
     var expected = expectedOutput_(e.output);
     return { input: e.input, expected: expected, ran: r.ok, output: r.output || "", error: r.error || "", exitCode: r.exitCode,
@@ -388,7 +407,7 @@ function runCodingCode_(caller, payload) {
   if (row.status !== "in_progress") throw new Error("This part is already submitted, so code can no longer be run. Go back to see your result.");
   if (Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("Time is over for this part, so code can no longer be run. Press Submit to save your answers.");
   var tasks = parseJsonOr_(row.tasksJson, []), t = tasks[Number(payload && payload.index)];
-  if (!t || t.type === "mcq" || t.type === "mod") throw new Error("Only code questions can be run.");
+  if (!t || t.type === "mcq" || t.type === "mod" || t.type === "commit") throw new Error("Only code questions can be run.");
   var code = String(payload && payload.code || "").slice(0, CT_MAX_CODE_CHARS_);
   if (!code.trim()) throw new Error("Write some code first.");
   if (payload && typeof payload.input === "string") { // the student's own input: run once, not compared, not saved
@@ -484,6 +503,28 @@ function gradeCodingRow_(testId, optKey) {
   tasks.forEach(function (t, i) {
     if (t.type === "mod" && squash(answers[i]) === squash(t.starterCode || t.snippet)) grades[i] = { score: 0, feedback: "The code was not changed." };
   });
+  // Part D: marked by running every test (hidden ones too), no AI. Runner down: stays "submitted" and is retried.
+  var runDown = "";
+  tasks.forEach(function (t, i) {
+    if (t.type !== "debug") return;
+    if (!String(answers[i] || "").trim() || squash(answers[i]) === squash(t.buggyCode)) { grades[i] = { score: 0, feedback: "The code was not changed." }; return; }
+    var runs = runTaskExamples_(t, answers[i], row.teamId, true);
+    if (runs.some(function (r) { return !r.ran; })) { runDown = "code runner: " + String((runs.filter(function (r) { return !r.ran; })[0] || {}).error || "").slice(0, 150); return; }
+    var passed = runs.filter(function (r) { return r.passed; }).length;
+    grades[i] = { score: roundHalf_(taskMarks_(t) * passed / runs.length, taskMarks_(t)), feedback: passed + " of " + runs.length + " tests passed (the hidden tests included).",
+      runs: runs.map(function (r, k) { // hidden tests: only whether they passed
+        var shown = k < 2;
+        return { input: shown ? String(r.input || "").slice(0, 300) : "(hidden test)", expected: shown ? String(r.expected || "").slice(0, 300) : "", ran: r.ran, passed: r.passed,
+          output: shown ? String(r.output || "").slice(0, 600) : "", error: shown ? String(r.error || "").slice(0, 600) : "" };
+      }) };
+  });
+  if (runDown) {
+    updateRow_(CT_SHEET_, "testId", testId, { gradeError: runDown });
+    try { ensureGraderTrigger_(); } catch (te) {}
+    return codingRowById_(testId);
+  }
+  // Part E: no checked commit = 0 without the AI
+  tasks.forEach(function (t, i) { if (t.type === "commit" && !(parseJsonOr_(answers[i], {}) || {}).sha) grades[i] = { score: 0, feedback: "No commit was checked." }; });
   var aiIdx = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].type !== "mcq" && !grades[i]; });
   var written = aiIdx.filter(function (i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(tasks[i].starterCode || "").trim(); });
   // Choice tasks: every one written is marked and the best "pick" count (fewer written: the next ones get 0).
@@ -504,9 +545,13 @@ function gradeCodingRow_(testId, optKey) {
     var aiGrades = null, keys = geminiKeyCandidates_(optKey, row.teamId, true);
     var aiTasks = aiIdx.map(function (i) {
       var t = tasks[i];
-      if (t.type === "mcq" || t.type === "mod" || !compilerFor_(t.language) || String(answers[i] || "").trim() === String(t.starterCode || "").trim()) return t;
+      if (t.type === "mcq" || t.type === "mod" || t.type === "commit" || !compilerFor_(t.language) || String(answers[i] || "").trim() === String(t.starterCode || "").trim()) return t;
       try { return Object.assign({}, t, { runs: runTaskExamples_(t, answers[i], row.teamId) }); } catch (e) { return t; } // run results help the AI; never block grading
-    }), aiAnswers = aiIdx.map(function (i) { return answers[i]; });
+    }), aiAnswers = aiIdx.map(function (i) { // Part E: the commit's message and diff
+      if (tasks[i].type !== "commit") return answers[i];
+      var c = parseJsonOr_(answers[i], {}) || {};
+      return "Commit " + c.sha + " by " + c.author + " (" + c.date + "): " + c.message + "\n" + c.patch;
+    });
     for (var k = 0; k < keys.length && k < 4 && !aiGrades; k++) {
       try { aiGrades = callGeminiGradeCoding_(aiTasks, aiAnswers, keys[k], k < Math.min(keys.length, 4) - 1); } catch (e) { error = String(e.message || e).slice(0, 200); }
     }
@@ -568,6 +613,10 @@ function roundHalf_(n, max) {
 
 function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
   var parts = tasks.map(function (t, i) {
+    if (t.type === "commit") return "=== TASK " + (i + 1) + " (CHANGE made on GitHub in their file " + t.file + ", out of " + taskMarks_(t) + ") ===\n" +
+      "Change asked for:\n" + t.prompt + "\nORIGINAL code (before the change):\n" + (t.snippet || "") + "\n" +
+      "What the change must do:\n- " + (t.rubric || []).join("\n- ") + "\n" +
+      "THE STUDENT'S COMMIT (git diff: lines starting with + were added, - removed):\n" + String(answers[i] || "").slice(0, CT_MAX_CODE_CHARS_);
     if (t.type === "mod") return "=== TASK " + (i + 1) + " (MODIFY code from their file " + t.file + ", out of " + taskMarks_(t) + ") ===\n" +
       "Change asked for:\n" + t.prompt + "\nORIGINAL code from their repository (the part the change is about; the student was given the whole file and returns the whole file, judge only this change):\n" + (t.snippet || "") + "\n" +
       "What the changed code must do:\n- " + (t.rubric || []).join("\n- ") + "\n" +
@@ -592,6 +641,7 @@ function callGeminiGradeCoding_(tasks, answers, apiKey, noGroq) {
     "- 0: empty, unrelated, only the given code copied back, or only comments.\n" +
     "Any correct approach counts, not only the reference solution. When run results are given, use them: all examples passed and the logic is general = full marks; " +
     "a compile or runtime error loses marks unless it is a tiny slip.\n" +
+    "For a GITHUB COMMIT task: judge only the diff; full marks if it makes exactly the asked change in the right file and still works; 0 if the diff does not make the asked change (other files, unrelated edits).\n" +
     "For a MODIFY task: compare the changed code with the original; full marks if exactly the asked change was made and the code still works; less if only partly changed or it broke something; 0 if the asked change is not there.\n" +
     "Feedback: one or two plain sentences to the student: what was right and what was missing.\n\n" + parts.join("\n\n");
   var payload = {
@@ -814,4 +864,57 @@ function regradeFaultyPartB_(apply) {
   Logger.log((apply ? "Marked again: " : "Would be marked again: ") + list.length + (left ? ", left for the next run: " + left : "") + "\n" +
     list.map(function (x) { return x.team + " " + x.student + " Q" + x.question + ": " + x.old + (apply ? " -> " + x.now : "") + " (" + x.why + ")"; }).join("\n"));
   return { list: list, left: left };
+}
+
+/**
+ * Student (Part E): checks the commit they made on GitHub and keeps it as their answer.
+ * It must be in the team's repository, made after this part started (and before it ended), and not used by anyone else.
+ * shortcut: the commit date comes from the student's git and could be faked, and the author is not proven (no GitHub
+ * usernames saved); staff see both. Upgrade: save each student's GitHub login and compare.
+ */
+function checkGithubCommit_(caller, payload) {
+  var usn = String(caller.usn || "").trim().toUpperCase();
+  var row = findCodingTest_(usn, ctPart_(payload && payload.part));
+  if (!row || row.status !== "in_progress") throw new Error("This part is not open. Go back and open it again.");
+  if (Date.now() > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("Time is over for this part.");
+  var tasks = parseJsonOr_(row.tasksJson, []), idx = -1;
+  tasks.forEach(function (t, i) { if (t.type === "commit" && idx < 0) idx = i; });
+  if (idx < 0) throw new Error("This part has no GitHub task.");
+  var link = String(payload && payload.link || "").trim();
+  var m = link.match(/\/commit\/([0-9a-f]{7,40})/i) || link.match(/^([0-9a-f]{7,40})$/i);
+  if (!m) throw new Error("Paste the link of your commit (https://github.com/<owner>/<repo>/commit/<id>) or its id.");
+  var team = parseGithubRepo_(teamRepoUrl_(row.teamId));
+  if (!team) throw new Error("Your team's GitHub link is not saved. Ask your team lead to add it in Stage 3.");
+  var given = /github\.com/i.test(link) ? parseGithubRepo_(link) : null;
+  if (given && (given.owner.toLowerCase() !== team.owner.toLowerCase() || given.repo.toLowerCase() !== team.repo.toLowerCase())) {
+    throw new Error("This commit is not in your team's repository (" + team.owner + "/" + team.repo + ").");
+  }
+  var req = githubRequest_("/repos/" + team.owner + "/" + team.repo + "/commits/" + m[1]);
+  var res = UrlFetchApp.fetch(req.url, req), code = res.getResponseCode();
+  if (code === 404 || code === 422) throw new Error("No such commit in " + team.owner + "/" + team.repo + ". Push it first, then paste its link.");
+  if (code !== 200) throw new Error("GitHub could not be read: " + githubError_(code) + ". Try again in a minute.");
+  var c = JSON.parse(res.getContentText()), info = c.commit || {};
+  var when = Math.max(Date.parse((info.author || {}).date || "") || 0, Date.parse((info.committer || {}).date || "") || 0);
+  if (when < Date.parse(String(row.startedAt)) - CT_GRACE_MS_) throw new Error("This commit was made before your Part E started. Make the change now and commit it.");
+  if (when > codingDeadline_(row) + CT_GRACE_MS_) throw new Error("This commit was made after the time for this part.");
+  var sha = String(c.sha || "");
+  var used = (getSheetRows_(CT_SHEET_) || []).some(function (r) {
+    return r.testId !== row.testId && baseP_(r.part) === "E" && String(r.answersJson || "").indexOf(sha) !== -1;
+  });
+  if (used) throw new Error("This commit was already handed in by another student. Each student makes their own commit.");
+  var files = c.files || [];
+  var out = { sha: sha, url: String(c.html_url || ""), author: String((c.author && c.author.login) || (info.author || {}).name || ""),
+    date: new Date(when).toISOString(), message: String(info.message || "").slice(0, 300),
+    files: files.slice(0, 30).map(function (f) { return f.filename; }),
+    patch: files.map(function (f) { return "--- " + f.filename + " (" + f.status + ", +" + f.additions + " -" + f.deletions + ")\n" + (f.patch || "(no text diff)"); })
+      .join("\n\n").slice(0, 6000) }; // the JSON answer must stay under CT_MAX_CODE_CHARS_
+  withLock_(function () {
+    var fresh = codingRowById_(row.testId);
+    if (!fresh || fresh.status !== "in_progress") throw new Error("This part was already submitted.");
+    var answers = cleanCodingAnswers_(parseJsonOr_(fresh.answersJson, []));
+    while (answers.length < tasks.length) answers.push("");
+    answers[idx] = JSON.stringify(out);
+    updateRow_(CT_SHEET_, "testId", row.testId, { answersJson: JSON.stringify(answers) });
+  });
+  return { success: true, commit: out, index: idx };
 }

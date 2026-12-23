@@ -630,3 +630,88 @@ function getRepoQuestions_(caller) {
     })
   };
 }
+
+/**
+ * Part D: the team's debugging programs in one language, made the first time a student opens Part D.
+ * One AI call writes small stdin/stdout programs from the team's code, each with a correct and a buggy copy.
+ * Kept only if the correct copy runs on every input (its output becomes the expected output)
+ * and the buggy copy runs but fails at least one input. Saved at the end of the team set as type "debug".
+ */
+var RQ_DEBUG_TESTS_ = 5;
+function rqEnsureDebugTasks_(teamId, language, optKey) {
+  var tid = resolveTeamId_(teamId);
+  var set = getTeamRepoTestSet_(tid, optKey);
+  if (set.some(function (t) { return t.type === "debug" && t.language === language; })) return set;
+  var cache = CacheService.getScriptCache(), flag = "rq_dbg_" + stableHash_(tid + "|" + language);
+  if (cache.get(flag)) throw new Error(RQ_PREPARING_); // a teammate's request is making them now
+  cache.put(flag, "1", 300);
+  try {
+    var repo = readTeamRepo_(tid), runKey = "";
+    try { runKey = teamCompilerKey_(tid); } catch (e) {}
+    var keys = geminiKeyCandidates_(optKey, tid, true), made = [];
+    for (var attempt = 0; attempt < 2 && !made.length; attempt++) {
+      var payload = rqDebugPayload_(repo.summary || "", language), res = [null];
+      try {
+        if (keys.length) res[0] = callGeminiApiCascade_(payload, keys[0], { deadlineMs: 60000 });
+        else groqFallback_([payload], [0], res, null, "");
+      } catch (e) { Logger.log("Debug tasks (" + language + "): " + e.message); }
+      var progs = [];
+      try { progs = (parseGeminiJson_(res[0] && res[0].text) || {}).programs || []; } catch (e) {}
+      // shortcut: about 30 runs one after another (up to a minute); upgrade to fetchAll if teams wait too long
+      progs.slice(0, 3).forEach(function (p) {
+        var t = rqCheckDebug_(p, language, runKey);
+        if (t) made.push(t);
+      });
+    }
+    if (!made.length) throw new Error(RQ_PREPARING_);
+    return withLock_(function () {
+      var row = rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : set;
+      if (saved.some(function (t) { return t.type === "debug" && t.language === language; })) return saved;
+      saved = saved.concat(made);
+      rqSave_(tid, { questionsJson: JSON.stringify(saved) });
+      return saved;
+    });
+  } finally { cache.remove(flag); }
+}
+
+/** One AI program checked by running it: the task, or null. */
+function rqCheckDebug_(p, language, runKey) {
+  if (!p || !p.correctCode || !p.buggyCode || String(p.correctCode).trim() === String(p.buggyCode).trim()) return null;
+  var tests = [], buggyFails = false, buggyRan = false;
+  var inputs = (p.inputs || []).map(String).slice(0, RQ_DEBUG_TESTS_);
+  if (inputs.length < 3) return null;
+  for (var i = 0; i < inputs.length; i++) {
+    var ok = runCodeOnline_(language, p.correctCode, inputs[i], runKey);
+    if (!ok.ok && /not set up|not supported/.test(ok.error || "")) throw new Error("Part D needs the code runner: " + ok.error);
+    if (!ok.ok || ok.exitCode !== 0 || ok.error || !String(ok.output || "").trim()) return null;
+    tests.push({ input: inputs[i], output: String(ok.output).replace(/\s+$/, "") });
+    var bad = runCodeOnline_(language, p.buggyCode, inputs[i], runKey);
+    if (!bad.ok) return null;
+    if (bad.exitCode === 0 && !/error/i.test(bad.error || "")) buggyRan = true;
+    if (bad.exitCode !== 0 || !sameOutput_(bad.output, ok.output)) buggyFails = true;
+  }
+  if (!buggyRan || !buggyFails) return null; // must compile, and the bug must show on at least one input
+  return { type: "debug", language: language, file: "", marks: 10, title: String(p.title || "Find and fix the bugs").slice(0, 120),
+    prompt: String(p.prompt || "").slice(0, 2000), buggyCode: detab_(String(p.buggyCode)), correctCode: String(p.correctCode), tests: tests };
+}
+
+function rqDebugPayload_(summary, language) {
+  var text = "You write DEBUGGING tasks for a proctored test of 5th-semester B.E. CSE students, based on their own team project below.\n" +
+    "Return JSON only: {\"programs\": [3 objects]}. Each object:\n" +
+    "- \"title\": short name.\n- \"prompt\": what the program must do, its input format and output format (plain words, no hints about the bugs).\n" +
+    "- \"correctCode\": a complete " + language + " program (" + (language === "Java" ? "class Main" : "with a main") + ") of 25-50 lines that reads standard input and prints the answer, " +
+    "implementing an algorithm or data handling this project really uses (search, sort, filtering, scheduling, matching, counting...).\n" +
+    "- \"buggyCode\": the SAME program with exactly 2 logic bugs added (wrong comparison, off-by-one, wrong variable, wrong initial value, missing update). " +
+    "It MUST still compile and run; no comments that point at the bugs; otherwise identical to correctCode.\n" +
+    "- \"inputs\": 5 different stdin inputs, including edge cases, where at least 2 make the buggy code print a wrong answer.\n" +
+    "Beginner-level code only: basic types, arrays/lists, strings, if/else, loops, simple functions. Standard library only. Indent with 4 spaces.\n\n" +
+    String(summary).slice(0, 30000);
+  return {
+    contents: [{ role: "user", parts: [{ text: text }] }],
+    generationConfig: { temperature: 0.4, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", required: ["programs"], properties: { programs: { type: "ARRAY", items: { type: "OBJECT",
+        required: ["title", "prompt", "correctCode", "buggyCode", "inputs"],
+        properties: { title: { type: "STRING" }, prompt: { type: "STRING" }, correctCode: { type: "STRING" }, buggyCode: { type: "STRING" },
+          inputs: { type: "ARRAY", items: { type: "STRING" } } } } } } } }
+  };
+}

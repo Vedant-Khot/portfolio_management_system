@@ -5201,7 +5201,7 @@ window.toggleTheme = function () {
   }
   // Per-part numbers for the results shown (search applies); a replaced 1st attempt is not counted
   function codingStatsHtml(tests) {
-    const rows = ["A", "B", "C", "MA", "MB", "MC"].map(p => {
+    const rows = ["A", "B", "C", "D", "E", "MA", "MB", "MC", "MD", "ME"].map(p => {
       // one row per student (the sheet can hold stray extra rows): graded first, then submitted, then in progress
       const best = {}, rank = { graded: 0, submitted: 1, in_progress: 2 };
       tests.filter(t => t.part === p && (t.counted !== undefined ? t.counted : t.status !== "replaced")).forEach(t => { // the attempt that counts (best)

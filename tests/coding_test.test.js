@@ -71,7 +71,7 @@ test("Part A: 10 MCQs, 10 minutes, proctored, marked here (no AI), out of 10, no
   assert.equal(t.maxScore, 10);
   assert.ok(t.secondsLeft > 9 * 60 && t.secondsLeft <= 10 * 60);
   assert.doesNotMatch(JSON.stringify(t), /SECRET_|correctIndex/, "answers never reach the student");
-  assert.match(call(ctx, "getCodingTest", {}, token).error, /Choose Part A, B or C/);
+  assert.match(call(ctx, "getCodingTest", {}, token).error, /Choose a part \(A to E\)/);
   const done = ok(call(ctx, "submitCodingTest", { part: "A", answers: ["0", "1", "2", "0", "", "1", "2", "3", "0", "1"] }, token));
   assert.equal(done.status, "graded");
   assert.equal(done.score, 8);
@@ -776,4 +776,81 @@ test("addGeminiKeysFromProperty: keys from the script property go to the bottom 
   const rows = ctx.apiKeyRows_();
   assert.equal(rows[0].teamId, "SERVER", "the last one added is tried first");
   assert.ok(rows.some(r => r.teamId === "B-14" && r.ownerId === ""));
+});
+
+const DEBUG_PROGS = { programs: [{ title: "Seat search", prompt: "Print the input doubled.", correctCode: "CORRECT", buggyCode: "BUGGY", inputs: ["1", "2", "3", "4", "5"] }] };
+// the code runner: CORRECT / FIXED double the input; BUGGY gets 3 wrong
+function fakeRunner(ctx, gh) {
+  ctx.UrlFetchApp.fetch = (url, opt) => {
+    if (/api\.github\.com/.test(url)) return gh(url);
+    const b = JSON.parse(opt.payload), n = Number(b.input);
+    const out = b.code === "BUGGY" && n === 3 ? "7" : String(n * 2);
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ output: out + "\n", error: "", exit_code: 0 }) };
+  };
+}
+function debugSetup() {
+  const gas = setup({ scriptProperties: { ONLINE_COMPILER_KEY: "ock_test" } });
+  const { ctx } = gas, ai = ctx.callGeminiApiCascade_;
+  ctx.teamMainLanguage_ = () => "Python";
+  ctx.rqVerifyTasks_ = (x) => x; // tested on its own
+  ctx.callGeminiApiCascade_ = (payload) => /DEBUGGING tasks/.test(payload.contents[0].parts[0].text) ? { text: JSON.stringify(DEBUG_PROGS) } : ai(payload);
+  return gas;
+}
+
+test("Part D: a buggy program checked by running (correct passes, buggy fails); marked on all tests, hidden ones never sent; unchanged = 0", () => {
+  const gas = debugSetup();
+  const { ctx } = gas;
+  fakeRunner(ctx);
+  const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
+  const d = ok(call(ctx, "getCodingTest", { part: "D" }, lead));
+  assert.equal(d.proctored, true);
+  assert.equal(d.minutes, 20);
+  assert.equal(d.maxScore, 10);
+  assert.equal(d.tasks[0].starterCode, "BUGGY");
+  assert.equal(d.tasks[0].examples.length, 2, "only 2 tests shown");
+  assert.ok(!JSON.stringify(d).includes("CORRECT"), "the correct code stays on the server");
+  const graded = gas.graded;
+  const done = ok(call(ctx, "submitCodingTest", { part: "D", answers: ["FIXED"] }, lead));
+  assert.equal(done.score, 10);
+  assert.equal(gas.graded, graded, "no AI marking");
+  assert.equal(done.grades[0].runs[4].input, "(hidden test)");
+  ok(call(ctx, "getCodingTest", { part: "D" }, member));
+  assert.equal(ok(call(ctx, "submitCodingTest", { part: "D", answers: ["BUGGY"] }, member)).score, 0);
+});
+
+test("Part D: a program whose bug never shows is not used", () => {
+  const gas = debugSetup();
+  const { ctx } = gas;
+  DEBUG_PROGS.programs[0].inputs = ["1", "2", "4"]; // 3 never tested: buggy passes all
+  try {
+    fakeRunner(ctx);
+    assert.match(call(ctx, "getCodingTest", { part: "D" }, login(ctx, LEAD_A03)).error, /PREPARING/);
+  } finally { DEBUG_PROGS.programs[0].inputs = ["1", "2", "3", "4", "5"]; }
+});
+
+test("Part E: not proctored; the commit must be in the team repo, made after the part started, and not handed in by another student", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  let when = new Date(Date.now() + 1000).toISOString();
+  const sha = "a".repeat(40);
+  fakeRunner(ctx, () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ sha, html_url: "https://github.com/acme/shop/commit/" + sha,
+    author: { login: "lead-gh" }, commit: { message: "binary search", author: { date: when }, committer: { date: when } },
+    files: [{ filename: "app.py", status: "modified", additions: 3, deletions: 2, patch: "-for i\n+lo, hi = 0, len(xs)" }] }) }));
+  const lead = login(ctx, LEAD_A03), member = login(ctx, MEMBER_A03);
+  const e = ok(call(ctx, "getCodingTest", { part: "E" }, lead));
+  assert.equal(e.proctored, false);
+  assert.equal(e.tasks[0].type, "commit");
+  assert.equal(e.tasks[0].repoUrl, "https://github.com/acme/shop");
+  assert.match(call(ctx, "checkGithubCommit", { part: "E", link: "https://github.com/other/repo/commit/" + sha }, lead).error, /not in your team's repository/);
+  when = "2020-01-01T00:00:00Z";
+  assert.match(call(ctx, "checkGithubCommit", { part: "E", link: sha }, lead).error, /before your Part E started/);
+  when = new Date(Date.now() + 1000).toISOString();
+  const got = ok(call(ctx, "checkGithubCommit", { part: "E", link: "https://github.com/acme/shop/commit/" + sha }, lead));
+  assert.equal(got.commit.author, "lead-gh");
+  ok(call(ctx, "getCodingTest", { part: "E" }, member));
+  assert.match(call(ctx, "checkGithubCommit", { part: "E", link: sha }, member).error, /already handed in/);
+  const done = ok(call(ctx, "submitCodingTest", { part: "E" }, lead));
+  assert.equal(done.score, 3.5);
+  assert.match(gas.lastGradePrompt, /CHANGE made on GitHub[\s\S]*THE STUDENT'S COMMIT[\s\S]*\+lo, hi = 0, len\(xs\)/);
+  assert.equal(ok(call(ctx, "submitCodingTest", { part: "E" }, member)).score, 0, "no commit checked: 0");
 });
