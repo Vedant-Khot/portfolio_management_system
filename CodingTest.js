@@ -198,7 +198,7 @@ function partTasks_(set, part, teamId, usn, language) {
   var pos = mock ? usns.indexOf(usn) + 1 : usns.indexOf(usn); // mock on the team set: not the student's own real task
   if (pos < 0) pos = usn.split("").reduce(function (h, ch) { return h + ch.charCodeAt(0); }, 0);
   if (part === "D") { // one buggy program per student; the hidden tests and the correct code stay on the server
-    var dbg = set.filter(function (t) { return t.type === "debug" && (!language || t.language === language); });
+    var dbg = set.filter(function (t) { return t.type === "debug" && (!language || t.language === language) && !rqDebugLeaks_(t.buggyCode); }); // sets saved before the check
     if (!dbg.length) throw new Error(RQ_PREPARING_);
     var d = JSON.parse(JSON.stringify(dbg[pos % dbg.length]));
     d.starterCode = d.buggyCode;

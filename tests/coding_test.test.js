@@ -818,6 +818,17 @@ test("Part D: a buggy program checked by running (correct passes, buggy fails); 
   assert.equal(ok(call(ctx, "submitCodingTest", { part: "D", answers: ["BUGGY"] }, member)).score, 0);
 });
 
+test("Part D: a buggy program with a comment that points at the bug is not used", () => {
+  const gas = debugSetup();
+  const { ctx } = gas;
+  DEBUG_PROGS.programs[0].buggyCode = "BUGGY // bug: off-by-one, should be i < n";
+  try {
+    fakeRunner(ctx);
+    assert.match(call(ctx, "getCodingTest", { part: "D" }, login(ctx, LEAD_A03)).error, /PREPARING/);
+  } finally { DEBUG_PROGS.programs[0].buggyCode = "BUGGY"; }
+  assert.equal(ctx.rqDebugLeaks_("x = 1  # total of the seats"), false, "ordinary comments are fine");
+});
+
 test("Part D: a program whose bug never shows is not used", () => {
   const gas = debugSetup();
   const { ctx } = gas;

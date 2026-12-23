@@ -677,6 +677,7 @@ function rqEnsureDebugTasks_(teamId, language, optKey) {
 /** One AI program checked by running it: the task, or null. */
 function rqCheckDebug_(p, language, runKey) {
   if (!p || !p.correctCode || !p.buggyCode || String(p.correctCode).trim() === String(p.buggyCode).trim()) return null;
+  if (rqDebugLeaks_(p.buggyCode)) return null; // a comment that points at the bug gives the answer away
   var tests = [], buggyFails = false, buggyRan = false;
   var inputs = (p.inputs || []).map(String).slice(0, RQ_DEBUG_TESTS_);
   if (inputs.length < 3) return null;
@@ -695,6 +696,11 @@ function rqCheckDebug_(p, language, runKey) {
     prompt: String(p.prompt || "").slice(0, 2000), buggyCode: detab_(String(p.buggyCode)), correctCode: String(p.correctCode), tests: tests };
 }
 
+/** True if a comment in the buggy code talks about the bug (the AI sometimes writes "// bug: should be ..."). */
+function rqDebugLeaks_(code) {
+  return /([/][/]|#|[/][*]|--)[^\n]*\b(bugs?|fix(ed)?|should( be)?|wrong|off[- ]by[- ]one|correct(ly)?|mistake|error here)\b/i.test(String(code || ""));
+}
+
 function rqDebugPayload_(summary, language) {
   var text = "You write DEBUGGING tasks for a proctored test of 5th-semester B.E. CSE students, based on their own team project below.\n" +
     "Return JSON only: {\"programs\": [3 objects]}. Each object:\n" +
@@ -702,7 +708,7 @@ function rqDebugPayload_(summary, language) {
     "- \"correctCode\": a complete " + language + " program (" + (language === "Java" ? "class Main" : "with a main") + ") of 25-50 lines that reads standard input and prints the answer, " +
     "implementing an algorithm or data handling this project really uses (search, sort, filtering, scheduling, matching, counting...).\n" +
     "- \"buggyCode\": the SAME program with exactly 2 logic bugs added (wrong comparison, off-by-one, wrong variable, wrong initial value, missing update). " +
-    "It MUST still compile and run; no comments that point at the bugs; otherwise identical to correctCode.\n" +
+    "It MUST still compile and run; otherwise identical to correctCode. NEVER write any comment about the bugs (no \"bug\", \"fix\", \"should be\", \"wrong\"); the student must find them.\n" +
     "- \"inputs\": 5 different stdin inputs, including edge cases, where at least 2 make the buggy code print a wrong answer.\n" +
     "Beginner-level code only: basic types, arrays/lists, strings, if/else, loops, simple functions. Standard library only. Indent with 4 spaces.\n\n" +
     String(summary).slice(0, 30000);
