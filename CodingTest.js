@@ -39,7 +39,7 @@ var CT_GRACE_MS_ = 2 * 60 * 1000;          // late saves still accepted (slow ne
 var CT_MARKS_PER_TASK_ = 2.5;          // old 4-task tests only (no "marks" on their tasks)
 var CT_MAX_CODE_CHARS_ = 12000; // Part C: a whole file (read up to 8,000 characters) plus the student's change
 function codingAttempts_(usn, part) {
-  return (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && !/_dup\d+$/.test(String(r.testId)); }).length; // _dup: a copied row, not an attempt (repairStage3Rows)
+  return (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && !/_dup\d+$/.test(String(r.testId)) && r.status !== "earlier"; }).length; // earlier: a hidden older round (newStage3Round_) // _dup: a copied row, not an attempt (repairStage3Rows)
 }
 
 /** Student: after a graded part, start it once more (the old one stays for staff as "replaced"; the latest score counts). */
@@ -99,7 +99,7 @@ function maxCodingScore_(tasks) {
 function findCodingTest_(usn, part) {
   var rows = getSheetRows_(CT_SHEET_) || [];
   part = String(part || "");
-  var found = rows.filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && r.status !== "replaced"; });
+  var found = rows.filter(function (r) { return String(r.studentUsn || "").trim().toUpperCase() === usn && String(r.part || "") === part && r.status !== "replaced" && r.status !== "earlier"; });
   if (found.length > 1) console.warn("CodingTests: " + found.length + " active rows for " + usn + " part " + part + ": " + found.map(function (r) { return r.testId + "/" + r.status; }).join(", "));
   // Stray extra rows: the finished one wins (graded, then submitted), so a done part never reopens
   var rank = { graded: 0, submitted: 1, in_progress: 2 };
@@ -172,7 +172,7 @@ function getCodingTestStatus_(caller) {
 
 function partBSubmitted_(usn, mock) {
   return (getSheetRows_(CT_SHEET_) || []).some(function (r) {
-    return String(r.studentUsn || "").trim().toUpperCase() === usn && r.part === (mock ? "MB" : "B") && r.status !== "in_progress";
+    return String(r.studentUsn || "").trim().toUpperCase() === usn && r.part === (mock ? "MB" : "B") && r.status !== "in_progress" && r.status !== "replaced" && r.status !== "earlier";
   });
 }
 
@@ -466,10 +466,10 @@ function gradeCodingRow_(testId, optKey) {
   });
   var aiIdx = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].type !== "mcq" && !grades[i]; });
   var written = aiIdx.filter(function (i) { return String(answers[i] || "").trim() && String(answers[i]).trim() !== String(tasks[i].starterCode || "").trim(); });
-  // Choice tasks: the first "pick" written are marked (fewer written: the next ones get 0); the others are not chosen.
+  // Choice tasks: every one written is marked and the best "pick" count (fewer written: the next ones get 0).
   var choiceIdx = aiIdx.filter(function (i) { return tasks[i].choice; });
   var pick = choiceIdx.length ? Number(tasks[choiceIdx[0]].pick || 1) : 0;
-  var chosen = written.filter(function (i) { return tasks[i].choice; }).slice(0, pick);
+  var chosen = written.filter(function (i) { return tasks[i].choice; });
   choiceIdx.forEach(function (i) { if (chosen.length < pick && chosen.indexOf(i) === -1) chosen.push(i); });
   aiIdx = aiIdx.filter(function (i) {
     if (!tasks[i].choice || chosen.indexOf(i) !== -1) return true;
@@ -504,6 +504,13 @@ function gradeCodingRow_(testId, optKey) {
       });
     });
   }
+  // Best "pick" of the choice tasks count; the others keep their mark for the record but add 0.
+  var marked = tasks.map(function (t, i) { return i; }).filter(function (i) { return tasks[i].choice && grades[i] && grades[i].feedback !== "Not chosen."; })
+    .sort(function (a, b) { return grades[b].score - grades[a].score || a - b; });
+  marked.slice(pick).forEach(function (i) {
+    grades[i] = { score: 0, notCounted: grades[i].score, runs: grades[i].runs,
+      feedback: "Not counted: only your best " + pick + " coding answers count (this one scored " + grades[i].score + "). " + grades[i].feedback };
+  });
   var total = grades.reduce(function (s, g) { return s + g.score; }, 0);
   updateRow_(CT_SHEET_, "testId", testId, { gradesJson: JSON.stringify(grades), score: total, status: "graded",
     gradedAt: new Date().toISOString(), gradeError: "" });
@@ -591,13 +598,23 @@ function getCodingTestResults_(caller) {
   if (caller.role !== "HOD") {
     rows = rows.filter(function (r) { try { return callerCanAccessTeam_(caller, r.teamId); } catch (e) { return false; } });
   }
+  // Per student and part, one attempt counts: the current one while it is still open or being graded,
+  // then the best graded one (reattempts and an earlier round included).
+  var best = {};
+  rows.forEach(function (r) {
+    var k = String(r.studentUsn || "").trim().toUpperCase() + "|" + r.part, b = best[k];
+    var open = r.status === "in_progress" || r.status === "submitted", done = r.status === "graded" || r.status === "replaced" || r.status === "earlier";
+    if (open) best[k] = { id: r.testId, open: true };
+    else if (done && !(b && b.open) && (!b || Number(r.score || 0) >= b.score)) best[k] = { id: r.testId, score: Number(r.score || 0) };
+  });
   return {
     success: true,
     tests: rows.map(function (r) {
       var tasks = parseJsonOr_(r.tasksJson, []), answers = parseJsonOr_(r.answersJson, []), grades = parseJsonOr_(r.gradesJson, []);
       return {
         testId: r.testId, part: String(r.part || ""), partName: partCfg_(r).name, teamId: r.teamId, studentUsn: r.studentUsn, studentName: r.studentName || lookupStudentNameByUsn_(r.studentUsn),
-        maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" || r.status === "replaced" ? Number(r.score || 0) : null,
+        maxScore: maxCodingScore_(tasks), startedAt: r.startedAt, submittedAt: r.submittedAt, status: r.status, score: r.status === "graded" || r.status === "replaced" || r.status === "earlier" ? Number(r.score || 0) : null,
+        counted: (best[String(r.studentUsn || "").trim().toUpperCase() + "|" + r.part] || {}).id === r.testId,
         tabSwitches: Number(r.tabSwitches || 0), proctorRemarks: String(r.proctorRemarks || ""), gradeError: String(r.gradeError || ""),
         events: parseJsonOr_(r.proctorEvents, {}) || {},
         tasks: tasks.map(function (t, i) {

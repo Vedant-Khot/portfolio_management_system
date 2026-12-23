@@ -156,6 +156,43 @@ test("the screen's last warning (final) ends the test even if the server missed 
   assert.equal(ctx.getSheetRows_("CodingTests").find(x => x.part === "A").status, "submitted");
 });
 
+test("Part B: every coding answer written is marked; the best 2 of the 3 count", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", A, token));
+  ok(call(ctx, "submitCodingTest", { part: "A", answers: RIGHT }, token));
+  ok(call(ctx, "getCodingTest", B, token));
+  const done = ok(call(ctx, "submitCodingTest", { part: "B", answers: ["print(1)", "print(2)", "print(3)"] }, token));
+  assert.equal(done.score, 12.5, "9 + 3.5 count; the 2 is left out");
+  assert.match(done.grades[2].feedback, /Not counted: only your best 2/);
+  assert.equal(done.grades[2].score, 0);
+});
+
+test("new round: finished real attempts are hidden, the sets are made again, the best attempt counts", () => {
+  const gas = setup();
+  const { ctx } = gas;
+  const token = login(ctx, LEAD_A03);
+  ok(call(ctx, "getCodingTest", A, token));
+  ok(call(ctx, "submitCodingTest", { part: "A", answers: RIGHT }, token)); // 10 / 10
+  const made = gas.made;
+  assert.throws(() => ctx.newStage3RoundB(), /403/, "web visitors cannot run it");
+  gas.session.active = "owner@example.com";
+  const preview = ctx.newStage3Round_("A", false);
+  assert.equal(preview.attemptsHidden, 1);
+  ctx.clearTableMemo_();
+  assert.equal(ok(call(ctx, "getCodingTest", A, token)).status, "graded", "preview changes nothing");
+  ctx.newStage3Round_("A", true);
+  ctx.clearTableMemo_();
+  const again = ok(call(ctx, "getCodingTest", A, token));
+  assert.equal(again.status, "in_progress", "a new attempt opens even though Part A has 1 attempt");
+  assert.ok(gas.made > made, "new questions were made");
+  ok(call(ctx, "submitCodingTest", { part: "A", answers: Array(10).fill("") }, token)); // 0 this time
+  const hod = ctx.authenticateUser_("hod.cseai@kletech.ac.in", "cseai@123").session.token;
+  const mine = ok(call(ctx, "getCodingTestResults", {}, hod)).tests.filter(t => t.part === "A");
+  assert.equal(JSON.stringify(mine.map(t => [t.status, t.score, t.counted]).sort()), JSON.stringify([["earlier", 10, true], ["graded", 0, false]]));
+});
+
 test("Part A: the 3rd tab switch submits; time over (10 min) submits the saved answers", () => {
   let gas = setup(), { ctx } = gas;
   let token = login(ctx, LEAD_A03);

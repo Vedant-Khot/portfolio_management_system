@@ -5145,7 +5145,7 @@ window.toggleTheme = function () {
     const label = [f.part && "Part " + f.part, f.div && "Division " + f.div, f.team && "Team " + f.team, f.status && "Status: " + f.status, f.score && "Score: " + f.score, f.warn && "Warnings: " + f.warn, st.ghQuery && "Search: " + st.ghQuery].filter(Boolean).join(" · ") || "All attempts";
     const td = "border:1px solid #cbd5e1;padding:5px 7px;vertical-align:top";
     const pre = "white-space:pre-wrap;font:10.5px Consolas,monospace;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;padding:5px;margin:2px 0";
-    const result = t => t.status === "graded" ? t.score + " / " + t.maxScore : t.status === "submitted" ? "Being graded" : t.status === "replaced" ? "Replaced" : "In progress";
+    const result = t => t.status === "graded" ? t.score + " / " + t.maxScore : t.status === "submitted" ? "Being graded" : t.status === "replaced" ? "Replaced" : t.status === "earlier" ? t.score + " / " + t.maxScore + " (earlier round)" : "In progress";
     const head = `<h2 style="margin:0 0 4px;font:700 16px Arial,sans-serif">Stage 3 GitHub Test Results${answers ? " with answers" : ""}</h2>
       <div style="font:12px Arial,sans-serif;color:#475569;margin-bottom:10px">${esc(label)} · ${tests.length} attempt(s) · generated ${esc(istTime(new Date().toISOString()))}</div>`;
     if (!answers) return head + `<table style="width:100%;border-collapse:collapse;font:11px Arial,sans-serif">
@@ -5198,7 +5198,7 @@ window.toggleTheme = function () {
     const rows = ["A", "B", "C", "MA", "MB", "MC"].map(p => {
       // one row per student (the sheet can hold stray extra rows): graded first, then submitted, then in progress
       const best = {}, rank = { graded: 0, submitted: 1, in_progress: 2 };
-      tests.filter(t => t.part === p && t.status !== "replaced").forEach(t => {
+      tests.filter(t => t.part === p && (t.counted !== undefined ? t.counted : t.status !== "replaced")).forEach(t => { // the attempt that counts (best)
         const k = String(t.studentUsn || "").toUpperCase(), o = best[k];
         if (!o || (rank[t.status] ?? 3) < (rank[o.status] ?? 3)) best[k] = t;
       });
@@ -5238,7 +5238,7 @@ window.toggleTheme = function () {
         ${sel("part", "Part", [["", "All parts"]].concat(uniq(t => t.part).map(p => [p, (/^M/.test(p) ? "Mock " + p.slice(1) : "Part " + p)])))}
         ${sel("div", "Division", [["", "All divisions"]].concat(uniq(resultDivision).map(d => [d, "Division " + d])))}
         ${sel("team", "Team", [["", "All teams"]].concat(uniq(t => t.teamId).map(x => [x, x])))}
-        ${sel("status", "Status", [["", "All statuses"], ["graded", "Graded"], ["submitted", "Being graded"], ["in_progress", "In progress"], ["replaced", "Replaced attempts"]])}
+        ${sel("status", "Status", [["", "All statuses"], ["graded", "Graded"], ["submitted", "Being graded"], ["in_progress", "In progress"], ["replaced", "Replaced attempts"], ["earlier", "Earlier round"]])}
         ${sel("score", "Score", [["", "Any score"], ["lt50", "Below 50%"], ["ge50", "50% and above"], ["ge80", "80% and above"], ["zero", "Zero"]])}
         ${sel("warn", "Warnings", [["", "Any warnings"], ["yes", "With warnings"], ["ended", "Ended by proctoring"]])}
         ${Object.values(f).some(Boolean) ? `<button type="button" class="btn secondary" onclick="setGithubFilter()" style="border-radius:999px;font-size:12px;padding:5px 12px">Clear filters</button>` : ""}
@@ -5250,7 +5250,7 @@ window.toggleTheme = function () {
         <tbody>${tests.length ? tests.map(t => `
           <tr style="border-top:1px solid #e2e8f0">
             <td style="padding:8px"><b>${esc(t.studentName || "")}</b><br><span style="color:#64748b">${esc(t.studentUsn)}</span></td>
-            <td style="padding:8px">${t.part ? "<b>" + esc(t.part) + "</b> · " : ""}${esc(t.partName || "")}${t.status === "replaced" ? "<br><span style=\"color:#64748b\">1st attempt (replaced)</span>" : ""}</td>
+            <td style="padding:8px">${t.part ? "<b>" + esc(t.part) + "</b> · " : ""}${esc(t.partName || "")}${t.status === "replaced" ? "<br><span style=\"color:#64748b\">1st attempt (replaced)</span>" : t.status === "earlier" ? "<br><span style=\"color:#64748b\">Earlier round</span>" : ""}${t.counted ? "" : t.status === "graded" || t.status === "replaced" || t.status === "earlier" ? "<br><span style=\"color:#b45309\">Not counted (a better attempt counts)</span>" : ""}</td>
             <td style="padding:8px">${esc(t.teamId)}</td>
             <td style="padding:8px">${esc(istTime(t.startedAt))}</td>
             <td style="padding:8px">${status(t)}</td>

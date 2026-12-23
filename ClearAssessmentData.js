@@ -359,3 +359,48 @@ function restoreAssignedQuestionsFromBackups() {
   assertOwnerContext_();
   return withLock_(function () { return restoreAssignedQuestionsFromBackups_(); });
 }
+
+/**
+ * Owner-only (editor): a new round of the real Stage 3 test for one division. Every finished real attempt
+ * (Parts A, B, C) of that division becomes "earlier": hidden from the student, kept for staff, and its
+ * score still counts if it is the student's best. The division's real question sets are removed (backed up
+ * first), so each student gets new questions made on the spot. Mock attempts and sets are not touched.
+ * Attempts still open or not graded yet are listed and left as they are: grade them, then run again.
+ */
+function previewNewStage3RoundB() { assertOwnerContext_(); return newStage3Round_("B", false); }
+function newStage3RoundB() { assertOwnerContext_(); return newStage3Round_("B", true); }
+function newStage3Round_(division, apply) {
+  var prefix = String(division).trim().toUpperCase() + "-";
+  var inDiv = function (team) { return String(team || "").trim().toUpperCase().indexOf(prefix) === 0; };
+  return withLock_(function () {
+    var rows = (getSheetRows_(CT_SHEET_) || []).filter(function (r) { return inDiv(r.teamId) && !isMockP_(r.part); });
+    var hide = rows.filter(function (r) { return r.status === "graded" || r.status === "replaced"; });
+    var open = rows.filter(function (r) { return r.status === "in_progress" || r.status === "submitted"; });
+    var ss = getMasterSpreadsheet_(), teams = {}, sets = 0;
+    (getSheetRows_(RQ_SHEET_) || []).forEach(function (r) { if (inDiv(r.teamId)) { teams[r.teamId] = 1; sets++; } });
+    var studentSets = (getSheetRows_(SRQ_SHEET_) || []).filter(function (r) { return inDiv(r.teamId) && !/~MOCK$/i.test(String(r.key || "")); }).length;
+    var report = { division: division, apply: apply, attemptsHidden: hide.length, teamSetsRemoved: sets, studentSetsRemoved: studentSets,
+      notFinished: open.map(function (r) { return r.studentUsn + " part " + r.part + " (" + r.status + ")"; }) };
+    if (apply) {
+      var stamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMMdd_HHmmss");
+      [CT_SHEET_, RQ_SHEET_, SRQ_SHEET_].forEach(function (n) { // backups first: if one fails, nothing is changed
+        var sh = ss.getSheetByName(n);
+        if (sh) sh.copyTo(ss).setName(n + "_backup_" + stamp);
+      });
+      hide.forEach(function (r) { updateRow_(CT_SHEET_, "testId", r.testId, { status: "earlier" }); });
+      [RQ_SHEET_, SRQ_SHEET_].forEach(function (name) {
+        var sh = ss.getSheetByName(name);
+        if (!sh || sh.getLastRow() <= 1) return;
+        var v = sh.getDataRange().getValues(), h = v[0], ti = h.indexOf("teamId"), ki = h.indexOf("key");
+        var drop = function (row) { return inDiv(row[ti]) && (name === RQ_SHEET_ || !/~MOCK$/i.test(String(row[ki] || ""))); };
+        var keep = v.slice(1).filter(function (row) { return !drop(row); }), last = sh.getLastRow();
+        if (keep.length) sh.getRange(2, 1, keep.length, h.length).setValues(keep);
+        if (last - 1 > keep.length) sh.getRange(keep.length + 2, 1, last - 1 - keep.length, h.length).clearContent();
+      });
+      clearTableMemo_();
+    }
+    var text = JSON.stringify(report, null, 1);
+    Logger.log(text);
+    return report;
+  });
+}
