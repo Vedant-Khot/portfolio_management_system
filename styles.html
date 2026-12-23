@@ -4645,12 +4645,12 @@ html.pg-test-focus body .shell, html.pg-test-focus body .shell.sidebar-collapsed
 /* Stage 3 coding workspace: question | editor / output, with drag bars (rag_mentor.html renderCodingScreen) */
 html.pg-coding-test body .topbar { display: none !important; }
 html.pg-coding-test body .main { padding: 8px 12px !important; }
-.ct-page { padding: 0 4px; }
+.ct-page { padding: 0 4px; height: calc(100vh - 16px); display: flex; flex-direction: column; } /* top bar + editor fill the screen */
 .ct-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 8px; }
 .ct-head h2 { margin: 0; font-size: 1.02rem; font-weight: 800; color: #0f172a; white-space: nowrap; }
 .ct-tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
 .ct-clock { font-size: 1rem; font-weight: 800; color: #0f172a; margin-left: auto; white-space: nowrap; }
-.ct-work { display: flex; height: calc(100vh - 76px); min-height: 480px; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; background: #fff; }
+.ct-work { display: flex; flex: 1; min-height: 0; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; background: #fff; }
 .ct-question { width: var(--ct-q, 39%); flex: none; overflow: auto; padding: 14px; box-sizing: border-box; }
 .ct-work.folded .ct-question { display: none; }
 .ct-show { width: 40px; flex: none; border: 0; border-right: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; color: #475569; font-weight: 800; font-size: .78rem; writing-mode: vertical-rl; }
@@ -4683,6 +4683,7 @@ html body .monaco-editor .monaco-inputbox .input { padding: 3px 0 3px 6px; borde
 .ct-out { overflow: auto; padding: 8px 10px; min-height: 0; }
 .ct-own { background: #0f172a; border-radius: 10px; padding: 10px 14px; }
 @media (max-width: 900px) {
+  .ct-page { height: auto; }
   .ct-work { flex-direction: column; height: auto; overflow: visible; }
   .ct-question { width: 100%; max-height: 42vh; }
   .ct-show { width: 100%; height: 36px; writing-mode: horizontal-tb; border-right: 0; border-bottom: 1px solid #cbd5e1; }
