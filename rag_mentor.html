@@ -2937,7 +2937,7 @@
     if (res.ended) {
       stopCodingTimer();
       if (c) c.status = "submitted";
-      await pgConfirm("Your GitHub test has been ended because you left the test window " + res.count + " times.\n\nYour answers were submitted.", "OK", null);
+      await pgConfirm(res.counted ? "Your GitHub test has been ended because you left the test window " + res.count + " times.\n\nYour answers were submitted." : "This part was already submitted (time ran out, or it was submitted from another tab or device).", "OK", null);
       await loadCodingTest(false);
     }
   }
