@@ -641,7 +641,7 @@ var RQ_DEBUG_TESTS_ = 5;
 function rqEnsureDebugTasks_(teamId, language, optKey) {
   var tid = resolveTeamId_(teamId);
   var set = getTeamRepoTestSet_(tid, optKey);
-  if (set.some(function (t) { return t.type === "debug" && t.language === language; })) return set;
+  if (set.some(function (t) { return t.type === "debug" && t.language === language && !rqDebugLeaks_(t.buggyCode); })) return set;
   var cache = CacheService.getScriptCache(), flag = "rq_dbg_" + stableHash_(tid + "|" + language);
   if (cache.get(flag)) throw new Error(RQ_PREPARING_); // a teammate's request is making them now
   cache.put(flag, "1", 300);
@@ -666,8 +666,8 @@ function rqEnsureDebugTasks_(teamId, language, optKey) {
     if (!made.length) throw new Error(RQ_PREPARING_);
     return withLock_(function () {
       var row = rqRow_(tid), saved = row ? parseJsonOr_(row.questionsJson, []) : set;
-      if (saved.some(function (t) { return t.type === "debug" && t.language === language; })) return saved;
-      saved = saved.concat(made);
+      if (saved.some(function (t) { return t.type === "debug" && t.language === language && !rqDebugLeaks_(t.buggyCode); })) return saved;
+      saved = saved.filter(function (t) { return !(t.type === "debug" && t.language === language); }).concat(made); // leaking ones replaced
       rqSave_(tid, { questionsJson: JSON.stringify(saved) });
       return saved;
     });
